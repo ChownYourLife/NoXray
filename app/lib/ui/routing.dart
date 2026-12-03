@@ -150,7 +150,7 @@ class _RuleRow extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: NX.line)),
             child: Row(children: [
-              Switch(
+              nxSwitch(
                 value: rule.enabled,
                 onChanged: (v) => state.mutate((_) => rule.enabled = v),
               ),

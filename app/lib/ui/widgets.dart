@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../state/app_state.dart';
+import 'liquid_glass.dart';
 import 'theme.dart';
 
 /// Gives every widget below it the app state; widgets that call [AppScope.of] rebuild on changes.
@@ -31,8 +32,8 @@ class NxCard extends StatelessWidget {
         padding: padding,
         decoration: BoxDecoration(
           color: NX.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: NX.line),
+          borderRadius: BorderRadius.circular(NX.cardRadius),
+          border: Border.all(color: NX.glass ? const Color(0x12FFFFFF) : NX.line),
         ),
         child: child,
       );
@@ -86,7 +87,8 @@ class PageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = isCompact(context);
     return ListView(
-      padding: EdgeInsets.fromLTRB(compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32),
+      // Bottom inset: room for the floating tab bar in the Liquid Glass build.
+      padding: EdgeInsets.fromLTRB(compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom),
       children: [
         Center(
           child: ConstrainedBox(
@@ -105,8 +107,11 @@ class SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-        text.toUpperCase(),
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: NX.tracking(0.8), color: NX.tertiaryText),
+        // Liquid Glass drops all-caps section headers.
+        NX.glass ? text : text.toUpperCase(),
+        style: NX.glass
+            ? const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: NX.secondaryText)
+            : TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: NX.tracking(0.8), color: NX.tertiaryText),
       );
 }
 
@@ -185,8 +190,8 @@ class SegmentedChoice<T> extends StatelessWidget {
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: NX.background,
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: NX.line),
+          borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 9),
+          border: Border.all(color: NX.glass ? const Color(0x12FFFFFF) : NX.line),
         ),
         child: Row(
           children: [
@@ -196,14 +201,14 @@ class SegmentedChoice<T> extends StatelessWidget {
                   selected: option == value,
                   button: true,
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 6),
                     onTap: () => onChanged(option),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 140),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: option == value ? NX.selectedFill : Colors.transparent,
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 6),
                       ),
                       child: Text(
                         title,
@@ -264,9 +269,14 @@ class SettingSwitch extends StatelessWidget {
   Widget build(BuildContext context) => SettingRow(
         title: title,
         subtitle: subtitle,
-        trailing: Switch(value: value, onChanged: onChanged),
+        trailing: nxSwitch(value: value, onChanged: onChanged),
       );
 }
+
+/// Liquid Glass: the thumb lifts into a glass lens while it's held.
+Widget nxSwitch({required bool value, required ValueChanged<bool>? onChanged}) => NX.glass
+    ? GlassSwitch(value: value, onChanged: onChanged, activeColor: NX.accent)
+    : Switch(value: value, onChanged: onChanged);
 
 /// A text field that reports its value when editing ends (Enter or focus loss), so the core
 /// isn't restarted on every keystroke.
@@ -434,7 +444,7 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
   final result = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      backgroundColor: NX.card,
+      backgroundColor: NX.glass ? null : NX.card,
       title: Text(title, style: NX.display(18)),
       content: Text(message, style: const TextStyle(color: NX.secondaryText, fontSize: 13.5)),
       actions: [
@@ -460,7 +470,7 @@ void copyText(BuildContext context, String text, String message) {
 Future<void> showTextSheet(BuildContext context, {required String title, required String text}) => showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: NX.card,
+        backgroundColor: NX.glass ? null : NX.card,
         insetPadding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860, maxHeight: 680),

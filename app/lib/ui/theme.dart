@@ -6,8 +6,11 @@ import '../l10n/l10n.dart';
 /// in long sessions) and the logo's exact colours for the fox and for charts.
 /// Blue means "through the proxy", orange means "direct".
 class NX {
+  /// Liquid Glass is the default look; build the classic one with `--dart-define=LIQUID_GLASS=false`.
+  static const glass = bool.fromEnvironment('LIQUID_GLASS', defaultValue: true);
+
   // Interface surfaces
-  static const background = Color(0xFF151B28);
+  static const background = glass ? Color(0xFF0C111D) : Color(0xFF151B28);
   static const sidebar = Color(0xFF182030);
   static const card = Color(0xFF1C2433);
   static const raised = Color(0xFF252F42);
@@ -15,6 +18,17 @@ class NX {
   static const control = Color(0xFF313C54);
   static const switchOff = Color(0xFF46516A);
   static const selectedRow = Color(0xFF212B40);
+
+  /// Fills for things drawn on top of glass (glass never sits on glass).
+  static const chromeFill = Color(0x14FFFFFF);
+  static const chromeSelected = Color(0x24FFFFFF);
+
+  // Shapes. Liquid Glass: capsules for controls, radii concentric with the window
+  // (window ≈ 26, sidebar inset 8 → 18 for the sidebar and cards).
+  static const double cardRadius = glass ? 18 : 14;
+  static const double controlRadius = glass ? 12 : 8;
+  static const OutlinedBorder buttonShape =
+      glass ? StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
 
   // Text (all at least 4.5:1 on cards)
   static const text = Color(0xFFE3E7EF);
@@ -68,7 +82,8 @@ class NX {
         letterSpacing: tracking(-0.2),
       );
 
-  static const mono = TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas', 'DejaVu Sans Mono', 'Roboto Mono']);
+  static const mono =
+      TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas', 'DejaVu Sans Mono', 'Roboto Mono']);
 }
 
 ThemeData buildTheme() {
@@ -98,18 +113,19 @@ ThemeData buildTheme() {
   final text = base.textTheme.apply(bodyColor: NX.text, displayColor: NX.text);
 
   OutlineInputBorder border(Color color) =>
-      OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: color));
+      OutlineInputBorder(borderRadius: BorderRadius.circular(NX.controlRadius), borderSide: BorderSide(color: color));
 
   return ThemeData(
     brightness: Brightness.dark,
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: NX.background,
+    // Liquid Glass: NxBackdrop paints the window behind every page so the glass has something to bend.
+    scaffoldBackgroundColor: NX.glass ? Colors.transparent : NX.background,
+    canvasColor: NX.background,
+    dividerColor: NX.line,
     fontFamily: font,
     // Persian server names in the English interface also get Vazirmatn instead of the system Naskh.
     fontFamilyFallback: const ['Vazirmatn'],
-    canvasColor: NX.background,
-    dividerColor: NX.line,
     textTheme: text,
     visualDensity: VisualDensity.compact,
     splashFactory: InkRipple.splashFactory,
@@ -121,7 +137,8 @@ ThemeData buildTheme() {
       trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
     ),
     checkboxTheme: CheckboxThemeData(
-      fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? NX.accent : Colors.transparent),
+      fillColor:
+          WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? NX.accent : Colors.transparent),
       side: const BorderSide(color: NX.switchOff, width: 1.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
@@ -145,7 +162,7 @@ ThemeData buildTheme() {
         foregroundColor: Colors.white,
         textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w600, fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: NX.buttonShape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -154,27 +171,39 @@ ThemeData buildTheme() {
         side: const BorderSide(color: NX.control),
         textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w500, fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: NX.buttonShape,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: NX.blueText,
         textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w500, fontSize: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: NX.buttonShape,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(foregroundColor: NX.secondaryText, iconSize: 18),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: NX.raised,
+      // Large glass is the most opaque kind; Flutter menus can't blur, so they get the near-opaque end.
+      color: NX.glass ? const Color(0xF0192132) : NX.raised,
       surfaceTintColor: Colors.transparent,
       textStyle: TextStyle(fontFamily: font, color: NX.text, fontSize: 13),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: NX.line)),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NX.glass ? 16 : 10),
+          side: BorderSide(color: NX.glass ? const Color(0x1FFFFFFF) : NX.line)),
     ),
+    dialogTheme: NX.glass
+        ? DialogThemeData(
+            backgroundColor: const Color(0xF5192132),
+            shape: RoundedSuperellipseBorder(
+                borderRadius: BorderRadius.circular(28), side: const BorderSide(color: Color(0x1FFFFFFF))))
+        : null,
     tooltipTheme: TooltipThemeData(
-      decoration: BoxDecoration(color: NX.raised, borderRadius: BorderRadius.circular(6), border: Border.all(color: NX.line)),
+      decoration: BoxDecoration(
+          color: NX.raised,
+          borderRadius: BorderRadius.circular(NX.glass ? 10 : 6),
+          border: Border.all(color: NX.glass ? const Color(0x1FFFFFFF) : NX.line)),
       textStyle: TextStyle(fontFamily: font, color: NX.text, fontSize: 12),
       waitDuration: const Duration(milliseconds: 500),
     ),
@@ -203,4 +232,35 @@ ThemeData buildTheme() {
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: NX.blueText, linearTrackColor: NX.control),
   );
+}
+
+/// The window background for the Liquid Glass build: night navy lit by the logo's blue and orange,
+/// so the floating glass picks up colour as it frosts.
+class NxBackdrop extends StatelessWidget {
+  const NxBackdrop({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: NX.background,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(-0.2, -1.5), // not directional: the light spans the top either way
+              radius: 1.6,
+              colors: [Color(0x7A1E6BFF), Color(0x001E6BFF)],
+            ),
+          ),
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(1.1, 1.3),
+                radius: 1.2,
+                colors: [Color(0x33FF8A00), Color(0x00FF8A00)],
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      );
 }

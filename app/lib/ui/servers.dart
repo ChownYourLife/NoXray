@@ -103,7 +103,7 @@ class _ServersPageState extends State<ServersPage> {
     );
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(compact ? 16 : 36, compact ? 12 : 28, compact ? 16 : 36, 36),
+      padding: EdgeInsets.fromLTRB(compact ? 16 : 36, compact ? 12 : 28, compact ? 16 : 36, 36 + MediaQuery.paddingOf(context).bottom),
       children: [
         Center(
           child: ConstrainedBox(

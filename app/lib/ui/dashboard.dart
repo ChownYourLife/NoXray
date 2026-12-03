@@ -260,7 +260,7 @@ class _KillSwitchCard extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text(tr('Kill switch'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
-          Switch(value: ks.enabled, onChanged: state.supportsKillSwitch ? state.setKillSwitch : null),
+          nxSwitch(value: ks.enabled, onChanged: state.supportsKillSwitch ? state.setKillSwitch : null),
         ]),
         const SizedBox(height: 6),
         Text(text, style: TextStyle(fontSize: 12, height: 1.35, color: state.killSwitchEngaged ? NX.blueText : NX.secondaryText)),

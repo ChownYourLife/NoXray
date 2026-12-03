@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import 'chains.dart';
 import 'dashboard.dart';
 import 'fox.dart';
+import 'liquid_glass.dart';
 import 'logs.dart';
 import 'routing.dart';
 import 'servers.dart';
@@ -111,6 +112,7 @@ class _ShellState extends State<Shell> {
     if (isCompact(context)) {
       const primary = [Section.dashboard, Section.servers, Section.subscriptions, Section.routing];
       final index = primary.indexOf(_section);
+      if (NX.glass) return _glassCompact(context, page, primary, index);
       return Scaffold(
         body: SafeArea(bottom: false, child: content),
         bottomNavigationBar: NavigationBar(
@@ -130,6 +132,25 @@ class _ShellState extends State<Shell> {
       );
     }
 
+    if (NX.glass) {
+      // Liquid Glass (macOS Tahoe style): the sidebar floats as an inset glass panel over the window
+      // background, its corners concentric with the window's.
+      return Scaffold(
+        body: Stack(children: [
+          PositionedDirectional(start: _Sidebar.width + 16, end: 0, top: 0, bottom: 0, child: content),
+          if (Platform.isMacOS)
+            const Positioned(left: 0, right: 0, top: 0, height: 24, child: DragToMoveArea(child: SizedBox.expand())),
+          PositionedDirectional(
+            start: 8,
+            top: 8,
+            bottom: 8,
+            width: _Sidebar.width,
+            child: _Sidebar(section: _section, onSelect: _go),
+          ),
+        ]),
+      );
+    }
+
     return Scaffold(
       body: Row(children: [
         _Sidebar(section: _section, onSelect: _go),
@@ -144,13 +165,67 @@ class _ShellState extends State<Shell> {
     );
   }
 
+  /// Phones, Liquid Glass: content runs edge to edge under a floating glass tab bar.
+  Widget _glassCompact(BuildContext context, Widget page, List<Section> primary, int index) {
+    final media = MediaQuery.of(context);
+    const barSpace = 62.0 + 12 + 8;
+    return Scaffold(
+      body: Stack(children: [
+        Positioned.fill(
+          child: MediaQuery(
+            data: media.copyWith(padding: media.padding.copyWith(bottom: media.padding.bottom + barSpace)),
+            child: SafeArea(bottom: false, child: page),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: media.padding.bottom + barSpace - 8,
+          child: const Center(child: BannerView()),
+        ),
+        Positioned(
+          left: 14,
+          right: 14,
+          bottom: media.padding.bottom + 12,
+          child: GlassTabBar(
+            items: [
+              for (final s in primary)
+                GlassTabItem(icon: Icon(s.icon), label: s == Section.dashboard ? tr('Home') : s.title),
+              GlassTabItem(icon: const Icon(Icons.more_horiz), label: tr('More')),
+            ],
+            selectedIndex: index < 0 ? primary.length : index,
+            selectedColor: NX.blueText,
+            onSelected: (i) => i < primary.length ? _go(primary[i]) : _showMore(context),
+          ),
+        ),
+      ]),
+    );
+  }
+
   void _showMore(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: NX.sidebar,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+      // Liquid Glass: the sheet is large glass, inset from the screen edges.
+      backgroundColor: NX.glass ? Colors.transparent : NX.sidebar,
+      elevation: NX.glass ? 0 : null,
+      showDragHandle: !NX.glass,
+      builder: (context) => NX.glass
+          ? SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: GlassSurface(
+                  large: true,
+                  shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(32)),
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Material(type: MaterialType.transparency, child: _moreList(context)),
+                ),
+              ),
+            )
+          : SafeArea(child: _moreList(context)),
+    );
+  }
+
+  Widget _moreList(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
           for (final s in [Section.chains, Section.logs, Section.settings])
             ListTile(
               leading: Icon(s.icon),
@@ -177,14 +252,12 @@ class _ShellState extends State<Shell> {
             },
           ),
           const SizedBox(height: 8),
-        ]),
-      ),
-    );
-  }
+        ]);
 }
 
 class _Sidebar extends StatelessWidget {
   const _Sidebar({required this.section, required this.onSelect});
+  static const width = 232.0;
   final Section section;
   final ValueChanged<Section> onSelect;
 
@@ -214,7 +287,9 @@ class _Sidebar extends StatelessWidget {
               minimumSize: const Size(0, 30),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               foregroundColor: NX.secondaryText,
-              side: const BorderSide(color: NX.line),
+              // On glass: a vibrant fill instead of a border.
+              backgroundColor: NX.glass ? NX.chromeFill : null,
+              side: BorderSide(color: NX.glass ? Colors.transparent : NX.line),
             ),
             icon: const Icon(Icons.translate, size: 15),
             // Names the language a tap switches to.
@@ -223,10 +298,7 @@ class _Sidebar extends StatelessWidget {
         ),
       ]),
     );
-    return Container(
-      width: 232,
-      color: NX.sidebar,
-      child: Column(children: [
+    final body = Column(children: [
         Platform.isMacOS ? DragToMoveArea(child: header) : header,
         Expanded(
           child: ListView(
@@ -246,7 +318,8 @@ class _Sidebar extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, 36),
                 foregroundColor: NX.secondaryText,
-                side: const BorderSide(color: NX.line),
+                backgroundColor: NX.glass ? NX.chromeFill : null,
+                side: BorderSide(color: NX.glass ? Colors.transparent : NX.line),
               ),
               icon: const Icon(Icons.telegram, size: 18, color: _telegramBlue),
               label: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 13)),
@@ -254,7 +327,12 @@ class _Sidebar extends StatelessWidget {
           ),
         ),
         const _SidebarStatus(),
-      ]),
+      ]);
+    if (!NX.glass) return Container(width: width, color: NX.sidebar, child: body);
+    return GlassSurface(
+      large: true,
+      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
+      child: Material(type: MaterialType.transparency, child: body),
     );
   }
 }
@@ -270,10 +348,10 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 1.5),
         child: Material(
-          color: selected ? NX.selectedRow : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          color: selected ? (NX.glass ? NX.chromeSelected : NX.selectedRow) : Colors.transparent,
+          borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
           child: InkWell(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -312,11 +390,9 @@ class _SidebarStatus extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.all(12),
       padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 6, 10),
-      decoration: BoxDecoration(
-        color: NX.card,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: NX.line),
-      ),
+      decoration: NX.glass
+          ? BoxDecoration(color: NX.chromeFill, borderRadius: BorderRadius.circular(12))
+          : BoxDecoration(color: NX.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: NX.line)),
       child: Row(children: [
         StatusDot(color),
         const SizedBox(width: 9),
@@ -330,7 +406,7 @@ class _SidebarStatus extends StatelessWidget {
         ),
         Transform.scale(
           scale: 0.8,
-          child: Switch(value: state.isOn, onChanged: state.isTransitioning ? null : (_) => state.toggleConnection()),
+          child: nxSwitch(value: state.isOn, onChanged: state.isTransitioning ? null : (_) => state.toggleConnection()),
         ),
       ]),
     );

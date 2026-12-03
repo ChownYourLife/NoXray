@@ -9,6 +9,7 @@ import 'platform/launch_at_login.dart';
 import 'platform/system.dart';
 import 'state/app_state.dart';
 import 'ui/desktop.dart';
+import 'ui/liquid_glass.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -62,6 +63,13 @@ class _NoXrayAppState extends State<NoXrayApp> {
             locale: Locale(language),
             supportedLocales: const [Locale('en'), Locale('fa')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            // The interface is always dark, so glass takes the dark tone whatever the system appearance.
+            builder: NX.glass
+                ? (context, child) => GlassTheme(
+                      style: const GlassStyle(accent: NX.accent, darkTint: Color(0xFF141A28), largeTintAlpha: 0.36),
+                      child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
+                    )
+                : null,
             home: const Shell(),
           ),
         ),
