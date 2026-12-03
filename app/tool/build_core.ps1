@@ -175,7 +175,7 @@ foreach ($file in @("geoip.dat", "geosite.dat")) {
     $geo = Join-Path $GeoDir $file
     if (Test-Path $geo) { Copy-Item -Force $geo (Join-Path $Dir $file) }
 }
-if ($Stamp) { Set-Content -Encoding ASCII -NoNewline $stampFile $Stamp } else { Remove-Item -Force -ErrorAction SilentlyContinue $stampFile }
+if ($Stamp) { [IO.File]::WriteAllText($stampFile, $Stamp) } else { Remove-Item -Force -ErrorAction SilentlyContinue $stampFile }
 
 $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 if ($Arch -eq $hostArch) {
