@@ -1,0 +1,496 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../l10n/l10n.dart';
+import '../platform/mac_helper.dart';
+import '../platform/system.dart';
+import '../state/app_state.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    return PageBody(maxWidth: 860, children: [
+      PageHeader(title: tr('Settings')),
+      _Section(title: tr('General'), children: [
+        SettingRow(
+          title: tr('Language'),
+          subtitle: tr('Persian also switches the layout to right-to-left.'),
+          trailing: NxDropdown<String>(
+            width: 140,
+            value: state.store.settings.language,
+            items: const [('en', 'English'), ('fa', 'فارسی')],
+            onChanged: (v) {
+              setLanguage(v);
+              state.mutate((s) => s.settings.language = v);
+            },
+          ),
+        ),
+        SettingSwitch(
+          title: tr('Connect when NoXray starts'),
+          value: state.store.settings.autoConnectOnLaunch,
+          onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v),
+        ),
+        SettingSwitch(
+          title: tr('Reconnect automatically'),
+          subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
+          value: state.store.settings.autoReconnect,
+          onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v),
+        ),
+        if (isDesktop)
+          SettingSwitch(
+            title: tr('Open at login'),
+            subtitle: tr('Starts hidden in the {0}.', [Platform.isMacOS ? tr('menu bar') : tr('tray')]),
+            value: state.launchAtLogin,
+            onChanged: state.setLaunchAtLogin,
+          ),
+      ]),
+      if (state.supportsSystemProxy) const _ProxySection(),
+      if (state.supportsTun) const _TunSection(),
+      if (state.supportsKillSwitch) const _KillSwitchSection(),
+      const _DnsSection(),
+      const _TuningSection(),
+      if (isDesktop) const _CoreSection(),
+      _Section(title: tr('About'), children: [
+        SettingRow(
+          title: 'NoXray $appVersion',
+          subtitle: tr('by NoDelay · Flutter build for {0}', [Platform.operatingSystem]),
+        ),
+        SettingRow(
+          title: tr('Data folder'),
+          subtitle: Paths.base,
+          trailing: OutlinedButton(onPressed: () => copyText(context, Paths.base, tr('Path copied.')), child: Text(tr('Copy'))),
+        ),
+      ]),
+    ]);
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.children, this.note});
+  final String title;
+  final String? note;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: NxCard(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            if (note != null) ...[
+              const SizedBox(height: 4),
+              Text(note!, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
+            ],
+            const SizedBox(height: 4),
+            ...children,
+          ]),
+        ),
+      );
+}
+
+int? _port(String text) {
+  final value = int.tryParse(text.trim());
+  return value != null && value >= 1 && value <= 65535 ? value : null;
+}
+
+class _ProxySection extends StatelessWidget {
+  const _ProxySection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final inbound = state.store.settings.inbound;
+    final proxy = state.store.settings.systemProxy;
+    return _Section(title: tr('Local proxy'), children: [
+      SettingRow(
+        title: tr('SOCKS5 port'),
+        trailing: CommitField(
+          width: 110,
+          numeric: true,
+          value: '${inbound.socksPort}',
+          onCommit: (v) {
+            final port = _port(v);
+            if (port == null) return state.show(tr('Ports are between 1 and 65535.'), error: true);
+            state.mutate((s) => s.settings.inbound.socksPort = port);
+          },
+        ),
+      ),
+      SettingRow(
+        title: tr('HTTP port'),
+        trailing: CommitField(
+          width: 110,
+          numeric: true,
+          value: '${inbound.httpPort}',
+          onCommit: (v) {
+            final port = _port(v);
+            if (port == null) return state.show(tr('Ports are between 1 and 65535.'), error: true);
+            state.mutate((s) => s.settings.inbound.httpPort = port);
+          },
+        ),
+      ),
+      SettingSwitch(
+        title: tr('Allow other devices on the network'),
+        subtitle: tr('Listens on all interfaces so phones and TVs can use this computer as a proxy.'),
+        value: inbound.allowLAN,
+        onChanged: (v) => state.mutate((s) => s.settings.inbound.allowLAN = v),
+      ),
+      SettingSwitch(
+        title: tr('Sniff domains'),
+        subtitle: tr('Reads the site name from traffic so domain rules work for apps that connect by IP.'),
+        value: inbound.sniffing,
+        onChanged: (v) => state.mutate((s) => s.settings.inbound.sniffing = v),
+      ),
+      if (Platform.isMacOS || Platform.isLinux)
+        SettingSwitch(
+          title: tr('Set the SOCKS proxy too'),
+          subtitle: tr('Besides HTTP and HTTPS, in the system proxy settings.'),
+          value: proxy.setSOCKS,
+          onChanged: (v) => state.mutate((s) => s.settings.systemProxy.setSOCKS = v),
+        ),
+      SettingRow(
+        title: tr('Bypass the system proxy for'),
+        below: CommitField(
+          value: proxy.bypass,
+          maxLines: 3,
+          monospace: true,
+          onCommit: (v) => state.mutate((s) => s.settings.systemProxy.bypass = v),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _TunSection extends StatelessWidget {
+  const _TunSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final tun = state.store.settings.tun;
+    return _Section(
+      title: tr('TUN mode'),
+      note: tr(
+          "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper."),
+      children: [
+        SettingRow(
+          title: 'MTU',
+          trailing: CommitField(
+            width: 110,
+            numeric: true,
+            value: '${tun.mtu}',
+            onCommit: (v) => state.mutate((s) => s.settings.tun.mtu = (int.tryParse(v) ?? 1500).clamp(1280, 9000).toInt()),
+          ),
+        ),
+        SettingRow(
+          title: tr('Interface'),
+          subtitle: tr('The next free utunN is used if this one is taken.'),
+          trailing: CommitField(
+            width: 130,
+            value: tun.interfaceName,
+            onCommit: (v) {
+              if (!TunSettings.isValidInterfaceName(v.trim())) {
+                return state.show(tr('Use utun followed by a number, like utun217.'), error: true);
+              }
+              state.mutate((s) => s.settings.tun.interfaceName = v.trim());
+            },
+          ),
+        ),
+        SettingRow(
+          title: tr('DNS for server addresses'),
+          subtitle: tr("Plain DNS servers used to look up your servers. Empty uses the network's own."),
+          below: CommitField(
+            value: tun.bootstrapDNS,
+            hint: tr('e.g. 1.1.1.1, 8.8.8.8'),
+            onCommit: (v) => state.mutate((s) => s.settings.tun.bootstrapDNS = v),
+          ),
+        ),
+        SettingRow(
+          title: tr('Protected Xray copy'),
+          subtitle: switch ((state.tunCoreVersion, state.tunCoreOutdated)) {
+            (null, _) => tr('Installed the first time TUN mode starts.'),
+            (final v, true) =>
+              tr("Version {0}, a different build than the app's core. It's replaced the next time TUN mode starts.", [v]),
+            (final v, false) => tr("Version {0}, the same build as the app's core.", [v]),
+          },
+          trailing: OutlinedButton(onPressed: state.updateProtectedCore, child: Text(tr('Reinstall'))),
+        ),
+      ],
+    );
+  }
+}
+
+class _KillSwitchSection extends StatelessWidget {
+  const _KillSwitchSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final ks = state.store.settings.killSwitch;
+    final helper = state.helperState;
+    return _Section(
+      title: tr('Kill switch'),
+      note: tr(
+          'Uses the macOS packet filter so only Xray can reach the internet. Needs the NoXray helper (installed once with your password).'),
+      children: [
+        SettingSwitch(title: tr('Kill switch'), value: ks.enabled, onChanged: state.setKillSwitch),
+        SettingSwitch(
+          title: tr('Allow the local network'),
+          subtitle: tr('Printers, AirDrop, router admin pages.'),
+          value: ks.allowLAN,
+          onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowLAN = v),
+        ),
+        SettingSwitch(
+          title: tr('Allow plain DNS'),
+          subtitle: tr('Lets server names be looked up. Off is stricter; NoXray then resolves through Xray.'),
+          value: ks.allowDNS,
+          onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowDNS = v),
+        ),
+        SettingSwitch(
+          title: tr('Keep blocking after I disconnect'),
+          subtitle: tr('Lockdown: nothing goes out until you reconnect or turn the kill switch off.'),
+          value: ks.keepOnDisconnect,
+          onChanged: (v) => state.mutate((s) => s.settings.killSwitch.keepOnDisconnect = v),
+        ),
+        SettingRow(
+          title: tr('Helper'),
+          subtitle: helper.title,
+          trailing: Wrap(spacing: 8, children: [
+            OutlinedButton(
+              onPressed: state.installHelper,
+              child: Text(helper.status == HelperStatus.notInstalled ? tr('Install') : tr('Reinstall')),
+            ),
+            if (helper.status != HelperStatus.notInstalled)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: NX.alert),
+                onPressed: state.uninstallHelper,
+                child: Text(tr('Remove')),
+              ),
+          ]),
+        ),
+      ],
+    );
+  }
+}
+
+class _DnsSection extends StatelessWidget {
+  const _DnsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final dns = state.store.settings.dns;
+    return _Section(title: 'DNS', children: [
+      SettingRow(
+        title: tr('Remote DNS'),
+        subtitle: tr('For sites that go through the proxy.'),
+        below: CommitField(
+          value: dns.remoteServer,
+          hint: 'https://1.1.1.1/dns-query',
+          onCommit: (v) => state.mutate((s) => s.settings.dns.remoteServer = v.trim()),
+        ),
+      ),
+      SettingRow(
+        title: tr('Direct DNS'),
+        subtitle: tr('For sites that go direct. “localhost” uses the system resolver.'),
+        below: CommitField(
+          value: dns.directServer,
+          hint: 'localhost',
+          onCommit: (v) => state.mutate((s) => s.settings.dns.directServer = v.trim()),
+        ),
+      ),
+      SettingRow(
+        title: tr('Query strategy'),
+        trailing: NxDropdown<String>(
+          width: 160,
+          value: dns.queryStrategy,
+          items: [('UseIP', tr('IPv4 and IPv6')), ('UseIPv4', tr('IPv4 only')), ('UseIPv6', tr('IPv6 only'))],
+          onChanged: (v) => state.mutate((s) => s.settings.dns.queryStrategy = v),
+        ),
+      ),
+      SettingRow(
+        title: tr('Hosts'),
+        subtitle: tr('One per line: domain and address.'),
+        below: CommitField(
+          value: dns.hosts,
+          maxLines: 5,
+          monospace: true,
+          hint: 'example.com 1.2.3.4',
+          onCommit: (v) => state.mutate((s) => s.settings.dns.hosts = v),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _TuningSection extends StatelessWidget {
+  const _TuningSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final s = state.store.settings;
+    return _Section(title: tr('Connection tuning'), children: [
+      SettingSwitch(
+        title: tr('Fragment the TLS handshake'),
+        subtitle: tr('Splits the first packet to get past filters that look for the server name.'),
+        value: s.fragment.enabled,
+        onChanged: (v) => state.mutate((x) => x.settings.fragment.enabled = v),
+      ),
+      if (s.fragment.enabled)
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          CommitField(
+              width: 150,
+              label: tr('Packets'),
+              value: s.fragment.packets,
+              onCommit: (v) => state.mutate((x) => x.settings.fragment.packets = v.trim())),
+          CommitField(
+              width: 150,
+              label: tr('Lengths'),
+              value: s.fragment.lengths,
+              onCommit: (v) => state.mutate((x) => x.settings.fragment.lengths = v.trim())),
+          CommitField(
+              width: 150,
+              label: tr('Delays (ms)'),
+              value: s.fragment.delays,
+              onCommit: (v) => state.mutate((x) => x.settings.fragment.delays = v.trim())),
+        ]),
+      SettingSwitch(
+        title: tr('Multiplex (Mux)'),
+        subtitle: tr('Shares one connection between many requests (not used with Vision flow, XHTTP or mKCP).'),
+        value: s.mux.enabled,
+        onChanged: (v) => state.mutate((x) => x.settings.mux.enabled = v),
+      ),
+      if (s.mux.enabled)
+        Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          CommitField(
+              width: 150,
+              label: tr('Concurrency'),
+              numeric: true,
+              value: '${s.mux.concurrency}',
+              onCommit: (v) => state.mutate((x) => x.settings.mux.concurrency = int.tryParse(v) ?? 8)),
+          CommitField(
+              width: 150,
+              label: tr('XUDP concurrency'),
+              numeric: true,
+              value: '${s.mux.xudpConcurrency}',
+              onCommit: (v) => state.mutate((x) => x.settings.mux.xudpConcurrency = int.tryParse(v) ?? 16)),
+          NxDropdown<String>(
+            width: 150,
+            value: s.mux.xudpProxyUDP443,
+            items: [('reject', tr('UDP 443: reject')), ('allow', tr('UDP 443: allow')), ('skip', tr('UDP 443: skip'))],
+            onChanged: (v) => state.mutate((x) => x.settings.mux.xudpProxyUDP443 = v),
+          ),
+        ]),
+      SettingRow(
+        title: tr('Delay test address'),
+        below: CommitField(
+          value: s.latencyTestURL,
+          onCommit: (v) => state.mutate((x) => x.settings.latencyTestURL = v.trim()),
+        ),
+      ),
+      SettingRow(
+        title: tr('Delay test timeout (seconds)'),
+        trailing: CommitField(
+          width: 90,
+          numeric: true,
+          value: '${s.latencyTimeout}',
+          onCommit: (v) => state.mutate((x) => x.settings.latencyTimeout = (int.tryParse(v) ?? 6).clamp(2, 60).toInt()),
+        ),
+      ),
+      SettingRow(
+        title: tr('Subscription User-Agent'),
+        subtitle: tr('Some panels send a different format per app; v2rayN gets share links.'),
+        below: CommitField(
+          value: s.subscriptionUserAgent,
+          onCommit: (v) => state.mutate((x) => x.settings.subscriptionUserAgent = v.trim()),
+        ),
+      ),
+      if (isDesktop)
+        SettingSwitch(
+          title: tr('Update subscriptions through the proxy'),
+          value: s.updateSubscriptionsViaProxy,
+          onChanged: (v) => state.mutate((x) => x.settings.updateSubscriptionsViaProxy = v),
+        ),
+    ]);
+  }
+}
+
+class _CoreSection extends StatelessWidget {
+  const _CoreSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final s = state.store.settings;
+    final core = state.core;
+    final busy = state.activity != null;
+    return _Section(
+      title: tr('Xray core'),
+      note: tr(
+          "NoXray runs NoDelay's custom-tuned Xray core, compiled from source and shipped inside the app. It's updated together with the app."),
+      children: [
+        SettingRow(
+          title: core == null ? tr('Missing from this build') : 'NoDelay Xray ${core.version ?? ''}'.trim(),
+          subtitle: core == null ? AppState.missingCoreMessage : core.build ?? tr("Couldn't read the version."),
+          trailing: OutlinedButton(onPressed: state.refreshCoreInfo, child: Text(tr('Check again'))),
+          below: core == null
+              ? null
+              : SelectableText(
+                  core.path,
+                  textDirection: TextDirection.ltr,
+                  style: NX.mono.copyWith(fontSize: 11.5, color: NX.tertiaryText),
+                ),
+        ),
+        if (state.activity != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6)),
+              const SizedBox(width: 10),
+              Text(state.activity!, style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+            ]),
+          ),
+        SettingRow(
+          title: tr('Geo files'),
+          subtitle: tr('Country and category lists used by routing rules.'),
+          trailing: OutlinedButton(onPressed: busy ? null : state.updateGeoFiles, child: Text(tr('Update'))),
+          below: NxDropdown<GeoSource>(
+            width: 320,
+            value: s.geoSource,
+            items: [for (final g in GeoSource.values) (g, tr(g.title))],
+            onChanged: (v) => state.mutate((x) => x.settings.geoSource = v),
+          ),
+        ),
+        SettingRow(
+          title: tr('Log level'),
+          trailing: NxDropdown<String>(
+            width: 140,
+            value: s.inbound.logLevel,
+            items: [
+              ('debug', tr('Debug')),
+              ('info', tr('Info')),
+              ('warning', tr('Warning')),
+              ('error', tr('Error')),
+              ('none', tr('None')),
+            ],
+            onChanged: (v) => state.mutate((x) => x.settings.inbound.logLevel = v),
+          ),
+        ),
+        SettingSwitch(
+          title: tr('Access log'),
+          subtitle: tr('Every connection in Logs. Noisy; useful for debugging rules.'),
+          value: s.inbound.accessLog,
+          onChanged: (v) => state.mutate((x) => x.settings.inbound.accessLog = v),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,233 @@
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../l10n/l10n.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class ChainsPage extends StatelessWidget {
+  const ChainsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final chains = state.store.chains;
+    return PageBody(children: [
+      PageHeader(
+        title: tr('Chains'),
+        subtitle: tr('Several servers in a row'),
+        actions: [
+          FilledButton.icon(
+            onPressed: state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain()),
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: Text(tr('New chain')),
+          ),
+        ],
+      ),
+      NxCard(
+        child: Text(
+          tr('Traffic enters the first server and leaves for the internet from the last. Use a chain to hide your real address from the exit server, or to reach a server that is blocked from your network.'),
+          style: const TextStyle(color: NX.secondaryText, height: 1.4, fontSize: 13),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (chains.isEmpty && state.store.nodes.length < 2)
+        Text(tr('Add at least two servers to build a chain.'), style: const TextStyle(color: NX.tertiaryText)),
+      for (final chain in chains) ...[_ChainCard(chain: chain), const SizedBox(height: 12)],
+    ]);
+  }
+}
+
+class _ChainCard extends StatelessWidget {
+  const _ChainCard({required this.chain});
+  final ProxyChain chain;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final target = Target.chain(chain.id);
+    final selected = state.store.selected == target;
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(chain.name.isEmpty ? tr('Chain') : chain.name, style: NX.display(17))),
+          if (selected) Tag(tr('Selected'), background: NX.blueTint, foreground: NX.blueTintText),
+        ]),
+        const SizedBox(height: 10),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 6, children: [
+          Tag(tr('You'), background: NX.raised, foreground: NX.tertiaryText),
+          for (final (index, id) in chain.hops.indexed) ...[
+            const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
+            Tag(state.store.node(id)?.displayName ?? tr('Deleted server'),
+                background: index == chain.hops.length - 1 ? NX.blueTint : NX.raised,
+                foreground: index == chain.hops.length - 1 ? NX.blueTintText : NX.neutralTintText),
+          ],
+          const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
+          Tag(tr('Internet'), background: NX.raised, foreground: NX.tertiaryText),
+        ]),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton(onPressed: () => state.selectAndConnect(target), child: Text(tr('Use'))),
+          OutlinedButton(onPressed: () => showChainEditor(context, chain.copy()), child: Text(tr('Edit'))),
+          OutlinedButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
+          LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: NX.alert),
+            onPressed: () async {
+              if (await confirm(context, title: tr('Delete “{0}”?', [chain.name]), message: tr('The servers stay.'))) {
+                state.deleteChain(chain.id);
+              }
+            },
+            child: Text(tr('Delete')),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+Future<void> showChainEditor(BuildContext context, ProxyChain chain) =>
+    showDialog<void>(context: context, builder: (context) => _ChainEditor(chain: chain));
+
+class _ChainEditor extends StatefulWidget {
+  const _ChainEditor({required this.chain});
+  final ProxyChain chain;
+
+  @override
+  State<_ChainEditor> createState() => _ChainEditorState();
+}
+
+class _ChainEditorState extends State<_ChainEditor> {
+  late final ProxyChain chain = widget.chain;
+
+  Future<void> _addHop() async {
+    final state = AppScope.read(context);
+    final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: state.store.nodes));
+    if (id != null) setState(() => chain.hops.add(id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.read(context);
+    final isNew = state.store.chain(chain.id) == null;
+    return AlertDialog(
+      backgroundColor: NX.card,
+      title: Text(isNew ? tr('New chain') : tr('Edit chain'), style: NX.display(19)),
+      content: SizedBox(
+        width: 520,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextFormField(
+            initialValue: chain.name,
+            onChanged: (v) => chain.name = v.trim(),
+            decoration: InputDecoration(labelText: tr('Name')),
+          ),
+          const SizedBox(height: 14),
+          SectionLabel(tr('Servers, in order')),
+          const SizedBox(height: 8),
+          if (chain.hops.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(tr('Add the entry server first, the exit server last.'), style: const TextStyle(color: NX.tertiaryText)),
+            ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320),
+            child: ListView(shrinkWrap: true, children: [
+              for (final (index, id) in chain.hops.indexed)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsetsDirectional.only(start: 12),
+                  decoration: BoxDecoration(color: NX.background, borderRadius: BorderRadius.circular(8)),
+                  child: Row(children: [
+                    Text('${index + 1}', style: const TextStyle(color: NX.tertiaryText, fontSize: 12)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(state.store.node(id)?.displayName ?? tr('Deleted server'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                    IconButton(
+                      tooltip: tr('Move up'),
+                      onPressed: index == 0 ? null : () => setState(() => chain.hops.insert(index - 1, chain.hops.removeAt(index))),
+                      icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                    ),
+                    IconButton(
+                      tooltip: tr('Move down'),
+                      onPressed: index == chain.hops.length - 1
+                          ? null
+                          : () => setState(() => chain.hops.insert(index + 1, chain.hops.removeAt(index))),
+                      icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+                    ),
+                    IconButton(
+                      tooltip: tr('Remove'),
+                      onPressed: () => setState(() => chain.hops.removeAt(index)),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                    ),
+                  ]),
+                ),
+            ]),
+          ),
+          TextButton.icon(onPressed: _addHop, icon: const Icon(Icons.add_rounded, size: 16), label: Text(tr('Add server'))),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        FilledButton(
+          onPressed: chain.hops.length < 2
+              ? null
+              : () {
+                  if (chain.name.isEmpty) chain.name = tr('Chain {0}', [state.store.chains.length + 1]);
+                  state.saveChain(chain);
+                  Navigator.pop(context);
+                },
+          child: Text(isNew ? tr('Create') : tr('Save')),
+        ),
+      ],
+    );
+  }
+}
+
+class _ServerPicker extends StatefulWidget {
+  const _ServerPicker({required this.nodes});
+  final List<Node> nodes;
+
+  @override
+  State<_ServerPicker> createState() => _ServerPickerState();
+}
+
+class _ServerPickerState extends State<_ServerPicker> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.toLowerCase();
+    final nodes = widget.nodes
+        .where((n) => n.proto != ProxyProtocol.custom || n.customJSON.isNotEmpty)
+        .where((n) => query.isEmpty || n.displayName.toLowerCase().contains(query))
+        .toList();
+    return AlertDialog(
+      backgroundColor: NX.card,
+      title: Text(tr('Choose a server'), style: NX.display(18)),
+      content: SizedBox(
+        width: 460,
+        height: 420,
+        child: Column(children: [
+          TextField(
+            autofocus: true,
+            onChanged: (v) => setState(() => _query = v),
+            decoration: InputDecoration(hintText: tr('Search'), prefixIcon: const Icon(Icons.search_rounded, size: 18)),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.builder(
+              itemCount: nodes.length,
+              itemBuilder: (context, i) => ListTile(
+                title: Text(nodes[i].displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(nodes[i].summary, style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText)),
+                onTap: () => Navigator.pop(context, nodes[i].id),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}

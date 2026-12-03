@@ -1,0 +1,152 @@
+// Core tests (no UI): run with `flutter test`.
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/config_builder.dart';
+import 'package:noxray/core/models.dart';
+import 'package:noxray/core/share_link.dart';
+import 'package:noxray/core/subscription.dart';
+import 'package:noxray/core/util.dart';
+
+void main() {
+  group('share links', () {
+    test('VLESS REALITY', () {
+      final node = ProxyLink.parse(
+          'vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&pbk=PUB&sid=ab&fp=chrome&sni=www.apple.com&flow=xtls-rprx-vision&type=tcp#My%20server');
+      expect(node.proto, ProxyProtocol.vless);
+      expect(node.address, 'example.com');
+      expect(node.port, 443);
+      expect(node.tls.security, 'reality');
+      expect(node.tls.realityPublicKey, 'PUB');
+      expect(node.flow, 'xtls-rprx-vision');
+      expect(node.name, 'My server');
+    });
+
+    test('VMess base64 JSON', () {
+      final json = jsonEncode({
+        'v': '2', 'ps': 'vm', 'add': '1.2.3.4', 'port': 8443, 'id': 'abc', 'net': 'ws', //
+        'path': '/ws', 'host': 'h.example', 'tls': 'tls',
+      });
+      final node = ProxyLink.parse('vmess://${base64.encode(utf8.encode(json))}');
+      expect(node.port, 8443);
+      expect(node.transport.network, 'ws');
+      expect(node.transport.path, '/ws');
+      expect(node.tls.security, 'tls');
+    });
+
+    test('Shadowsocks SIP002 and legacy', () {
+      final sip = ProxyLink.parse('ss://${B64.encodeUrlSafe('aes-256-gcm:pw')}@5.6.7.8:8388#ss');
+      expect(sip.method, 'aes-256-gcm');
+      expect(sip.password, 'pw');
+      final legacy = ProxyLink.parse('ss://${B64.encode('chacha20-ietf-poly1305:pw@9.9.9.9:1234')}');
+      expect(legacy.address, '9.9.9.9');
+      expect(legacy.port, 1234);
+    });
+
+    test('Hysteria2 with port hopping', () {
+      final node = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
+      expect(node.port, 443);
+      expect(node.hysteria.hopPorts, '443,20000-30000');
+      expect(node.hysteria.obfsType, 'salamander');
+    });
+
+    test('export round trip', () {
+      final node = ProxyLink.parse('trojan://p%40ss@t.example:443?security=tls&sni=t.example&type=ws&path=%2Fx#T');
+      final again = ProxyLink.parse(ProxyLink.export(node)!);
+      expect(again.password, 'p@ss');
+      expect(again.transport.path, '/x');
+      expect(again.name, 'T');
+    });
+  });
+
+  group('subscriptions', () {
+    test('base64 list', () {
+      final body = base64.encode(utf8.encode('trojan://a@b.example:443#one\nvless://u@c.example:443#two\n'));
+      final result = SubscriptionDecoder.decode(utf8.encode(body));
+      expect(result.nodes.length, 2);
+      expect(result.format, 'Base64 share links');
+    });
+
+    test('userinfo header', () {
+      final usage = SubscriptionDecoder.parseUserInfo('upload=10; download=20; total=100; expire=1700000000');
+      expect(usage.upload, 10);
+      expect(usage.total, 100);
+      expect(usage.expire!.year, 2023);
+    });
+  });
+
+  group('config builder', () {
+    AppStore storeWith(List<Node> nodes) => AppStore()..nodes = nodes;
+
+    test('chain uses dialerProxy from entry to exit', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final b = ProxyLink.parse('trojan://p@b.example:443#B');
+      final store = storeWith([a, b]);
+      final chain = ProxyChain()
+        ..name = 'AB'
+        ..hops = [a.id, b.id];
+      store.chains = [chain];
+      final config = XrayConfigBuilder(store).buildMain(Target.chain(chain.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final exit = outbounds.firstWhere((o) => o['tag'] == 'proxy');
+      expect(at(exit, ['streamSettings', 'sockopt', 'dialerProxy']), 'proxy-hop1');
+    });
+
+    test('rule with domains and IPs becomes two Xray rules', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final store = storeWith([a]);
+      store.routing.bypassIran = false;
+      store.routing.rules = [
+        RoutingRule()
+          ..name = 'r'
+          ..domains = ['example.org']
+          ..ips = ['10.1.0.0/16']
+          ..outbound = RuleOutbound.direct
+      ];
+      final config = XrayConfigBuilder(store).buildMain(Target.node(a.id));
+      final rules = (at(config, ['routing', 'rules']) as List).cast<Map<String, dynamic>>();
+      expect(rules.where((r) => r['outboundTag'] == 'direct' && r['domain'] != null).first['domain'], ['domain:example.org']);
+      expect(rules.any((r) => r['ip'] is List && (r['ip'] as List).contains('10.1.0.0/16')), isTrue);
+    });
+
+    test('TUN binds outbounds and hijacks DNS', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id),
+          tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['192.168.1.1']));
+      final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
+      expect(at(proxy, ['streamSettings', 'sockopt', 'interface']), 'en0');
+      final first = at(config, ['routing', 'rules', 0]) as Map;
+      expect(first['outboundTag'], 'dns-out');
+    });
+
+    test('Hysteria2 port hopping comes before salamander', () {
+      final h = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
+      final config = XrayConfigBuilder(storeWith([h])).buildMain(Target.node(h.id));
+      final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
+      final masks = (at(proxy, ['streamSettings', 'finalmask', 'udp']) as List).cast<Map<String, dynamic>>();
+      expect(masks.map((m) => m['type']), ['udphop', 'salamander']);
+      expect(at(masks.first, ['settings', 'remotePorts']), '443,20000-30000');
+    });
+
+    test('never emits allowInsecure, which NoDelay\'s core rejects', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443?security=tls&allowInsecure=1#A');
+      expect(a.tls.allowInsecure, isTrue);
+      final store = storeWith([a])..settings.legacyAllowInsecure = true;
+      final config = XrayConfigBuilder(store).buildMain(Target.node(a.id));
+      expect(jsonEncode(config).contains('allowInsecure'), isFalse);
+    });
+  });
+
+  test('state.json stays Swift compatible', () {
+    final store = AppStore()..selected = const Target.node('ABC');
+    store.routing.rules = [RoutingRule()..outbound = RuleOutbound.proxy];
+    final json = store.toJson();
+    expect(json['selected'], {
+      'node': {'_0': 'ABC'}
+    });
+    expect((json['routing']['rules'] as List).first['outbound'], {'proxy': <String, dynamic>{}});
+    final again = AppStore.fromJson(jsonDecode(jsonEncode(json)) as Map<String, dynamic>);
+    expect(again.selected, const Target.node('ABC'));
+    expect(again.routing.rules.first.outbound, RuleOutbound.proxy);
+  });
+}

@@ -1,0 +1,139 @@
+# NoXray (Flutter)
+
+One codebase for macOS, Windows, Linux, Android and iOS, in the NoDelay design: the calm navy
+interface, the fox connect button with its split ring, and the fox in the menu bar.
+
+This replaces the SwiftUI app in the repository root. The Swift helper (`Sources/NoXrayHelper`)
+stays: on macOS it powers the kill switch and TUN mode, exactly as before.
+
+NoXray runs one core: NoDelay's own Xray build (see [NoDelay's Xray core](#nodelays-xray-core)),
+compiled from source and shipped inside the app. It never downloads another core.
+
+## Where each platform stands
+
+| Platform | Works now | Next |
+|---|---|---|
+| macOS | System proxy, TUN mode, kill switch (through the helper), menu bar, open at login | — |
+| Windows | System proxy, manual mode, tray, open at login | TUN (wintun) and kill switch |
+| Linux | System proxy (GNOME, KDE), manual mode, tray, open at login | TUN and kill switch |
+| Android | The whole interface | Xray inside `VpnService` |
+| iOS | The whole interface | Xray inside a Network Extension (needs a paid Apple developer account) |
+
+Everything else is shared: servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
+Hysteria2, WireGuard, raw Xray JSON), subscriptions with usage and expiry, proxy chains, routing
+rules, real-delay tests, the generated Xray config, logs.
+
+## Build on macOS
+
+1. Install Flutter, Xcode and Go (Go compiles the core):
+   ```sh
+   brew install --cask flutter
+   brew install go
+   # Xcode from the App Store, then:
+   sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+   flutter doctor
+   ```
+2. Generate the platform folders, fetch packages and write the icons (once):
+   ```sh
+   cd app
+   bash tool/bootstrap.sh
+   ```
+3. Build NoXray.app with the core and the helper inside, and install it:
+   ```sh
+   bash tool/build_macos.sh --install
+   ```
+   This replaces `/Applications/NoXray.app` (the Swift build). Quit the Swift NoXray first.
+
+While developing, run `bash tool/build_core.sh` once, then `flutter run -d macos`: the app finds
+the core in `build/core/macos/`. The kill switch and TUN mode need the helper, which is installed
+from a built app (Settings › Kill switch › Install), or point `NOXRAY_HELPER` at
+`../.build/release/NoXrayHelper`.
+
+Your servers, subscriptions and settings carry over: on macOS the app uses the same folder
+(`~/Library/Application Support/NoXray`) and the same `state.json` format as the Swift build, and
+the same helper.
+
+## Build on Windows and Linux
+
+Install Flutter, Git and Go first (Windows: `winget install GoLang.Go Git.Git`).
+
+Windows (PowerShell, in `app`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\bootstrap.ps1        # once
+powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1    # core + app
+```
+
+The app ends up in `build\windows\x64\runner\Release\` with the core in its `core\` folder;
+copy the whole folder to install it.
+
+Linux (in `app`; the tray needs `libayatana-appindicator3-dev`):
+
+```sh
+bash tool/bootstrap.sh       # once
+bash tool/build_linux.sh     # core + app, into build/linux/x64/release/bundle/
+```
+
+For `flutter run -d windows` or `-d linux`, build the core once with `tool/build_core.ps1` or
+`tool/build_core.sh`; the app finds it in `build/core/`.
+
+## NoDelay's Xray core
+
+The core is the NoDelay fork of Xray-core, the same build the NoDelay servers run
+(`pasarguard-node-custom-xray`):
+
+- Source: https://github.com/T3ST3ST3R0N/Xray-core
+- Pinned commit: in `tool/xray_core.env` (currently `7e50e60`)
+
+`tool/build_core.sh` (and `tool/build_core.ps1` on Windows) fetches exactly that commit, checks
+it out and compiles it the way the server image does:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+  -ldflags="-s -w -buildid= -X github.com/xtls/xray-core/core.build=<commit>" ./main
+```
+
+On macOS it builds arm64 and x86_64 and joins them into one universal binary. Next to the core it
+puts `geoip.dat` and `geosite.dat` (Loyalsoldier, checked against their published SHA-256), the
+MPL-2.0 `LICENSE` and a `SOURCE.txt` naming the source and commit, which is what the license asks
+for when the binary is shipped. The build scripts copy all of it into the app:
+`NoXray.app/Contents/Resources/core/` on macOS, `core/` next to the executable on Windows and
+Linux. Settings › Xray core shows the version line, with the commit, of the core the app found.
+
+- **Move to a newer core:** put the new full commit hash in `tool/xray_core.env`, then rebuild
+  the app. On macOS, TUN mode notices that its protected copy of the core is a different build and
+  replaces it the next time it starts (one administrator prompt).
+- **Work on the core itself:** `XRAY_SRC=/path/to/your/Xray-core bash tool/build_core.sh` builds
+  your checkout as it is (the version line then shows its commit, with `-dirty` for uncommitted
+  changes). Debug builds of the app (`flutter run`) also take `NOXRAY_CORE=/path/to/xray`; release
+  builds only ever run the core inside them.
+- **Go version:** the core asks for Go 1.27 (its `go.mod`); an older Go 1.21+ downloads that
+  version by itself. `GOTOOLCHAIN=go1.27.3` matches the servers' Go exactly. If Go can't download
+  modules from where you are, set `GOPROXY` (for example `https://goproxy.io,direct`) or build
+  through a proxy.
+- Go 1.25 and later make binaries that need macOS 12 or newer, so NoXray's core does too.
+
+NoXray writes standard Xray configs. Two things changed with this core: links that ask for
+`allowInsecure` need a pinned certificate instead (the core refuses `allowInsecure`), and
+Hysteria2 port hopping is written as a `udphop` mask.
+
+## Display font
+
+Titles use Space Grotesk when it's bundled: put the `.ttf` files in `assets/fonts/` and uncomment
+the `fonts:` block in `pubspec.yaml`. Without them the platform font is used.
+
+## Layout
+
+- `lib/core`: plain Dart, no Flutter. Models (state.json), share links, subscriptions, custom
+  configs, geo-file lookups and the Xray config builder. `flutter test` covers it.
+- `lib/platform`: the Xray process, finding the bundled core, geo downloads, the system proxy per OS (macOS
+  networksetup, Windows registry + WinINet, GNOME/KDE), the macOS helper bridge, delay tests,
+  traffic counters, open at login, and the Android/iOS VPN channel (`noxray/vpn`).
+- `lib/state`: `AppState` (connect lifecycle, kill switch, TUN, network changes, subscriptions,
+  persistence) and the log buffer.
+- `lib/ui`: the design system (`theme.dart`, `fox.dart`, `widgets.dart`) and the screens.
+- `tool/`: setup and build scripts, and `xray_core.env` (the core's source and commit).
+  `macos/Runner/` holds the few files that differ from Flutter's
+  template (no sandbox, keep running when the window closes, bundle name and identifier).
+
+The mobile VPN contract (methods and events) is documented in `lib/platform/mobile_vpn.dart`.

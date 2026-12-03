@@ -1,0 +1,696 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../core/format.dart';
+import '../core/models.dart';
+import '../core/share_link.dart';
+import '../l10n/l10n.dart';
+import '../state/app_state.dart';
+import 'chains.dart';
+import 'node_editor.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// Which groups the list shows.
+sealed class _Filter {
+  const _Filter();
+}
+
+class _All extends _Filter {
+  const _All();
+}
+
+class _Manual extends _Filter {
+  const _Manual();
+}
+
+class _Chains extends _Filter {
+  const _Chains();
+}
+
+class _Sub extends _Filter {
+  const _Sub(this.id);
+  final String id;
+}
+
+class ServersPage extends StatefulWidget {
+  const ServersPage({super.key});
+
+  @override
+  State<ServersPage> createState() => _ServersPageState();
+}
+
+class _ServersPageState extends State<ServersPage> {
+  String _query = '';
+  _Filter _filter = const _All();
+
+  bool _matches(Node n) {
+    final q = _query.trim().toLowerCase();
+    return q.isEmpty || n.displayName.toLowerCase().contains(q) || n.address.toLowerCase().contains(q);
+  }
+
+  bool _shows(_Filter group) => switch (_filter) {
+        _All() => true,
+        _Manual() => group is _Manual,
+        _Chains() => group is _Chains,
+        _Sub(:final id) => group is _Sub && group.id == id,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final compact = isCompact(context);
+    final store = state.store;
+    final manual = state.nodesIn(null);
+    final busy = state.testing.isNotEmpty;
+    final shortcut = Platform.isMacOS ? '⇧⌘V' : (Platform.isWindows || Platform.isLinux ? 'Ctrl+Shift+V' : null);
+
+    // The filter points at a subscription that was deleted.
+    final filter = _filter;
+    if (filter is _Sub && store.subscription(filter.id) == null) _filter = const _All();
+
+    final chips = <(_Filter, String)>[
+      (const _All(), tr('All {0}', [store.nodes.length])),
+      for (final sub in store.subscriptions) (_Sub(sub.id), '${_subName(sub)} ${state.nodesIn(sub.id).length}'),
+      if (manual.isNotEmpty) (const _Manual(), tr('Manual {0}', [manual.length])),
+      if (store.chains.isNotEmpty) (const _Chains(), tr('Chains {0}', [store.chains.length])),
+    ];
+
+    final groups = <Widget>[
+      for (final sub in store.subscriptions)
+        if (_shows(_Sub(sub.id))) _SubscriptionGroup(subscription: sub, nodes: state.nodesIn(sub.id).where(_matches).toList()),
+      if (_shows(const _Manual())) _ManualGroup(nodes: manual.where(_matches).toList()),
+      if (store.chains.isNotEmpty && _shows(const _Chains())) _ChainGroup(query: _query),
+    ];
+
+    final search = SizedBox(
+      height: 38,
+      child: TextField(
+        onChanged: (v) => setState(() => _query = v),
+        style: const TextStyle(fontSize: 14),
+        decoration: InputDecoration(
+          hintText: tr('Search servers'),
+          prefixIcon: const Icon(Icons.search_rounded, size: 17, color: NX.tertiaryText),
+          prefixIconConstraints: const BoxConstraints(minWidth: 38),
+          fillColor: NX.sidebar,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: NX.control)),
+        ),
+      ),
+    );
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(compact ? 16 : 36, compact ? 12 : 28, compact ? 16 : 36, 36),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1120),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              PageHeader(
+                title: tr('Servers'),
+                subtitle: [
+                  tr('{0} servers', [store.nodes.length]),
+                  store.subscriptions.length == 1 ? tr('1 subscription') : tr('{0} subscriptions', [store.subscriptions.length]),
+                  store.chains.length == 1 ? tr('1 chain') : tr('{0} chains', [store.chains.length]),
+                ].join(' · '),
+                actions: [
+                  _HeaderButton(
+                    onPressed: state.importFromClipboard,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(tr('Import')),
+                      if (shortcut != null) ...[
+                        const SizedBox(width: 6),
+                        Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
+                      ],
+                    ]),
+                  ),
+                  _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
+                  SizedBox(
+                    height: 38,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                      ),
+                      onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
+                      child: Text(tr('Use fastest')),
+                    ),
+                  ),
+                ],
+              ),
+              if (compact) ...[
+                search,
+                const SizedBox(height: 10),
+                _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f)),
+              ] else
+                Row(children: [
+                  Expanded(child: _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f))),
+                  const SizedBox(width: 12),
+                  SizedBox(width: 280, child: search),
+                ]),
+              const SizedBox(height: 20),
+              for (final group in groups) Padding(padding: const EdgeInsets.only(bottom: 16), child: group),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _subName(ProxySubscription sub) => sub.name.isEmpty ? (Uri.tryParse(sub.url)?.host ?? tr('Subscription')) : sub.name;
+
+class _HeaderButton extends StatelessWidget {
+  const _HeaderButton({required this.onPressed, required this.child});
+  final VoidCallback? onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 38,
+        child: OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            backgroundColor: NX.card,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+          ),
+          onPressed: onPressed,
+          child: child,
+        ),
+      );
+}
+
+class _Chips extends StatelessWidget {
+  const _Chips({required this.chips, required this.selected, required this.onSelect});
+  final List<(_Filter, String)> chips;
+  final _Filter selected;
+  final ValueChanged<_Filter> onSelect;
+
+  bool _same(_Filter a, _Filter b) => switch ((a, b)) {
+        (_Sub(id: final x), _Sub(id: final y)) => x == y,
+        _ => a.runtimeType == b.runtimeType,
+      };
+
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final (filter, label) in chips)
+          Builder(builder: (context) {
+            final on = _same(filter, selected);
+            return SizedBox(
+              height: 34,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: on ? NX.selectedFill : Colors.transparent,
+                  foregroundColor: on ? NX.selectedText : NX.secondaryText,
+                  side: BorderSide(color: on ? const Color(0xFF3A5285) : NX.control),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                onPressed: () => onSelect(filter),
+                child: Text(label),
+              ),
+            );
+          }),
+      ]);
+}
+
+/// A rounded card: a header, then rows separated by hairlines.
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.header, required this.rows, this.empty});
+  final Widget header;
+  final List<Widget> rows;
+  final String? empty;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: NX.card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: NX.line),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          header,
+          for (final row in rows) DecoratedBox(
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
+            child: row,
+          ),
+          if (rows.isEmpty && empty != null)
+            Container(
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Text(empty!, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
+            ),
+        ]),
+      );
+}
+
+/// Group header: title and details on the left; the group's buttons on the right.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({required this.title, required this.meta, required this.buttons, this.metaColor, this.usage});
+  final String title;
+  final String meta;
+  final Color? metaColor;
+  final Widget? usage;
+  final List<Widget> buttons;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 12, 14),
+        child: Row(children: [
+          Expanded(
+            child: Wrap(spacing: 20, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(meta, style: TextStyle(fontSize: 12, color: metaColor ?? NX.secondaryText)),
+              ]),
+              if (usage != null) SizedBox(width: 240, child: usage),
+            ]),
+          ),
+          const SizedBox(width: 12),
+          ...buttons,
+        ]),
+      );
+}
+
+/// Test delay · use fastest · sort by delay (icon buttons) for a list of servers.
+List<Widget> _speedButtons(AppState state, List<Node> nodes, {required VoidCallback onSort}) {
+  final busy = nodes.any((n) => state.testing.contains(n.id));
+  final enabled = nodes.isNotEmpty && !busy;
+  return [
+    IconButton(
+      tooltip: tr('Test delay'),
+      onPressed: enabled ? () => state.testLatency(nodes.map((n) => Target.node(n.id)).toList()) : null,
+      icon: const Icon(Icons.speed_rounded, size: 18),
+    ),
+    IconButton(
+      tooltip: tr('Use fastest'),
+      onPressed: enabled ? () => state.useFastest(nodes) : null,
+      icon: const Icon(Icons.bolt_rounded, size: 18),
+    ),
+    IconButton(
+      tooltip: tr('Sort by delay'),
+      onPressed: enabled ? onSort : null,
+      icon: const Icon(Icons.sort_rounded, size: 18),
+    ),
+    const SizedBox(width: 6),
+  ];
+}
+
+Widget _groupAction(String label, VoidCallback? onPressed, {bool busy = false}) => SizedBox(
+      height: 32,
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          textStyle: const TextStyle(fontSize: 13),
+        ),
+        onPressed: busy ? null : onPressed,
+        child: busy
+            ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
+            : Text(label),
+      ),
+    );
+
+class _SubscriptionGroup extends StatelessWidget {
+  const _SubscriptionGroup({required this.subscription, required this.nodes});
+  final ProxySubscription subscription;
+  final List<Node> nodes;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final sub = subscription;
+    final refreshing = state.refreshing.contains(sub.id);
+    final failed = sub.lastError != null;
+    final meta = [
+      tr('Subscription'),
+      if (failed)
+        tr('update failed')
+      else if (sub.lastUpdated != null)
+        tr('updated {0}', [Format.relative(sub.lastUpdated!)])
+      else
+        tr('not updated yet'),
+      if (sub.autoUpdateHours > 0) tr('every {0} h', [sub.autoUpdateHours]),
+    ].join(' · ');
+    final used = sub.usedBytes;
+    final total = sub.totalBytes;
+    Widget? usage;
+    if (used != null && total != null && total > 0) {
+      final fraction = (used / total).clamp(0.0, 1.0).toDouble();
+      final left = sub.expiresAt == null ? '' : ' · ${_daysLeft(sub.expiresAt!)}';
+      usage = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: LinearProgressIndicator(
+            value: fraction,
+            minHeight: 6,
+            backgroundColor: NX.control,
+            color: fraction > 0.9 ? NX.directData : NX.accent,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('${tr('{0} of {1} GB', [_gb(used), _gb(total)])}$left',
+            style: const TextStyle(fontSize: 12, color: NX.secondaryText, fontFeatures: [FontFeature.tabularFigures()])),
+      ]);
+    } else if (sub.expiresAt != null) {
+      usage = Text(_daysLeft(sub.expiresAt!), style: const TextStyle(fontSize: 12, color: NX.secondaryText));
+    }
+    return _GroupCard(
+      header: _GroupHeader(
+        title: _subName(sub),
+        meta: meta,
+        metaColor: failed ? NX.alert : null,
+        usage: usage,
+        buttons: [
+          ..._speedButtons(state, nodes, onSort: () => state.sortByLatency(sub.id)),
+          _groupAction(tr('Update'), () => state.refreshSubscription(sub.id), busy: refreshing),
+        ],
+      ),
+      rows: [for (final node in nodes) NodeRow(node: node)],
+      empty: failed ? sub.lastError : tr('No servers yet. Press Update.'),
+    );
+  }
+
+  static String _gb(int bytes) {
+    final gb = bytes / (1024 * 1024 * 1024);
+    return gb >= 100 ? gb.round().toString() : gb.toStringAsFixed(1);
+  }
+
+  static String _daysLeft(DateTime expires) {
+    final days = expires.difference(DateTime.now()).inDays;
+    if (expires.isBefore(DateTime.now())) return tr('expired');
+    return days == 1 ? tr('1 day left') : tr('{0} days left', [days]);
+  }
+}
+
+class _ManualGroup extends StatelessWidget {
+  const _ManualGroup({required this.nodes});
+  final List<Node> nodes;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final count = state.nodesIn(null).length;
+    return _GroupCard(
+      header: _GroupHeader(
+        title: tr('Manual'),
+        meta: count == 1 ? tr('Added by hand · 1 server') : tr('Added by hand · {0} servers', [count]),
+        buttons: [
+          if (count > 0) ..._speedButtons(state, nodes, onSort: () => state.sortByLatency(null)),
+          _groupAction(tr('Add server'), () => showNodeEditor(context, Node())),
+        ],
+      ),
+      rows: [for (final node in nodes) NodeRow(node: node)],
+      empty: tr('Servers you add by hand or import from a link appear here.'),
+    );
+  }
+}
+
+class _ChainGroup extends StatelessWidget {
+  const _ChainGroup({required this.query});
+  final String query;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final q = query.trim().toLowerCase();
+    final chains = state.store.chains.where((c) => q.isEmpty || c.name.toLowerCase().contains(q)).toList();
+    final busy = chains.any((c) => state.testing.contains(c.id));
+    return _GroupCard(
+      header: _GroupHeader(
+        title: tr('Chains'),
+        meta: tr('Several servers in a row · {0}', [state.store.chains.length]),
+        buttons: [
+          IconButton(
+            tooltip: tr('Test delay'),
+            onPressed: chains.isEmpty || busy ? null : () => state.testLatency(chains.map((c) => Target.chain(c.id)).toList()),
+            icon: const Icon(Icons.speed_rounded, size: 18),
+          ),
+          const SizedBox(width: 6),
+          _groupAction(tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
+        ],
+      ),
+      rows: [for (final chain in chains) ChainRow(chain: chain)],
+    );
+  }
+}
+
+/// "DE" from a flag emoji in the name (regional indicator letters), or null.
+String? _countryCode(String name) {
+  final runes = name.runes.toList();
+  for (var i = 0; i + 1 < runes.length; i++) {
+    final a = runes[i] - 0x1F1E6;
+    final b = runes[i + 1] - 0x1F1E6;
+    if (a >= 0 && a < 26 && b >= 0 && b < 26) return String.fromCharCodes([0x41 + a, 0x41 + b]);
+  }
+  return null;
+}
+
+/// The name without flag emoji (the country code has its own column).
+String _plainName(String name) {
+  final runes = name.runes.where((r) => r < 0x1F1E6 || r > 0x1F1FF);
+  final text = String.fromCharCodes(runes).trim();
+  return text.isEmpty ? name : text;
+}
+
+class NodeRow extends StatelessWidget {
+  const NodeRow({super.key, required this.node});
+  final Node node;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final target = Target.node(node.id);
+    final selected = state.store.selected == target;
+    final link = ProxyLink.export(node);
+    final unsupported = node.unsupportedReason;
+    return _Row(
+      selected: selected,
+      onSelect: () => state.select(target),
+      onConnect: () => state.selectAndConnect(target),
+      menu: (context) => _nodeMenu(context, state, node, link),
+      leading: SizedBox(
+        width: 28,
+        child: Text(_countryCode(node.name) ?? '',
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: NX.secondaryText)),
+      ),
+      title: _plainName(node.displayName),
+      detail: unsupported ?? node.summary,
+      detailColor: unsupported == null ? null : NX.alert,
+      tags: [
+        if (selected) const _InUse(),
+        if (node.tls.allowInsecure && node.tls.pinnedPeerCertSha256.isEmpty)
+          Tag(tr('Needs cert pin'), background: NX.orangeTint, foreground: NX.orangeText),
+      ],
+      latency: LatencyBadge(result: state.latencies[node.id], testing: state.testing.contains(node.id)),
+      qr: link == null ? null : () => _showQr(context, node.displayName, link),
+    );
+  }
+
+  static List<PopupMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) => [
+        PopupMenuItem(value: () => state.selectAndConnect(Target.node(node.id)), child: Text(tr('Connect'))),
+        PopupMenuItem(value: () => state.testLatency([Target.node(node.id)]), child: Text(tr('Test delay'))),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: () => showNodeEditor(context, node.copy()), child: Text(tr('Edit…'))),
+        PopupMenuItem(value: () => state.duplicate(node), child: Text(tr('Duplicate'))),
+        if (link != null)
+          PopupMenuItem(value: () => copyText(context, link, tr('Share link copied.')), child: Text(tr('Copy share link'))),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: () async {
+            if (await confirm(context, title: tr('Delete “{0}”?', [node.displayName]), message: tr("This can't be undone."))) {
+              state.deleteNodes({node.id});
+            }
+          },
+          child: Text(tr('Delete'), style: const TextStyle(color: NX.alert)),
+        ),
+      ];
+}
+
+class ChainRow extends StatelessWidget {
+  const ChainRow({super.key, required this.chain});
+  final ProxyChain chain;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final target = Target.chain(chain.id);
+    final selected = state.store.selected == target;
+    return _Row(
+      selected: selected,
+      onSelect: () => state.select(target),
+      onConnect: () => state.selectAndConnect(target),
+      menu: (context) => [
+        PopupMenuItem(value: () => state.selectAndConnect(target), child: Text(tr('Connect'))),
+        PopupMenuItem(value: () => state.testLatency([target]), child: Text(tr('Test delay'))),
+        PopupMenuItem(value: () => showChainEditor(context, chain.copy()), child: Text(tr('Edit…'))),
+      ],
+      leading: const SizedBox(width: 28, child: Icon(Icons.link_rounded, size: 16, color: NX.secondaryText)),
+      title: chain.name.isEmpty ? tr('Chain') : chain.name,
+      detail: state.detailOf(target),
+      tags: [if (selected) const _InUse()],
+      latency: LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
+    );
+  }
+}
+
+class _InUse extends StatelessWidget {
+  const _InUse();
+
+  @override
+  Widget build(BuildContext context) => Text(
+        tr('IN USE'),
+        // Letter spacing breaks up joined Persian letters.
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: isPersian ? 0 : 0.66, color: NX.blueText),
+      );
+}
+
+class _Radio extends StatelessWidget {
+  const _Radio({required this.selected, required this.onTap});
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: selected ? NX.radio : const Color(0xFF4A556D), width: 2),
+            ),
+            child: Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? NX.radio : Colors.transparent),
+            ),
+          ),
+        ),
+      );
+}
+
+/// A server or chain row: radio, country, name and details, tags, delay, QR and more.
+class _Row extends StatelessWidget {
+  const _Row({
+    required this.selected,
+    required this.onSelect,
+    required this.onConnect,
+    required this.menu,
+    required this.leading,
+    required this.title,
+    required this.detail,
+    required this.latency,
+    this.detailColor,
+    this.tags = const [],
+    this.qr,
+  });
+
+  final bool selected;
+  final VoidCallback onSelect;
+  final VoidCallback onConnect;
+  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext) menu;
+  final Widget leading;
+  final String title;
+  final String detail;
+  final Color? detailColor;
+  final List<Widget> tags;
+  final Widget latency;
+  final VoidCallback? qr;
+
+  Future<void> _openMenu(BuildContext context, Offset position) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final action = await showMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      items: menu(context),
+    );
+    action?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: selected ? NX.selectedRow : Colors.transparent,
+        child: InkWell(
+          onTap: onSelect,
+          onDoubleTap: onConnect,
+          onLongPress: () {
+            final box = context.findRenderObject() as RenderBox;
+            _openMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
+          },
+          onSecondaryTapUp: (details) => _openMenu(context, details.globalPosition),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 10, 10),
+            child: Row(children: [
+              _Radio(selected: selected, onTap: onSelect),
+              const SizedBox(width: 14),
+              leading,
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(detail,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: detailColor ?? NX.tertiaryText)),
+                ]),
+              ),
+              for (final tag in tags) Padding(padding: const EdgeInsetsDirectional.only(start: 14), child: tag),
+              const SizedBox(width: 14),
+              latency,
+              const SizedBox(width: 6),
+              if (qr != null)
+                IconButton(tooltip: tr('Share as QR code'), onPressed: qr, icon: const Icon(Icons.qr_code_2_rounded, size: 17))
+              else
+                const SizedBox(width: 40),
+              Builder(
+                builder: (context) => IconButton(
+                  tooltip: tr('More'),
+                  icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                  onPressed: () {
+                    final box = context.findRenderObject() as RenderBox;
+                    _openMenu(context, box.localToGlobal(box.size.bottomCenter(Offset.zero)));
+                  },
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
+Future<void> _showQr(BuildContext context, String name, String link) => showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: NX.card,
+        title: Text(name, style: NX.display(18), maxLines: 2, overflow: TextOverflow.ellipsis),
+        content: SizedBox(
+          width: 300,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+              child: QrImageView(data: link, size: 260, backgroundColor: Colors.white),
+            ),
+            const SizedBox(height: 12),
+            Text(tr('Scan it with NoXray or any v2ray app on another device.'),
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => copyText(context, link, tr('Share link copied.')), child: Text(tr('Copy link'))),
+          FilledButton(onPressed: () => Navigator.pop(context), child: Text(tr('Done'))),
+        ],
+      ),
+    );

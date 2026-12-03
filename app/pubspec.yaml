@@ -1,0 +1,61 @@
+name: noxray
+description: NoXray, a lightweight Xray client by NoDelay for macOS, Windows, Linux, Android and iOS.
+publish_to: none
+version: 2.0.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  crypto: ^3.0.3
+  ffi: ^2.1.0
+  path: ^1.9.0
+  path_provider: ^2.1.4
+  qr_flutter: ^4.1.0
+  tray_manager: ^0.5.3
+  url_launcher: ^6.3.0
+  window_manager: ^0.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/brand/
+    - assets/tray/
+  # Optional display font. Put the Space Grotesk files in assets/fonts/ and uncomment;
+  # without them the platform font is used.
+  # fonts:
+  #   - family: SpaceGrotesk
+  #     fonts:
+  #       - asset: assets/fonts/SpaceGrotesk-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/SpaceGrotesk-SemiBold.ttf
+  #         weight: 600
+  #       - asset: assets/fonts/SpaceGrotesk-Bold.ttf
+  #         weight: 700
+
+# `dart run flutter_launcher_icons` (run by tool/bootstrap.sh) writes the icons for every platform.
+flutter_launcher_icons:
+  image_path: assets/icon/app_icon.png
+  android: true
+  adaptive_icon_background: "#0A1530"
+  adaptive_icon_foreground: assets/icon/app_icon_foreground.png
+  ios: true
+  remove_alpha_ios: true
+  macos:
+    generate: true
+    image_path: assets/icon/app_icon_macos.png
+  windows:
+    generate: true
+    image_path: assets/icon/app_icon.png
+    icon_size: 256

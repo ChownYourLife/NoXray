@@ -1,0 +1,116 @@
+// Persian strings for tr(); see l10n.dart.
+const faState = <String, String>{
+  // Enum titles (lib/core/models.dart)
+  'Rules': 'قوانین',
+  'Global': 'سراسری',
+  'Direct': 'مستقیم',
+  'System Proxy': 'پروکسی سیستم',
+  'TUN': 'TUN',
+  'Manual': 'دستی',
+  'Loyalsoldier (global, enhanced)': 'Loyalsoldier (سراسری، تقویت‌شده)',
+  'Chocolate4U (optimized for Iran)': 'Chocolate4U (بهینه‌شده برای ایران)',
+  'v2fly (official)': 'v2fly (رسمی)',
+
+  // Tray / menu bar
+  'Added by you': 'افزوده‌شده توسط شما',
+  'Subscription': 'اشتراک',
+  'Connect': 'اتصال',
+  'Disconnect': 'قطع اتصال',
+  'Server': 'سرور',
+  'Routing': 'مسیریابی',
+  'Capture': 'نحوه ارسال ترافیک',
+  'Kill switch': 'کیل‌سوییچ',
+  'Import from clipboard': 'وارد کردن از کلیپ‌بورد',
+  'Open NoXray': 'باز کردن NoXray',
+  'Quit NoXray': 'خروج از NoXray',
+
+  // App state
+  'No server selected': 'سروری انتخاب نشده',
+  'Deleted server': 'سرور حذف‌شده',
+  'Deleted chain': 'زنجیره حذف‌شده',
+  'Chain': 'زنجیره',
+  'Every app on this device goes through the VPN.': 'همه برنامه‌های این دستگاه از VPN عبور می‌کنند.',
+  'Apps that follow the system proxy go through NoXray. Use TUN for apps that ignore it.':
+      'برنامه‌هایی که از پروکسی سیستم پیروی می‌کنند از NoXray عبور می‌کنند. برای برنامه‌هایی که آن را نادیده می‌گیرند از TUN استفاده کنید.',
+  'All IPv4 traffic goes through {0}.': 'همه ترافیک IPv4 از {0} عبور می‌کند.',
+  'the TUN interface': 'رابط TUN',
+  'Captures every app, including ones that ignore the proxy settings.':
+      'ترافیک همه برنامه‌ها را می‌گیرد، حتی آن‌هایی که تنظیمات پروکسی را نادیده می‌گیرند.',
+  'Only apps you point at 127.0.0.1:{0} (SOCKS) or :{1} (HTTP).':
+      'فقط برنامه‌هایی که خودتان روی 127.0.0.1:{0} (SOCKS) یا 127.0.0.1:{1} (HTTP) تنظیم کنید.',
+  "This copy of NoXray was built without NoDelay's Xray core, so it can't connect. Build the app with {0}, or run {1} once while developing.":
+      'این نسخه از NoXray بدون هسته Xray مربوط به NoDelay ساخته شده و نمی‌تواند وصل شود. برنامه را با {0} بسازید، یا هنگام توسعه یک بار {1} را اجرا کنید.',
+  'Choose a server first.': 'ابتدا یک سرور انتخاب کنید.',
+  'Select a server first.': 'ابتدا یک سرور انتخاب کنید.',
+  'Xray rejected the configuration:\n{0}': 'Xray پیکربندی را نپذیرفت:\n{0}',
+  'Port {0} is already in use by another app. Change it in Settings › Proxy.':
+      'پورت {0} در حال استفاده توسط برنامه دیگری است. آن را در تنظیمات › پروکسی تغییر دهید.',
+  "Xray didn't start. Open Logs for details.": 'Xray اجرا نشد. برای جزئیات، گزارش‌ها را باز کنید.',
+  'NoXray needs permission to set up a VPN.': 'NoXray برای راه‌اندازی VPN به اجازه نیاز دارد.',
+  'The VPN stopped.': 'VPN متوقف شد.',
+  'Xray stopped. The kill switch is blocking traffic until you reconnect or turn it off.':
+      'Xray متوقف شد. کیل‌سوییچ تا وقتی دوباره وصل شوید یا آن را خاموش کنید، ترافیک را مسدود می‌کند.',
+  'Xray stopped unexpectedly.': 'Xray به‌طور غیرمنتظره متوقف شد.',
+  'Reconnect failed. The kill switch is blocking traffic.':
+      'اتصال دوباره ناموفق بود. کیل‌سوییچ ترافیک را مسدود کرده است.',
+  'TUN mode needs an active network connection (Wi-Fi or Ethernet).':
+      'حالت TUN به یک اتصال شبکه فعال (Wi-Fi یا اترنت) نیاز دارد.',
+  'No free local port for TUN mode.': 'هیچ پورت محلی آزادی برای حالت TUN پیدا نشد.',
+  "TUN mode isn't ready. Check your network connection and try again.":
+      'حالت TUN آماده نیست. اتصال شبکه را بررسی کنید و دوباره تلاش کنید.',
+  "TUN mode couldn't start: {0}": 'حالت TUN اجرا نشد: {0}',
+  'TUN mode stopped. The kill switch is blocking traffic until you reconnect or turn it off.':
+      'حالت TUN متوقف شد. کیل‌سوییچ تا وقتی دوباره وصل شوید یا آن را خاموش کنید، ترافیک را مسدود می‌کند.',
+  'TUN mode stopped unexpectedly.': 'حالت TUN به‌طور غیرمنتظره متوقف شد.',
+  '{0} copy': '{0} (کپی)',
+  'The clipboard is empty.': 'کلیپ‌بورد خالی است.',
+  'Added subscription {0}.': 'اشتراک {0} اضافه شد.',
+  "Couldn't find a proxy outbound in that JSON.": 'هیچ خروجی پروکسی در این JSON پیدا نشد.',
+  'Imported 1 custom config.': 'یک پیکربندی سفارشی وارد شد.',
+  'Imported {0} custom configs.': '{0} پیکربندی سفارشی وارد شد.',
+  'No share links found.': 'هیچ لینک اشتراک‌گذاری پیدا نشد.',
+  "Couldn't import: {0}": 'وارد کردن ممکن نشد: {0}',
+  'Imported 1 server.': 'یک سرور وارد شد.',
+  'Imported {0} servers.': '{0} سرور وارد شد.',
+  'Skipped {0} (see Logs).': '{0} مورد رد شد (گزارش‌ها را ببینید).',
+  'Invalid URL': 'نشانی نامعتبر',
+  'The subscription returned no servers.': 'اشتراک هیچ سروری برنگرداند.',
+  'Delay tests on this platform arrive with the VPN service.':
+      'تست تأخیر در این پلتفرم همراه با سرویس VPN اضافه می‌شود.',
+  'None of these servers responded.': 'هیچ‌کدام از این سرورها پاسخ ندادند.',
+  'Fastest: {0} ({1} ms).': 'سریع‌ترین: {0} ({1} میلی‌ثانیه).',
+  'On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.':
+      'در گوشی‌ها از تنظیم سیستمی «VPN همیشه روشن» همراه با «مسدود کردن اتصال‌های بدون VPN» استفاده کنید.',
+  'The kill switch on this platform is coming in a later step.':
+      'کیل‌سوییچ در این پلتفرم در نسخه‌های بعدی اضافه می‌شود.',
+  'TUN mode on this platform is coming in a later step.': 'حالت TUN در این پلتفرم در نسخه‌های بعدی اضافه می‌شود.',
+  "The helper was installed but sudo doesn't accept it ({0}).":
+      'ابزار کمکی نصب شد، اما sudo آن را نمی‌پذیرد ({0}).',
+  'The protected Xray copy for TUN mode is missing. Reinstall the helper.':
+      'نسخه محافظت‌شده Xray برای حالت TUN پیدا نشد. ابزار کمکی را دوباره نصب کنید.',
+  'TUN core updated ({0}).': 'هسته TUN به‌روزرسانی شد ({0}).',
+  'unknown version': 'نسخه نامشخص',
+  'Helper installed.': 'ابزار کمکی نصب شد.',
+  'Helper removed.': 'ابزار کمکی حذف شد.',
+  "Couldn't change the login item: {0}": 'تغییر اجرای خودکار هنگام ورود ممکن نشد: {0}',
+  'Updating geo files…': 'در حال به‌روزرسانی فایل‌های Geo…',
+  'Geo files updated.': 'فایل‌های Geo به‌روزرسانی شدند.',
+
+  // Helper status (mac_helper.dart)
+  'Checking…': 'در حال بررسی…',
+  'Not installed': 'نصب نشده',
+  'Installed (v{0})': 'نصب‌شده (نسخه {0})',
+  'Update needed (installed v{0})': 'نیاز به به‌روزرسانی (نسخه نصب‌شده {0})',
+  'Installed, but not authorized': 'نصب‌شده، اما مجوز ندارد',
+
+  // Relative times (format.dart); 'expired' is in fa_servers.dart
+  'just now': 'همین حالا',
+  '{0} min ago': '{0} دقیقه پیش',
+  '{0} h ago': '{0} ساعت پیش',
+  'yesterday': 'دیروز',
+  '{0} days ago': '{0} روز پیش',
+  'in {0} day': '{0} روز دیگر',
+  'in {0} days': '{0} روز دیگر',
+  'in {0} h': '{0} ساعت دیگر',
+  'in {0} min': '{0} دقیقه دیگر',
+};

@@ -1,0 +1,996 @@
+import 'custom_config.dart';
+import 'geo_index.dart';
+import 'models.dart';
+import 'share_link.dart';
+import 'util.dart';
+
+class ConfigBuildError extends NxError {
+  ConfigBuildError(super.message);
+}
+
+/// What the builder needs to know while macOS TUN mode is on.
+///
+/// TUN mode uses two Xray processes: a root-owned one (started by NoXrayHelper) owns the utun
+/// interface and forwards every flow to [inboundPort], where the user's Xray, built from this
+/// config, routes it. The user's Xray binds its own connections to the physical interface so
+/// they don't loop back into the TUN, and answers the system's DNS queries itself.
+class TunContext {
+  const TunContext({required this.inboundPort, required this.bindInterface, required this.bootstrapDNS});
+
+  /// Local SOCKS port the TUN frontend forwards to.
+  final int inboundPort;
+
+  /// Physical interface (e.g. "en0") that Xray's outgoing connections are bound to.
+  final String bindInterface;
+
+  /// Plain DNS servers of the physical network, used to look up server addresses.
+  final List<String> bootstrapDNS;
+}
+
+/// Generates Xray-core JSON configs from NoXray's model. Field names work with current cores
+/// (v26.x) and stay readable by older ones.
+class XrayConfigBuilder {
+  XrayConfigBuilder(this.store, {this.assets}) {
+    for (final node in store.nodes) {
+      _nodes.putIfAbsent(node.id, () => node);
+    }
+    for (final chain in store.chains) {
+      _chains.putIfAbsent(chain.id, () => chain);
+    }
+  }
+
+  static const proxyTag = 'proxy';
+  static const directTag = 'direct';
+  static const blockTag = 'block';
+  static const dnsTag = 'dns-out';
+  static const socksInboundTag = 'socks-in';
+  static const httpInboundTag = 'http-in';
+  static const tunInboundTag = 'tun-in';
+
+  /// The address the system resolver is pointed at in TUN mode (inside the TUN's 198.18.0.0/30).
+  static const tunDNSAddress = '198.18.0.2';
+
+  final AppStore store;
+  final GeoAssetIndex? assets;
+
+  /// Non-fatal problems found during the last build (shown in the log).
+  final List<String> warnings = [];
+
+  final Map<String, Node> _nodes = {};
+  final Map<String, ProxyChain> _chains = {};
+  TunContext? _tun;
+
+  AppSettings get _settings => store.settings;
+  RoutingSettings get _routing => store.routing;
+
+  void _warn(String message) {
+    if (!warnings.contains(message)) warnings.add(message);
+  }
+
+  static bool _validPort(int port) => port >= 1 && port <= 65535;
+
+  /// A fresh `Map<String, dynamic>` with the entries of [value]; callers store it back. (Copying
+  /// avoids writing into maps whose inferred value type is narrower, e.g. `Map<String, String>`.)
+  static Json _obj(Object? value) => value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+
+  // MARK: Entry points
+
+  /// The config used while connected. Pass [tun] while TUN mode is on.
+  Json buildMain(Target target, {int? metricsPort, TunContext? tun}) {
+    warnings.clear();
+    _tun = tun;
+    try {
+      final inbound = _settings.inbound;
+      if (inbound.socksPort == inbound.httpPort) {
+        throw ConfigBuildError('The SOCKS and HTTP ports must be different.');
+      }
+      if (!_validPort(inbound.socksPort) || !_validPort(inbound.httpPort)) {
+        throw ConfigBuildError('Local ports must be between 1 and 65535.');
+      }
+      if (tun != null) {
+        if (!_validPort(tun.inboundPort) || tun.inboundPort == inbound.socksPort || tun.inboundPort == inbound.httpPort) {
+          throw ConfigBuildError('The TUN forwarding port clashes with the local proxy ports.');
+        }
+        if (tun.bindInterface.trim().isEmpty) {
+          throw ConfigBuildError('TUN mode needs the name of the physical network interface.');
+        }
+        if (_routing.mode == RoutingMode.rule && _routing.rules.any((r) => r.enabled && r.processes.isNotEmpty)) {
+          _warn('App (process) rules don\'t match traffic captured by TUN: it reaches Xray from the TUN '
+              'interface, not from the app.');
+        }
+      }
+
+      final mode = _routing.mode;
+      var outbounds = <Json>[..._targetOutbounds(target, proxyTag)];
+
+      // Outbounds for rules that send traffic through a specific server or chain.
+      final ruleTags = <RuleOutbound, String>{};
+      if (mode == RoutingMode.rule) {
+        for (final rule in _routing.rules.where((r) => r.enabled)) {
+          if (ruleTags.containsKey(rule.outbound)) continue;
+          final Target ruleTarget;
+          if (rule.outbound.kind == RuleOutboundKind.node) {
+            ruleTarget = Target.node(rule.outbound.id!);
+          } else if (rule.outbound.kind == RuleOutboundKind.chain) {
+            ruleTarget = Target.chain(rule.outbound.id!);
+          } else {
+            continue;
+          }
+          if (ruleTarget == target) {
+            ruleTags[rule.outbound] = proxyTag;
+            continue;
+          }
+          final tag = 'rule-${_shortId(ruleTarget.id)}';
+          try {
+            outbounds.addAll(_targetOutbounds(ruleTarget, tag));
+            ruleTags[rule.outbound] = tag;
+          } on NxError catch (e) {
+            _warn('Rule “${rule.name}”: ${e.message} The rule was skipped.');
+          }
+        }
+      }
+      outbounds.add(_directOutbound());
+      outbounds.add(_blockOutbound());
+      if (tun != null) {
+        outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
+        outbounds = _bind(outbounds, tun.bindInterface);
+      }
+
+      return {
+        'log': _logObject(),
+        'stats': <String, dynamic>{},
+        if (metricsPort != null) 'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
+        'policy': {
+          'system': {
+            'statsInboundUplink': true,
+            'statsInboundDownlink': true,
+            'statsOutboundUplink': true,
+            'statsOutboundDownlink': true,
+          },
+        },
+        'dns': _dnsObject(mode, tun == null ? const [] : _serverDomains(outbounds)),
+        'inbounds': _inbounds(),
+        'outbounds': outbounds,
+        'routing': _routingObject(mode, ruleTags),
+      };
+    } finally {
+      _tun = null;
+    }
+  }
+
+  /// A throw-away config with one local HTTP inbound per target, for real-delay tests. Returns
+  /// the config and, per input index, an error for targets that couldn't be built. While TUN
+  /// mode is on, pass [tun] so the test connects around the TUN, not through it.
+  ({Json config, Map<int, String> failures}) buildLatencyTest(List<(Target, int)> items, {TunContext? tun}) {
+    warnings.clear();
+    _tun = tun;
+    try {
+      final inbounds = <Json>[];
+      var outbounds = <Json>[];
+      final rules = <Json>[];
+      final failures = <int, String>{};
+      for (var index = 0; index < items.length; index++) {
+        final (target, port) = items[index];
+        final tag = 't$index';
+        try {
+          outbounds.addAll(_targetOutbounds(target, tag));
+          inbounds.add({
+            'tag': 'in$index',
+            'listen': '127.0.0.1',
+            'port': port,
+            'protocol': 'http',
+            'settings': <String, dynamic>{},
+          });
+          rules.add({
+            'type': 'field',
+            'inboundTag': ['in$index'],
+            'outboundTag': tag,
+          });
+        } on NxError catch (e) {
+          failures[index] = e.message;
+        }
+      }
+      outbounds.add(_directOutbound());
+      outbounds.add(_blockOutbound());
+      final root = <String, dynamic>{
+        'log': {'loglevel': 'error'}
+      };
+      if (tun != null) {
+        // Server names are looked up with the network's own DNS, sent around the TUN.
+        outbounds = _bind(outbounds, tun.bindInterface);
+        final bootstrap = _bootstrapDnsServers();
+        root['dns'] = {'servers': bootstrap, 'queryStrategy': 'UseIPv4'};
+        rules.insert(0, {'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});
+      }
+      root['inbounds'] = inbounds;
+      root['outbounds'] = outbounds;
+      root['routing'] = {'domainStrategy': 'AsIs', 'rules': rules};
+      return (config: root, failures: failures);
+    } finally {
+      _tun = null;
+    }
+  }
+
+  // MARK: Targets (servers and chains)
+
+  List<Json> _targetOutbounds(Target target, String tag) {
+    if (target.isNode) {
+      final node = _nodes[target.id];
+      if (node == null) throw ConfigBuildError('The selected server no longer exists.');
+      return _nodeOutbounds(node, tag, null, true, true);
+    }
+    final chain = _chains[target.id];
+    if (chain == null) throw ConfigBuildError('The selected chain no longer exists.');
+    if (chain.hops.isEmpty) throw ConfigBuildError('Chain “${chain.name}” has no servers.');
+    final hops = chain.hops.map((id) => _nodes[id]).whereType<Node>().toList();
+    if (hops.length != chain.hops.length) {
+      throw ConfigBuildError('Chain “${chain.name}” uses a server that was deleted.');
+    }
+    final result = <Json>[];
+    String? previousTag;
+    for (var index = 0; index < hops.length; index++) {
+      final isExit = index == hops.length - 1;
+      final hopTag = isExit ? tag : '$tag-hop${index + 1}';
+      result.addAll(_nodeOutbounds(hops[index], hopTag, previousTag, index == 0, isExit));
+      previousTag = hopTag;
+    }
+    return result;
+  }
+
+  List<Json> _nodeOutbounds(Node node, String tag, String? dialerProxy, bool isEntry, bool isExit) {
+    final reason = node.unsupportedReason;
+    if (reason != null) throw ConfigBuildError('“${node.displayName}”: $reason');
+    if (node.proto == ProxyProtocol.custom) {
+      try {
+        return CustomConfig.buildOutbounds(node.customJSON, tag, dialerProxy);
+      } on NxError catch (e) {
+        throw ConfigBuildError('“${node.displayName}”: ${e.message}');
+      }
+    }
+
+    final outbound = _protocolOutbound(node, tag);
+    final stream = _obj(outbound['streamSettings']);
+
+    if (_settings.fragment.enabled && isEntry && _fragmentApplies(node)) {
+      final finalmask = _obj(stream['finalmask']);
+      final tcpMasks = finalmask['tcp'] is List ? List<dynamic>.of(finalmask['tcp'] as List) : <dynamic>[];
+      tcpMasks.add(_fragmentMask());
+      finalmask['tcp'] = tcpMasks;
+      stream['finalmask'] = finalmask;
+    }
+    if (dialerProxy != null) {
+      final sockopt = _obj(stream['sockopt']);
+      sockopt['dialerProxy'] = dialerProxy;
+      stream['sockopt'] = sockopt;
+    }
+    if (stream.isNotEmpty) outbound['streamSettings'] = stream;
+
+    if (isExit && _settings.mux.enabled && _muxApplies(node)) {
+      final mux = _settings.mux;
+      outbound['mux'] = {
+        'enabled': true,
+        'concurrency': mux.concurrency,
+        'xudpConcurrency': mux.xudpConcurrency,
+        'xudpProxyUDP443': mux.xudpProxyUDP443,
+      };
+    }
+    return [outbound];
+  }
+
+  // MARK: Protocols
+
+  Json _protocolOutbound(Node node, String tag) {
+    final label = '“${node.displayName}”';
+    final address = node.address.trim();
+    if (address.isEmpty) throw ConfigBuildError('$label: server address is empty.');
+    if (!_validPort(node.port)) throw ConfigBuildError('$label: invalid port ${node.port}.');
+
+    final outbound = <String, dynamic>{'tag': tag};
+    switch (node.proto) {
+      case ProxyProtocol.vless:
+        if (node.uuid.trim().isEmpty) throw ConfigBuildError('$label: missing user ID.');
+        final user = <String, dynamic>{
+          'id': node.uuid.trim(),
+          'encryption': node.encryption.trim().isEmpty ? 'none' : node.encryption.trim(),
+          if (node.flow.trim().isNotEmpty) 'flow': node.flow.trim(),
+          'level': 0,
+        };
+        outbound['protocol'] = 'vless';
+        outbound['settings'] = {
+          'vnext': [
+            {'address': address, 'port': node.port, 'users': [user]}
+          ]
+        };
+        outbound['streamSettings'] = _streamSettings(node);
+
+      case ProxyProtocol.vmess:
+        if (node.uuid.trim().isEmpty) throw ConfigBuildError('$label: missing user ID.');
+        outbound['protocol'] = 'vmess';
+        outbound['settings'] = {
+          'vnext': [
+            {
+              'address': address,
+              'port': node.port,
+              'users': [
+                {'id': node.uuid.trim(), 'security': node.method.trim().isEmpty ? 'auto' : node.method.trim(), 'level': 0}
+              ],
+            }
+          ]
+        };
+        outbound['streamSettings'] = _streamSettings(node);
+
+      case ProxyProtocol.trojan:
+        if (node.password.isEmpty) throw ConfigBuildError('$label: missing password.');
+        outbound['protocol'] = 'trojan';
+        outbound['settings'] = {
+          'servers': [
+            {'address': address, 'port': node.port, 'password': node.password, 'level': 0}
+          ]
+        };
+        outbound['streamSettings'] = _streamSettings(node);
+
+      case ProxyProtocol.shadowsocks:
+        if (node.method.trim().isEmpty || node.password.isEmpty) {
+          throw ConfigBuildError('$label: Shadowsocks needs a method and a password.');
+        }
+        outbound['protocol'] = 'shadowsocks';
+        outbound['settings'] = {
+          'servers': [
+            {'address': address, 'port': node.port, 'method': node.method.trim(), 'password': node.password, 'level': 0}
+          ]
+        };
+
+      case ProxyProtocol.socks || ProxyProtocol.http:
+        final server = <String, dynamic>{
+          'address': address,
+          'port': node.port,
+          if (node.username.isNotEmpty)
+            'users': [
+              {'user': node.username, 'pass': node.password}
+            ],
+        };
+        outbound['protocol'] = node.proto == ProxyProtocol.socks ? 'socks' : 'http';
+        outbound['settings'] = {
+          'servers': [server]
+        };
+        if (node.tls.security == 'tls') {
+          outbound['streamSettings'] = {'security': 'tls', 'tlsSettings': _tlsObject(node)};
+        }
+
+      case ProxyProtocol.wireguard:
+        final w = node.wireguard;
+        if (w.secretKey.trim().isEmpty || w.publicKey.trim().isEmpty) {
+          throw ConfigBuildError('$label: WireGuard needs a private key and the peer public key.');
+        }
+        final host = address.contains(':') ? '[$address]' : address;
+        final peer = <String, dynamic>{
+          'publicKey': w.publicKey.trim(),
+          'endpoint': '$host:${node.port}',
+          if (w.preSharedKey.trim().isNotEmpty) 'preSharedKey': w.preSharedKey.trim(),
+          if (w.keepAlive > 0) 'keepAlive': w.keepAlive,
+        };
+        var addresses = w.addresses.splitList();
+        if (addresses.isEmpty) addresses = ['172.16.0.2/32'];
+        final reserved = w.reserved.splitList().map(int.tryParse).whereType<int>().toList();
+        outbound['protocol'] = 'wireguard';
+        outbound['settings'] = {
+          'secretKey': w.secretKey.trim(),
+          'address': addresses,
+          'peers': [peer],
+          'mtu': w.mtu > 0 ? w.mtu : 1420,
+          if (reserved.length == 3) 'reserved': reserved,
+        };
+
+      case ProxyProtocol.hysteria2:
+        outbound['protocol'] = 'hysteria';
+        outbound['settings'] = {'version': 2, 'address': address, 'port': node.port};
+        final tls = _tlsObject(node, fingerprint: false);
+        tls.putIfAbsent('alpn', () => ['h3']);
+        final stream = <String, dynamic>{
+          'network': 'hysteria',
+          'hysteriaSettings': {'version': 2, 'auth': node.password},
+          'security': 'tls',
+          'tlsSettings': tls,
+        };
+        final custom = _finalmaskFromNode(node);
+        if (custom != null) {
+          stream['finalmask'] = custom;
+        } else {
+          final finalmask = <String, dynamic>{};
+          final h = node.hysteria;
+          final udp = <Json>[];
+          if (h.hopPorts.trim().isNotEmpty) {
+            // Port hopping. The udphop mask opens the sockets itself, so it has to come first.
+            // Like Hysteria's own client: a new socket to a new server port every interval.
+            udp.add({
+              'type': 'udphop',
+              'settings': {
+                'mode': 'intervalLocal,intervalRemote',
+                'interval': h.hopInterval >= 5 ? h.hopInterval : 30,
+                'remotePorts': h.hopPorts.replaceAll(' ', ''),
+              },
+            });
+          }
+          if (h.obfsType == 'salamander' && h.obfsPassword.isNotEmpty) {
+            udp.add({
+              'type': 'salamander',
+              'settings': {'password': h.obfsPassword},
+            });
+          }
+          if (udp.isNotEmpty) finalmask['udp'] = udp;
+          final quic = <String, dynamic>{};
+          if (h.upMbps > 0) quic['brutalUp'] = '${h.upMbps} mbps';
+          if (h.downMbps > 0) quic['brutalDown'] = '${h.downMbps} mbps';
+          if (quic.isNotEmpty) finalmask['quicParams'] = quic;
+          if (finalmask.isNotEmpty) stream['finalmask'] = finalmask;
+        }
+        outbound['streamSettings'] = stream;
+
+      case ProxyProtocol.custom:
+        throw ConfigBuildError('$label: custom configs are built separately.');
+    }
+    return outbound;
+  }
+
+  // MARK: Transport & security
+
+  Json _streamSettings(Node node) {
+    final label = '“${node.displayName}”';
+    final t = node.transport;
+    final stream = <String, dynamic>{};
+    final network = TransportSettings.normalize(t.network);
+    switch (network) {
+      case 'tcp':
+        stream['network'] = 'tcp';
+        if (t.headerType.toLowerCase() == 'http') {
+          final paths = t.path.splitList();
+          final hosts = t.host.splitList();
+          stream['tcpSettings'] = {
+            'header': {
+              'type': 'http',
+              'request': {
+                'path': paths.isEmpty ? ['/'] : paths,
+                if (hosts.isNotEmpty) 'headers': {'Host': hosts},
+              },
+            }
+          };
+        }
+      case 'ws':
+        stream['network'] = 'ws';
+        stream['wsSettings'] = {'path': t.path.isEmpty ? '/' : t.path, if (t.host.isNotEmpty) 'host': t.host};
+      case 'httpupgrade':
+        stream['network'] = 'httpupgrade';
+        stream['httpupgradeSettings'] = {'path': t.path.isEmpty ? '/' : t.path, if (t.host.isNotEmpty) 'host': t.host};
+      case 'grpc':
+        stream['network'] = 'grpc';
+        stream['grpcSettings'] = {
+          'serviceName': t.serviceName,
+          if (t.grpcMultiMode) 'multiMode': true,
+          if (t.authority.isNotEmpty) 'authority': t.authority,
+        };
+      case 'xhttp':
+        stream['network'] = 'xhttp';
+        final xhttp = <String, dynamic>{'path': t.path.isEmpty ? '/' : t.path};
+        if (t.host.isNotEmpty) xhttp['host'] = t.host;
+        if (t.xhttpMode.trim().isNotEmpty) xhttp['mode'] = t.xhttpMode.trim();
+        if (t.xhttpExtra.trim().isNotEmpty) {
+          final extra = tryParseJson(t.xhttpExtra);
+          if (extra is! Map) throw ConfigBuildError('$label: the XHTTP “extra” field isn\'t a valid JSON object.');
+          xhttp['extra'] = extra;
+        }
+        stream['xhttpSettings'] = xhttp;
+      case 'kcp':
+        stream['network'] = 'kcp';
+        stream['kcpSettings'] = {if (t.kcpMTU > 0) 'mtu': t.kcpMTU, if (t.kcpTTI > 0) 'tti': t.kcpTTI};
+        // Old-style links (header/seed) talk to old servers: use FinalMask's mkcp-legacy.
+        if (node.finalmaskJSON.trim().isEmpty) stream['finalmask'] = {'udp': _legacyKcpMasks(t)};
+      default:
+        throw ConfigBuildError('$label: unsupported transport “$network”.');
+    }
+
+    switch (node.tls.security.toLowerCase()) {
+      case 'tls':
+        stream['security'] = 'tls';
+        stream['tlsSettings'] = _tlsObject(node);
+      case 'reality':
+        if (node.tls.realityPublicKey.trim().isEmpty) {
+          throw ConfigBuildError('$label: REALITY public key (pbk) is missing.');
+        }
+        stream['security'] = 'reality';
+        stream['realitySettings'] = _realityObject(node);
+    }
+
+    final custom = _finalmaskFromNode(node);
+    if (custom != null) stream['finalmask'] = custom;
+    return stream;
+  }
+
+  Json _tlsObject(Node node, {bool fingerprint = true}) {
+    final s = node.tls;
+    final tls = <String, dynamic>{};
+    final sni = s.sni.trim().isEmpty ? _hostHeaderSni(node) : s.sni.trim();
+    if (sni.isNotEmpty) tls['serverName'] = sni;
+    if (fingerprint) tls['fingerprint'] = s.fingerprint.trim().isEmpty ? 'chrome' : s.fingerprint.trim();
+    final alpn = s.alpn.splitList();
+    if (alpn.isNotEmpty) tls['alpn'] = alpn;
+    final pins = ProxyLink.normalizePin(s.pinnedPeerCertSha256);
+    if (pins.isNotEmpty) tls['pinnedPeerCertSha256'] = pins;
+    if (s.verifyPeerCertByName.trim().isNotEmpty) tls['verifyPeerCertByName'] = s.verifyPeerCertByName.trim();
+    if (s.echConfigList.trim().isNotEmpty) tls['echConfigList'] = s.echConfigList.trim();
+    // No `allowInsecure`: NoDelay's core rejects configs that use it. Links that ask for it need
+    // a pinned certificate (pinnedPeerCertSha256) or verifyPeerCertByName instead.
+    return tls;
+  }
+
+  Json _realityObject(Node node) {
+    final s = node.tls;
+    final sni = s.sni.trim().isEmpty ? _hostHeaderSni(node) : s.sni.trim();
+    return {
+      if (sni.isNotEmpty) 'serverName': sni,
+      'fingerprint': s.fingerprint.trim().isEmpty ? 'chrome' : s.fingerprint.trim(),
+      'publicKey': s.realityPublicKey.trim(),
+      'shortId': s.realityShortId.trim(),
+      if (s.realitySpiderX.isNotEmpty) 'spiderX': s.realitySpiderX,
+      if (s.realityMldsa65Verify.trim().isNotEmpty) 'mldsa65Verify': s.realityMldsa65Verify.trim(),
+    };
+  }
+
+  /// When no SNI is given, fall back to the Host header for HTTP-based transports.
+  String _hostHeaderSni(Node node) {
+    final network = TransportSettings.normalize(node.transport.network);
+    if (!const ['ws', 'httpupgrade', 'xhttp'].contains(network)) return '';
+    final hosts = node.transport.host.splitList();
+    final host = hosts.isEmpty ? '' : hosts.first;
+    return host.isIpAddress ? '' : host;
+  }
+
+  Json? _finalmaskFromNode(Node node) {
+    final text = node.finalmaskJSON.trim();
+    if (text.isEmpty) return null;
+    final parsed = tryParseJson(text);
+    if (parsed is! Map) {
+      throw ConfigBuildError('“${node.displayName}”: the FinalMask (fm) value isn\'t a valid JSON object.');
+    }
+    return parsed.cast<String, dynamic>();
+  }
+
+  List<Json> _legacyKcpMasks(TransportSettings t) {
+    final masks = <Json>[
+      {
+        'type': 'mkcp-legacy',
+        'settings': {if (t.kcpSeed.isNotEmpty) 'value': t.kcpSeed}
+      }
+    ];
+    final header = switch (t.headerType.toLowerCase()) {
+      'wechat-video' || 'wechat' => 'wechat',
+      final h when const ['srtp', 'utp', 'dtls', 'wireguard', 'dns'].contains(h) => h,
+      _ => '',
+    };
+    if (header.isNotEmpty) {
+      masks.add({
+        'type': 'mkcp-legacy',
+        'settings': {'header': header}
+      });
+    }
+    return masks;
+  }
+
+  bool _fragmentApplies(Node node) {
+    switch (node.proto) {
+      case ProxyProtocol.vless || ProxyProtocol.vmess || ProxyProtocol.trojan:
+        final network = TransportSettings.normalize(node.transport.network);
+        final security = node.tls.security.toLowerCase();
+        return const ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'].contains(network) &&
+            (security == 'tls' || security == 'reality');
+      case ProxyProtocol.socks || ProxyProtocol.http:
+        return node.tls.security == 'tls';
+      default:
+        return false;
+    }
+  }
+
+  Json _fragmentMask() {
+    final f = _settings.fragment;
+    final lengths = f.lengths.splitList();
+    final delays = f.delays.splitList();
+    return {
+      'type': 'fragment',
+      'settings': {
+        'packets': f.packets.trim().isEmpty ? 'tlshello' : f.packets.trim(),
+        if (lengths.isNotEmpty) 'lengths': lengths,
+        if (delays.isNotEmpty) 'delays': delays,
+      },
+    };
+  }
+
+  bool _muxApplies(Node node) {
+    switch (node.proto) {
+      case ProxyProtocol.vmess || ProxyProtocol.trojan:
+        break;
+      case ProxyProtocol.vless:
+        if (node.flow.trim().isNotEmpty) return false;
+      default:
+        return false;
+    }
+    final network = TransportSettings.normalize(node.transport.network);
+    return network != 'xhttp' && network != 'kcp';
+  }
+
+  // MARK: Fixed outbounds, inbounds, log
+
+  Json _directOutbound() {
+    final direct = <String, dynamic>{'tag': directTag, 'protocol': 'freedom', 'settings': <String, dynamic>{}};
+    // With a strict kill switch (no system DNS), direct traffic must resolve through Xray's own DNS.
+    if (_settings.killSwitch.enabled && !_settings.killSwitch.allowDNS) {
+      direct['streamSettings'] = {
+        'sockopt': {'domainStrategy': 'UseIP'}
+      };
+    }
+    return direct;
+  }
+
+  Json _blockOutbound() => {'tag': blockTag, 'protocol': 'blackhole', 'settings': <String, dynamic>{}};
+
+  Json _logObject() {
+    final inbound = _settings.inbound;
+    return {'loglevel': inbound.logLevel, 'access': inbound.accessLog ? '' : 'none', 'dnsLog': false};
+  }
+
+  List<Json> _inbounds() {
+    final inbound = _settings.inbound;
+    final listen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    Json sniffing() => {
+          'enabled': inbound.sniffing,
+          'destOverride': ['http', 'tls', 'quic'],
+          'routeOnly': true,
+        };
+    final result = <Json>[
+      {
+        'tag': socksInboundTag,
+        'listen': listen,
+        'port': inbound.socksPort,
+        'protocol': 'socks',
+        'settings': {'auth': 'noauth', 'udp': true},
+        'sniffing': sniffing(),
+      },
+      {
+        'tag': httpInboundTag,
+        'listen': listen,
+        'port': inbound.httpPort,
+        'protocol': 'http',
+        'settings': <String, dynamic>{},
+        'sniffing': sniffing(),
+      },
+    ];
+    final tun = _tun;
+    if (tun != null) {
+      // Where the TUN frontend delivers captured traffic. TUN traffic carries only IP addresses,
+      // so sniffing is always on here: domain rules (e.g. Iranian sites) depend on it.
+      result.add({
+        'tag': tunInboundTag,
+        'listen': '127.0.0.1',
+        'port': tun.inboundPort,
+        'protocol': 'socks',
+        'settings': {'auth': 'noauth', 'udp': true, 'ip': '127.0.0.1'},
+        'sniffing': {
+          'enabled': true,
+          'destOverride': ['http', 'tls', 'quic'],
+          'routeOnly': true,
+        },
+      });
+    }
+    return result;
+  }
+
+  // MARK: TUN
+
+  /// Binds every outbound that dials out by itself to the physical interface, so Xray's own
+  /// connections bypass the TUN's routes. Hops that dial through another outbound are left alone.
+  List<Json> _bind(List<Json> outbounds, String interface) {
+    for (final outbound in outbounds) {
+      final proto = '${outbound['protocol'] ?? ''}'.toLowerCase();
+      if (const ['blackhole', 'dns', 'loopback'].contains(proto)) continue;
+      if (outbound['proxySettings'] != null) continue;
+      final stream = _obj(outbound['streamSettings']);
+      final sockopt = _obj(stream['sockopt']);
+      if (sockopt['dialerProxy'] != null) continue;
+      sockopt.putIfAbsent('interface', () => interface);
+      // Resolve server names with Xray's DNS (bootstrap servers) instead of the system resolver,
+      // which points back into the TUN.
+      sockopt.putIfAbsent('domainStrategy', () => 'UseIPv4');
+      stream['sockopt'] = sockopt;
+      outbound['streamSettings'] = stream;
+    }
+    return outbounds;
+  }
+
+  /// `full:` matchers for every server host name the outbounds connect to.
+  List<String> _serverDomains(List<Json> outbounds) {
+    final result = <String>[];
+    void add(Object? raw) {
+      if (raw is! String) return;
+      final host = raw.trim().toLowerCase().trimChars('[].');
+      if (host.isEmpty || host.isIpAddress || !host.contains('.') || host == 'localhost') return;
+      final matcher = 'full:$host';
+      if (!result.contains(matcher)) result.add(matcher);
+    }
+
+    for (final outbound in outbounds) {
+      final settings = outbound['settings'];
+      if (settings is! Map) continue;
+      add(settings['address']);
+      for (final key in ['vnext', 'servers']) {
+        final list = settings[key];
+        if (list is! List) continue;
+        for (final server in list) {
+          if (server is Map) add(server['address']);
+        }
+      }
+      final peers = settings['peers'];
+      if (peers is List) {
+        for (final peer in peers) {
+          final endpoint = peer is Map ? peer['endpoint'] : null;
+          if (endpoint is String) add(ProxyLink.splitHostPort(endpoint).host);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Plain-IP DNS servers of the physical network (never empty).
+  List<String> _bootstrapDnsServers() {
+    final servers = (_tun?.bootstrapDNS ?? const <String>[])
+        .map((s) => s.trim().trimChars('[]'))
+        .where((s) => s.isIpAddress && !s.contains('%') && s != tunDNSAddress)
+        .toList();
+    return servers.isEmpty ? ['1.1.1.1'] : servers.take(3).toList();
+  }
+
+  /// In TUN mode the system resolver ("localhost") is the TUN itself, so asking it from inside
+  /// Xray would loop. Local-mode TCP DNS on port 53 would be captured and loop the same way.
+  String _tunSafeDns(String server, String role) {
+    if (_tun == null) return server;
+    final lower = server.toLowerCase();
+    if (lower == 'localhost') {
+      final replacement = _bootstrapDnsServers()[0];
+      if (role == 'Remote') {
+        _warn('Remote DNS “localhost” would loop through the TUN, so $replacement is used instead.');
+      }
+      return replacement;
+    }
+    if (lower.startsWith('tcp+local://')) return 'tcp://${server.substring('tcp+local://'.length)}';
+    return server;
+  }
+
+  // MARK: DNS
+
+  /// The DNS server used for directly-routed domains.
+  String _effectiveDirectDns() {
+    final configured = _settings.dns.directServer.trim();
+    final direct = configured.isEmpty ? 'localhost' : configured;
+    if (_tun != null) return _tunSafeDns(direct, 'Direct');
+    if (direct.toLowerCase() == 'localhost' && _settings.killSwitch.enabled && !_settings.killSwitch.allowDNS) {
+      _warn('The kill switch blocks system DNS, so direct DNS uses 1.1.1.1 instead of “localhost”.');
+      return '1.1.1.1';
+    }
+    return direct;
+  }
+
+  Json _dnsObject(RoutingMode mode, List<String> serverDomains) {
+    final servers = <Object>[];
+    final remote = _settings.dns.remoteServer.trim();
+    servers.add(_tunSafeDns(remote.isEmpty ? 'https://1.1.1.1/dns-query' : remote, 'Remote'));
+    if (_tun != null && serverDomains.isNotEmpty) {
+      // Server addresses must never depend on the proxy they lead to.
+      for (final address in _bootstrapDnsServers()) {
+        servers.add({'address': address, 'domains': serverDomains, 'skipFallback': true});
+      }
+    }
+    if (mode == RoutingMode.rule && _routing.bypassIran) {
+      final domains = _iranDomainMatchers();
+      if (domains.isNotEmpty) {
+        servers.add({'address': _effectiveDirectDns(), 'domains': domains, 'skipFallback': true});
+      }
+    }
+    final dns = <String, dynamic>{};
+    final hosts = _parseHosts(_settings.dns.hosts);
+    if (hosts.isNotEmpty) dns['hosts'] = hosts;
+    dns['servers'] = servers;
+    final strategy = _settings.dns.queryStrategy.trim();
+    // The TUN captures IPv4 only; IPv6 answers would send apps around it.
+    dns['queryStrategy'] = _tun != null ? 'UseIPv4' : (strategy.isEmpty ? 'UseIP' : strategy);
+    return dns;
+  }
+
+  Json _parseHosts(String text) {
+    final hosts = <String, dynamic>{};
+    for (final line in text.split(RegExp(r'\r\n|\r|\n'))) {
+      final clean = line.split('#').first.trim();
+      final fields = clean.split(RegExp(r'[ \t]+')).where((f) => f.isNotEmpty).toList();
+      if (fields.length < 2) continue;
+      final values = fields.sublist(1).expand((f) => f.splitList()).toList();
+      hosts[fields[0]] = values.length == 1 ? values[0] : values;
+    }
+    return hosts;
+  }
+
+  /// Plain IP of a DNS server address like "8.8.8.8", "udp://8.8.8.8:53" or "tcp://1.1.1.1".
+  String? _plainDnsIp(String server) {
+    var s = server.trim().toLowerCase();
+    for (final prefix in ['udp://', 'tcp://', 'tcp+local://']) {
+      if (s.startsWith(prefix)) s = s.substring(prefix.length);
+    }
+    if (s.contains('://') || s == 'localhost' || s.isEmpty) return null;
+    if (s.isIpAddress) return s.trimChars('[]');
+    final hp = ProxyLink.splitHostPort(s);
+    return hp.host.isIpAddress ? hp.host.trimChars('[]') : null;
+  }
+
+  // MARK: Routing
+
+  static const privateCIDRs = [
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', //
+    '224.0.0.0/4', '255.255.255.255/32', '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+  ];
+
+  List<String> _iranDomainMatchers() {
+    final domains = ['domain:ir'];
+    final index = assets;
+    if (index != null) {
+      for (final tag in ['category-ir', 'ir']) {
+        if (index.contains('geosite.dat', tag)) domains.add('geosite:$tag');
+      }
+    }
+    return domains;
+  }
+
+  Json _routingObject(RoutingMode mode, Map<RuleOutbound, String> ruleTags) {
+    final rules = <Json>[];
+    void add(Json rule) => rules.add({'type': 'field', ...rule});
+
+    if (_tun != null) {
+      // Every DNS query captured by the TUN (the system resolver points at 198.18.0.2, and apps
+      // with their own resolvers use port 53 too) is answered by Xray's DNS.
+      add({
+        'inboundTag': [tunInboundTag],
+        'port': '53',
+        'outboundTag': dnsTag
+      });
+    }
+    // Plain DNS that has to go out directly: bootstrap servers (TUN) and the direct DNS for bypassed sites.
+    final directDns = _tun == null ? <String>[] : _bootstrapDnsServers();
+    if (mode == RoutingMode.rule && _routing.bypassIran) {
+      final ip = _plainDnsIp(_effectiveDirectDns());
+      if (ip != null && !directDns.contains(ip)) directDns.add(ip);
+    }
+
+    if (mode == RoutingMode.direct) {
+      add({'network': 'tcp,udp', 'outboundTag': directTag});
+    } else {
+      if (directDns.isNotEmpty) add({'ip': directDns, 'port': '53', 'outboundTag': directTag});
+      if (mode == RoutingMode.rule) {
+        for (final rule in _routing.rules.where((r) => r.enabled)) {
+          for (final xrayRule in _userRules(rule, ruleTags)) {
+            add(xrayRule);
+          }
+        }
+      }
+      if (_routing.blockAds) {
+        final index = assets;
+        if (index != null && index.contains('geosite.dat', 'category-ads-all')) {
+          add({
+            'domain': ['geosite:category-ads-all'],
+            'outboundTag': blockTag
+          });
+        } else {
+          _warn('Ad blocking needs geosite:category-ads-all, which isn\'t in your geosite.dat.');
+        }
+      }
+      if (_routing.blockQUIC) add({'network': 'udp', 'port': '443', 'outboundTag': blockTag});
+      if (_routing.bypassLAN) {
+        add({'ip': privateCIDRs, 'outboundTag': directTag});
+        add({
+          'domain': ['full:localhost', 'domain:local', 'domain:lan'],
+          'outboundTag': directTag
+        });
+      }
+      if (mode == RoutingMode.rule && _routing.bypassIran) {
+        add({'domain': _iranDomainMatchers(), 'outboundTag': directTag});
+        final index = assets;
+        if (index != null && index.contains('geoip.dat', 'ir')) {
+          add({
+            'ip': ['geoip:ir'],
+            'outboundTag': directTag
+          });
+        } else {
+          _warn('geoip:ir isn\'t available (update the geo files), so only .ir domains bypass the proxy.');
+        }
+      }
+      add({'network': 'tcp,udp', 'outboundTag': proxyTag});
+    }
+
+    return {'domainStrategy': mode == RoutingMode.rule ? _routing.domainStrategy : 'AsIs', 'rules': rules};
+  }
+
+  /// Converts one NoXray rule into Xray rules. Domains and IPs become separate rules so they
+  /// match with OR semantics (Xray ANDs the fields of a single rule).
+  List<Json> _userRules(RoutingRule rule, Map<RuleOutbound, String> ruleTags) {
+    final name = rule.name.trim().isEmpty ? 'Untitled rule' : rule.name.trim();
+    final String outboundTag;
+    switch (rule.outbound.kind) {
+      case RuleOutboundKind.proxy:
+        outboundTag = proxyTag;
+      case RuleOutboundKind.direct:
+        outboundTag = directTag;
+      case RuleOutboundKind.block:
+        outboundTag = blockTag;
+      case RuleOutboundKind.node || RuleOutboundKind.chain:
+        final tag = ruleTags[rule.outbound];
+        if (tag == null) {
+          _warn('Rule “$name” points to a server or chain that isn\'t available, so it was skipped.');
+          return [];
+        }
+        outboundTag = tag;
+    }
+
+    final common = <String, dynamic>{};
+    final ports = rule.ports.trim();
+    if (ports.isNotEmpty) {
+      if (!RegExp(r'^[0-9,\- ]+$').hasMatch(ports)) {
+        throw ConfigBuildError('Rule “$name”: ports should look like 443 or 1000-2000,8443.');
+      }
+      common['port'] = ports.replaceAll(' ', '');
+    }
+    final network = rule.network.toLowerCase().replaceAll(' ', '');
+    if (network.isNotEmpty) {
+      if (!const ['tcp', 'udp', 'tcp,udp', 'udp,tcp'].contains(network)) {
+        throw ConfigBuildError('Rule “$name”: network must be tcp, udp or tcp,udp.');
+      }
+      common['network'] = network;
+    }
+    if (rule.protocols.isNotEmpty) common['protocol'] = List<String>.of(rule.protocols);
+    final processes = rule.processes.map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    if (processes.isNotEmpty) common['process'] = processes;
+
+    final domains = rule.domains.map(normalizeDomainMatcher).whereType<String>().toList();
+    final ips = rule.ips.map((i) => i.trim()).where((i) => i.isNotEmpty).toList();
+    for (final matcher in [...domains, ...ips]) {
+      if (!GeoAssetIndex.isGeoMatcher(matcher)) continue;
+      final index = assets;
+      if (index == null) {
+        throw ConfigBuildError('Rule “$name” uses $matcher, but the geo files are missing. Update them in Settings › Core.');
+      }
+      final problem = index.problem(matcher);
+      if (problem != null) throw ConfigBuildError('Rule “$name”: $problem.');
+    }
+
+    final result = <Json>[];
+    if (domains.isNotEmpty) result.add({...common, 'domain': domains, 'outboundTag': outboundTag});
+    if (ips.isNotEmpty) result.add({...common, 'ip': ips, 'outboundTag': outboundTag});
+    if (result.isEmpty && common.isNotEmpty) result.add({...common, 'outboundTag': outboundTag});
+    return result;
+  }
+
+  /// Bare domains ("google.com", "*.google.com", "https://google.com/x") become `domain:google.com`.
+  static String? normalizeDomainMatcher(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    final lower = value.toLowerCase();
+    for (final prefix in ['domain:', 'full:', 'keyword:', 'regexp:', 'geosite:', 'ext:', 'dotless:']) {
+      if (lower.startsWith(prefix)) return value;
+    }
+    var domain = value;
+    final scheme = domain.indexOf('://');
+    if (scheme >= 0) domain = domain.substring(scheme + 3);
+    final slash = domain.indexOf('/');
+    if (slash >= 0) domain = domain.substring(0, slash);
+    if (domain.startsWith('*.')) domain = domain.substring(2);
+    while (domain.startsWith('.')) {
+      domain = domain.substring(1);
+    }
+    if (domain.isEmpty) return null;
+    return 'domain:${domain.toLowerCase()}';
+  }
+
+  static String _shortId(String id) => id.toLowerCase().substring(0, id.length < 8 ? id.length : 8);
+}

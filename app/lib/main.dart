@@ -1,0 +1,69 @@
+import 'dart:ui' show AppExitResponse;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'l10n/l10n.dart';
+
+import 'platform/launch_at_login.dart';
+import 'platform/system.dart';
+import 'state/app_state.dart';
+import 'ui/desktop.dart';
+import 'ui/shell.dart';
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
+
+Future<void> main(List<String> arguments) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final state = AppState();
+  final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
+  if (isDesktop) await DesktopIntegration.instance.init(state, startHidden: hidden);
+  runApp(NoXrayApp(state: state));
+  await state.start(launchedAtLogin: hidden);
+}
+
+class NoXrayApp extends StatefulWidget {
+  const NoXrayApp({super.key, required this.state});
+  final AppState state;
+
+  @override
+  State<NoXrayApp> createState() => _NoXrayAppState();
+}
+
+class _NoXrayAppState extends State<NoXrayApp> {
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    // Quit from the Dock, ⌘Q, log out or shut down: undo the system proxy, kill switch and TUN first.
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      await widget.state.prepareForQuit();
+      return AppExitResponse.exit;
+    });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AppScope(
+        state: widget.state,
+        child: ValueListenableBuilder<String>(
+          valueListenable: appLanguage,
+          // Persian ('fa') makes the whole app right-to-left.
+          builder: (context, language, _) => MaterialApp(
+            title: 'NoXray',
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(),
+            locale: Locale(language),
+            supportedLocales: const [Locale('en'), Locale('fa')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Shell(),
+          ),
+        ),
+      );
+}

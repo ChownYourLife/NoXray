@@ -1,0 +1,473 @@
+import 'package:flutter/material.dart';
+
+import '../core/format.dart';
+import '../core/models.dart';
+import '../l10n/l10n.dart';
+import '../platform/engine.dart';
+import '../state/app_state.dart';
+import 'fox.dart';
+import 'shell.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+class DashboardPage extends StatelessWidget {
+  const DashboardPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 1060;
+    return PageBody(children: [
+      PageHeader(title: tr('Dashboard'), actions: [
+        OutlinedButton.icon(
+          onPressed: state.importFromClipboard,
+          icon: const Icon(Icons.content_paste_rounded, size: 16),
+          label: Text(tr('Import')),
+        ),
+        OutlinedButton.icon(
+          onPressed: state.store.nodes.isEmpty ? null : state.testAll,
+          icon: const Icon(Icons.speed_rounded, size: 16),
+          label: Text(tr('Test all')),
+        ),
+      ]),
+      const _Hero(),
+      const SizedBox(height: 18),
+      if (wide)
+        const IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(child: _RoutingCard()),
+            SizedBox(width: 18),
+            Expanded(child: _KillSwitchCard()),
+          ]),
+        )
+      else ...[
+        const _RoutingCard(),
+        const SizedBox(height: 18),
+        const _KillSwitchCard(),
+      ],
+      const SizedBox(height: 18),
+      _TrafficCard(traffic: state.traffic),
+      if (state.supportsSystemProxy) ...[const SizedBox(height: 18), const _EndpointsCard()],
+      if (state.warnings.isNotEmpty) ...[const SizedBox(height: 18), const _WarningsCard()],
+    ]);
+  }
+}
+
+class _Hero extends StatelessWidget {
+  const _Hero();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final button = FoxConnectButton(
+      status: state.status,
+      size: width < 720 ? 172 : 148,
+      onPressed: state.toggleConnection,
+    );
+    if (width < 720) {
+      return NxCard(
+        padding: const EdgeInsets.fromLTRB(18, 26, 18, 22),
+        child: Column(children: [
+          button,
+          const SizedBox(height: 18),
+          const _StatusBlock(centered: true),
+          const SizedBox(height: 14),
+          Text(state.captureSummary, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+        ]),
+      );
+    }
+    final capture = state.supportsSystemProxy ? const _CaptureBlock() : null;
+    return NxCard(
+      padding: const EdgeInsets.all(22),
+      child: width >= 1060
+          ? Row(children: [
+              button,
+              const SizedBox(width: 26),
+              const Expanded(child: _StatusBlock()),
+              if (capture != null) ...[const SizedBox(width: 22), SizedBox(width: 300, child: capture)],
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [button, const SizedBox(width: 22), const Expanded(child: _StatusBlock())]),
+              if (capture != null) ...[const SizedBox(height: 20), capture],
+            ]),
+    );
+  }
+}
+
+class _StatusBlock extends StatelessWidget {
+  const _StatusBlock({this.centered = false});
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final (title, color) = statusLook(state);
+    final target = state.activeTarget;
+    final detail = state.detailOf(target);
+    final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final textAlign = centered ? TextAlign.center : TextAlign.start;
+    return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        StatusDot(color),
+        const SizedBox(width: 7),
+        Text(title.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.9, color: color)),
+      ]),
+      const SizedBox(height: 8),
+      Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
+      if (detail.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Text(detail,
+            textAlign: textAlign,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
+      ],
+      if (state.status == ConnStatus.failed && state.failureMessage != null) ...[
+        const SizedBox(height: 8),
+        SelectableText(state.failureMessage!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
+      ],
+      const SizedBox(height: 10),
+      Wrap(
+        alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        runSpacing: 6,
+        children: [
+          if (state.isConnected && state.connectedSince != null)
+            _Elapsed(since: state.connectedSince!)
+          else if (!state.isOn)
+            Text(target == null ? tr('Add a server to get started') : tr('Click the fox to connect'),
+                style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
+          if (target != null) ...[
+            LatencyBadge(result: state.latencies[target.id], testing: state.testing.contains(target.id)),
+            TextButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
+          ],
+        ],
+      ),
+    ]);
+  }
+}
+
+class _Elapsed extends StatelessWidget {
+  const _Elapsed({required this.since});
+  final DateTime since;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<int>(
+        stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
+        builder: (context, _) => Text(
+          tr('Connected for {0}', [Format.duration(DateTime.now().difference(since))]),
+          style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: [FontFeature.tabularFigures()]),
+        ),
+      );
+}
+
+class _CaptureBlock extends StatelessWidget {
+  const _CaptureBlock();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionLabel(tr('Capture')),
+      const SizedBox(height: 8),
+      CaptureModePicker(state: state),
+      const SizedBox(height: 8),
+      Text(state.captureSummary, style: TextStyle(fontSize: 12, color: state.tunRunning ? NX.blueText : NX.secondaryText, height: 1.35)),
+    ]);
+  }
+}
+
+class CaptureModePicker extends StatelessWidget {
+  const CaptureModePicker({super.key, required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) => SegmentedChoice<CaptureMode>(
+        value: state.captureMode,
+        options: [for (final mode in state.availableCaptureModes) (mode, tr(mode.title))],
+        onChanged: state.setCaptureMode,
+      );
+}
+
+class _RoutingCard extends StatelessWidget {
+  const _RoutingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final routing = state.store.routing;
+    final custom = routing.rules.where((r) => r.enabled).length;
+    final description = switch (routing.mode) {
+      RoutingMode.rule => tr('Your rules decide; everything else goes through the proxy.'),
+      RoutingMode.global => tr('Everything goes through the proxy. LAN still bypasses if enabled.'),
+      RoutingMode.direct => tr('Nothing is proxied. The local ports stay up for testing.'),
+    };
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(tr('Routing'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 12),
+        SegmentedChoice<RoutingMode>(
+          value: routing.mode,
+          options: [for (final mode in RoutingMode.values) (mode, tr(mode.title))],
+          onChanged: state.setMode,
+        ),
+        const SizedBox(height: 10),
+        Text(description, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
+        if (routing.mode == RoutingMode.rule) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (routing.bypassIran) Tag(tr('Bypass Iran'), background: NX.orangeTint, foreground: NX.orangeText),
+            if (routing.bypassLAN) Tag(tr('Bypass LAN'), background: NX.orangeTint, foreground: NX.orangeText),
+            if (routing.blockAds) Tag(tr('Block ads'), background: NX.redTint, foreground: NX.redTintText),
+            if (custom > 0) Tag(custom == 1 ? tr('{0} custom rule', [1]) : tr('{0} custom rules', [custom])),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+class _KillSwitchCard extends StatelessWidget {
+  const _KillSwitchCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final ks = state.store.settings.killSwitch;
+    final String text;
+    if (state.usesVpn) {
+      text = tr('Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.');
+    } else if (!state.supportsKillSwitch) {
+      text = tr('The kill switch for this platform comes in a later step of the Flutter port.');
+    } else if (state.killSwitchEngaged) {
+      text = tr('Engaged: only Xray can reach the internet, so nothing leaks around the proxy, even if it crashes.');
+    } else {
+      text = tr("Blocks all traffic that doesn't go through Xray, even if Xray crashes.");
+    }
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(tr('Kill switch'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+          Switch(value: ks.enabled, onChanged: state.supportsKillSwitch ? state.setKillSwitch : null),
+        ]),
+        const SizedBox(height: 6),
+        Text(text, style: TextStyle(fontSize: 12, height: 1.35, color: state.killSwitchEngaged ? NX.blueText : NX.secondaryText)),
+        if (state.supportsKillSwitch) ...[
+          const SizedBox(height: 8),
+          Text(tr('macOS packet filter · helper: {0}', [state.helperState.title]),
+              style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+        ],
+      ]),
+    );
+  }
+}
+
+class _TrafficCard extends StatelessWidget {
+  const _TrafficCard({required this.traffic});
+  final TrafficMonitor traffic;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: traffic,
+        builder: (context, _) {
+          final t = traffic;
+          final proxyTotal = t.totalUpload + t.totalDownload;
+          final directTotal = t.totalDirect;
+          final tiles = [
+            StatTile(title: tr('Upload'), value: Format.speed(t.upload), marker: NX.proxyData),
+            StatTile(title: tr('Download'), value: Format.speed(t.download), marker: NX.proxyData),
+            StatTile(title: tr('Direct'), value: Format.speed(t.directUpload + t.directDownload), marker: NX.directData),
+            StatTile(title: tr('Session'), value: Format.bytes(proxyTotal + directTotal)),
+          ];
+          final compact = isCompact(context);
+          return NxCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text(tr('Traffic'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                _legend(NX.proxyData, tr('Through the proxy')),
+                _legend(NX.directData, tr('Direct')),
+              ]),
+              const SizedBox(height: 14),
+              if (compact)
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 2.3,
+                  children: tiles,
+                )
+              else
+                Row(children: [
+                  for (var i = 0; i < tiles.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    Expanded(child: tiles[i]),
+                  ],
+                ]),
+              const SizedBox(height: 14),
+              ShareBar(proxy: proxyTotal, direct: directTotal),
+            ]),
+          );
+        },
+      );
+
+  Widget _legend(Color color, String title) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+        const SizedBox(width: 6),
+        Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+      ]);
+}
+
+/// A number with a coloured marker for what it measures; the number itself stays in text colour.
+class StatTile extends StatelessWidget {
+  const StatTile({super.key, required this.title, required this.value, this.marker});
+  final String title;
+  final String value;
+  final Color? marker;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: NX.sidebar, borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            if (marker != null) ...[
+              Container(width: 8, height: 8, decoration: BoxDecoration(color: marker, borderRadius: BorderRadius.circular(2))),
+              const SizedBox(width: 6),
+            ],
+            Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+          ]),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(value, style: NX.display(20).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+          ),
+        ]),
+      );
+}
+
+/// How this session's bytes split between the proxy and direct routes.
+class ShareBar extends StatelessWidget {
+  const ShareBar({super.key, required this.proxy, required this.direct});
+  final int proxy;
+  final int direct;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = proxy + direct;
+    final percent = total > 0 ? (proxy / total * 100).round() : 0;
+    return Semantics(
+      label: total > 0 ? tr('{0} percent through the proxy', [percent]) : tr('No traffic yet this session'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: SizedBox(
+            height: 10,
+            child: total == 0
+                ? Container(color: NX.control)
+                : Row(children: [
+                    if (proxy > 0) Expanded(flex: proxy, child: Container(color: NX.proxyData)),
+                    if (proxy > 0 && direct > 0) const SizedBox(width: 2),
+                    if (direct > 0) Expanded(flex: direct, child: Container(color: NX.directData)),
+                  ]),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: Text(total > 0 ? tr('{0}% through the proxy', [percent]) : tr('No traffic yet this session'),
+                style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+          ),
+          if (total > 0) Text(tr('{0}% direct', [100 - percent]), style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _EndpointsCard extends StatelessWidget {
+  const _EndpointsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final inbound = state.store.settings.inbound;
+    final host = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    final exports = 'export https_proxy=http://127.0.0.1:${inbound.httpPort} http_proxy=http://127.0.0.1:${inbound.httpPort} '
+        'all_proxy=socks5://127.0.0.1:${inbound.socksPort}';
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(tr('Local proxy'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        _EndpointRow(title: 'SOCKS5', value: '$host:${inbound.socksPort}'),
+        _EndpointRow(title: 'HTTP', value: '$host:${inbound.httpPort}'),
+        if (state.tunRunning && state.tunInterface != null)
+          _EndpointRow(title: 'TUN', value: '${state.tunInterface} · DNS 198.18.0.2', copyable: false),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton(
+            onPressed: () => copyText(context, exports, tr('Copied. Paste it into a terminal to proxy command line tools.')),
+            child: Text(tr('Copy terminal exports')),
+          ),
+          OutlinedButton(
+            onPressed: () async {
+              final text = await state.previewConfig();
+              if (context.mounted) await showTextSheet(context, title: tr('Generated Xray config'), text: text);
+            },
+            child: Text(tr('Show generated config')),
+          ),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _EndpointRow extends StatelessWidget {
+  const _EndpointRow({required this.title, required this.value, this.copyable = true});
+  final String title;
+  final String value;
+  final bool copyable;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 34,
+        child: Row(children: [
+          SizedBox(width: 72, child: Text(title, style: const TextStyle(fontSize: 12, color: NX.tertiaryText))),
+          Expanded(child: SelectableText(value, textDirection: TextDirection.ltr, style: NX.mono.copyWith(fontSize: 13))),
+          if (copyable)
+            IconButton(
+              tooltip: tr('Copy'),
+              onPressed: () => copyText(context, value, tr('Copied {0}.', [value])),
+              icon: const Icon(Icons.copy_rounded, size: 16),
+            ),
+        ]),
+      );
+}
+
+class _WarningsCard extends StatelessWidget {
+  const _WarningsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.warning_amber_rounded, size: 18, color: NX.orangeText),
+          const SizedBox(width: 8),
+          Text(tr('Notes from the last start'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: NX.orangeText)),
+        ]),
+        const SizedBox(height: 8),
+        for (final warning in state.warnings)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('• $warning', style: const TextStyle(fontSize: 13, color: NX.secondaryText, height: 1.35)),
+          ),
+      ]),
+    );
+  }
+}

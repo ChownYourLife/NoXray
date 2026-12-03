@@ -1,0 +1,1549 @@
+// Everything the interface shows and every action it takes. Desktop runs Xray as a child
+// process (with the macOS helper for the kill switch and TUN); Android and iOS hand the config
+// to the system VPN through MobileVpn.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../core/config_builder.dart';
+import '../core/custom_config.dart';
+import '../core/geo_index.dart';
+import '../core/models.dart';
+import '../core/share_link.dart';
+import '../core/subscription.dart';
+import '../core/util.dart';
+import '../l10n/l10n.dart';
+import '../platform/core_manager.dart';
+import '../platform/engine.dart';
+import '../platform/launch_at_login.dart';
+import '../platform/mac_helper.dart';
+import '../platform/mobile_vpn.dart';
+import '../platform/system.dart';
+import '../platform/system_proxy.dart';
+import 'log_store.dart';
+
+const appVersion = '2.0.0';
+
+enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
+
+class NxBanner {
+  NxBanner(this.message, this.isError) : id = _next++;
+  static int _next = 0;
+  final int id;
+  final String message;
+  final bool isError;
+}
+
+class AppState extends ChangeNotifier {
+  AppStore store = AppStore();
+  ConnStatus status = ConnStatus.disconnected;
+  DateTime? connectedSince;
+  String? failureMessage;
+  bool killSwitchEngaged = false;
+  HelperState helperState = HelperState.unknown;
+  CoreInfo? core;
+  final Map<String, LatencyResult> latencies = {};
+  final Set<String> testing = {};
+  final Set<String> refreshing = {};
+  String? activity;
+  bool systemProxyApplied = false;
+  List<String> warnings = [];
+  NxBanner? banner;
+
+  /// TUN mode (macOS): the root frontend is up and the system DNS points at it.
+  bool tunRunning = false;
+  String? tunInterface;
+  String? tunCoreVersion;
+  bool launchAtLogin = false;
+
+  /// TUN mode's protected copy of the core (macOS) is a different build than the app's own.
+  bool tunCoreOutdated = false;
+
+  /// The saved state has been loaded.
+  bool ready = false;
+
+  final LogStore logs = LogStore();
+  final TrafficMonitor traffic = TrafficMonitor();
+  final CoreProcess _core = CoreProcess();
+  final SystemProxy? _proxy = SystemProxy.create();
+
+  int? _metricsPort;
+  String? _runningConfigText;
+  Target? _runningTarget;
+  bool _runningThroughHelper = false;
+  String? _appliedProxySignature;
+  int _restartAttempts = 0;
+  Timer? _saveTimer;
+  Timer? _applyTimer;
+  Timer? _bannerTimer;
+  Timer? _networkTimer;
+  Timer? _autoUpdateTimer;
+  Timer? _tunMonitor;
+  GeoAssetIndex? _assetIndex;
+  String _lastServices = '';
+  DateTime _lastNetworkTick = DateTime.now();
+  bool _networkCheckRunning = false;
+  Future<void> _saving = Future.value();
+  StreamSubscription<Map<Object?, Object?>>? _mobileEvents;
+
+  // TUN mode
+  int? _tunPort;
+  String? _tunBindInterface;
+  List<String> _tunBootstrapDNS = [];
+  String? _tunPreferredName;
+  String? _tunNetworkFingerprint;
+  String? _tunSignature;
+  int _tunRestartAttempts = 0;
+  bool _tunChecking = false;
+
+  AppState() {
+    _core.onLine = (line) => logs.add(line);
+    _core.onExit = (code, requested) => _coreDidExit(code, requested);
+  }
+
+  // MARK: Derived data
+
+  bool get isConnected => status == ConnStatus.connected;
+  bool get isTransitioning => status == ConnStatus.connecting || status == ConnStatus.disconnecting;
+
+  /// On, or on the way to being on.
+  bool get isOn => status == ConnStatus.connected || status == ConnStatus.connecting;
+
+  bool get supportsSystemProxy => isDesktop;
+  bool get supportsTun => Platform.isMacOS;
+  bool get supportsKillSwitch => Platform.isMacOS;
+  bool get usesVpn => isMobile;
+
+  Target? get activeTarget => isOn ? (_runningTarget ?? store.selected) : store.selected;
+
+  CaptureMode get captureMode {
+    final mode = store.settings.captureMode;
+    return mode == CaptureMode.tun && !supportsTun ? CaptureMode.systemProxy : mode;
+  }
+
+  List<CaptureMode> get availableCaptureModes =>
+      [CaptureMode.systemProxy, if (supportsTun) CaptureMode.tun, CaptureMode.manual];
+
+  List<Node> nodesIn(String? subscriptionId) => store.nodes.where((n) => n.subscriptionID == subscriptionId).toList();
+
+  String nameOf(Target? target) {
+    if (target == null) return tr('No server selected');
+    if (target.isNode) return store.node(target.id)?.displayName ?? tr('Deleted server');
+    final chain = store.chain(target.id);
+    if (chain == null) return tr('Deleted chain');
+    return '⛓ ${chain.name.isEmpty ? tr('Chain') : chain.name}';
+  }
+
+  String detailOf(Target? target) {
+    if (target == null) return '';
+    if (target.isNode) return store.node(target.id)?.summary ?? '';
+    final chain = store.chain(target.id);
+    if (chain == null) return '';
+    return chain.hops.map((id) => store.node(id)?.displayName ?? '?').join(' → ');
+  }
+
+  /// One line under the capture picker.
+  String get captureSummary {
+    if (usesVpn) return tr('Every app on this device goes through the VPN.');
+    final inbound = store.settings.inbound;
+    switch (captureMode) {
+      case CaptureMode.systemProxy:
+        return tr('Apps that follow the system proxy go through NoXray. Use TUN for apps that ignore it.');
+      case CaptureMode.tun:
+        return tunRunning
+            ? tr('All IPv4 traffic goes through {0}.', [tunInterface ?? tr('the TUN interface')])
+            : tr('Captures every app, including ones that ignore the proxy settings.');
+      case CaptureMode.manual:
+        return tr('Only apps you point at 127.0.0.1:{0} (SOCKS) or :{1} (HTTP).', [inbound.socksPort, inbound.httpPort]);
+    }
+  }
+
+  /// For the tray icon: on, off, busy or alert.
+  String get trayState {
+    switch (status) {
+      case ConnStatus.connected:
+        return 'on';
+      case ConnStatus.connecting || ConnStatus.disconnecting:
+        return 'busy';
+      case ConnStatus.failed:
+        return 'alert';
+      case ConnStatus.disconnected:
+        return killSwitchEngaged ? 'alert' : 'off';
+    }
+  }
+
+  bool get needsCleanupOnQuit =>
+      status != ConnStatus.disconnected || systemProxyApplied || killSwitchEngaged || _core.isRunning || tunRunning;
+
+  // MARK: Startup
+
+  Future<void> start({bool launchedAtLogin = false}) async {
+    await Paths.init();
+    await _load();
+    setLanguage(store.settings.language);
+    logs.add('NoXray $appVersion started.', LogLevel.info);
+    if (isDesktop) {
+      await refreshCoreInfo();
+      if (Platform.isMacOS) helperState = await MacHelper.status();
+      await _cleanUpAfterCrash();
+      launchAtLogin = await LaunchAtLogin.isEnabled();
+    } else {
+      _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
+    }
+    final first = store.nodes.firstOrNull;
+    if (store.selected == null && first != null) store.selected = Target.node(first.id);
+    ready = true;
+    notifyListeners();
+    if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
+    _startAutoUpdateLoop();
+    if (isDesktop) _startNetworkWatch();
+  }
+
+  Future<void> _cleanUpAfterCrash() async {
+    await _killStrayCore();
+    if (Platform.isMacOS) {
+      if (await TunFrontend.isRunning() || TunFrontend.dnsTakenOver) {
+        if (helperState.isUsable) {
+          try {
+            await TunFrontend.stop();
+            logs.add('Stopped TUN mode left over from the last session and restored the system DNS.');
+          } on Object catch (e) {
+            logs.add('Couldn\'t stop the TUN mode left over from the last session: ${_message(e)}', LogLevel.error);
+          }
+        } else {
+          logs.add('TUN mode from the last session is still active, but the helper can\'t be used. '
+              'Reinstall it in Settings › Kill switch.', LogLevel.error);
+        }
+      }
+    }
+    if (File(Paths.proxyMarker).existsSync()) {
+      logs.add('Restoring the system proxy settings left over from the last session.');
+      try {
+        await _proxy?.clear(helperAvailable: helperState.isUsable);
+      } on Object {
+        // Logged below if it matters.
+      }
+      _markProxy(false);
+    }
+    if (Platform.isMacOS && helperState.isUsable && await KillSwitch.isActive()) {
+      final ks = store.settings.killSwitch;
+      if (ks.enabled && ks.keepOnDisconnect) {
+        killSwitchEngaged = true;
+        logs.add('Kill switch is active (lockdown mode).', LogLevel.warning);
+      } else {
+        try {
+          await KillSwitch.disable();
+        } on Object {
+          // ignore
+        }
+        logs.add('Removed kill switch rules left over from the last session.');
+      }
+    }
+  }
+
+  /// An Xray left running by a crash or force quit.
+  Future<void> _killStrayCore() async {
+    final pidFile = File(Paths.pidFile);
+    if (pidFile.existsSync()) {
+      final pid = int.tryParse(pidFile.readAsStringSync().trim());
+      if (pid != null && pid > 1) {
+        if (Platform.isWindows) {
+          final image = WindowsProcesses.imagePath(pid)?.toLowerCase() ?? '';
+          if (image.endsWith('xray.exe')) Process.killPid(pid);
+        }
+      }
+      try {
+        pidFile.deleteSync();
+      } on FileSystemException {
+        // ignore
+      }
+    }
+    if (!Platform.isWindows) await runCommand('pkill', ['-f', Paths.mainConfig], timeout: const Duration(seconds: 5));
+  }
+
+  static String get missingCoreMessage {
+    final app = Platform.isWindows
+        ? r'tool\build_windows.ps1'
+        : Platform.isLinux
+            ? 'tool/build_linux.sh'
+            : 'tool/build_macos.sh';
+    final core = Platform.isWindows ? r'tool\build_core.ps1' : 'tool/build_core.sh';
+    return tr('This copy of NoXray was built without NoDelay\'s Xray core, so it can\'t connect. Build the app with {0}, or run {1} once while developing.', [app, core]);
+  }
+
+  Future<void> refreshCoreInfo() async {
+    if (!isDesktop) return;
+    final path = CoreManager.locate();
+    if (path != null) {
+      core = await CoreManager.info(path);
+      CoreManager.ensureAssets(path);
+      logs.add('Core: ${core?.build ?? path}', LogLevel.info);
+    } else {
+      core = null;
+      logs.add(missingCoreMessage, LogLevel.error);
+    }
+    await _checkTunCore();
+    _assetIndex = null;
+    notifyListeners();
+  }
+
+  /// Compares TUN mode's protected copy with the app's own core (macOS).
+  Future<void> _checkTunCore() async {
+    if (!Platform.isMacOS) return;
+    final line = await TunFrontend.protectedCoreVersionLine();
+    tunCoreVersion = line?.split(' ').elementAtOrNull(1);
+    final build = core?.build;
+    tunCoreOutdated = line != null && build != null && line != build;
+  }
+
+  GeoAssetIndex? _assets() {
+    if (!CoreManager.assetsPresent) return null;
+    return _assetIndex ??= GeoAssetIndex(Paths.assetsDir);
+  }
+
+  // MARK: Persistence
+
+  Future<void> _load() async {
+    final file = File(Paths.stateFile);
+    if (!file.existsSync()) return;
+    try {
+      final json = jsonDecode(await file.readAsString());
+      if (json is Map) store = AppStore.fromJson(json.cast<String, dynamic>());
+    } on Object {
+      // Keep the unreadable file instead of silently overwriting it.
+      final backup = p.join(Paths.base, 'state.unreadable-${DateTime.now().millisecondsSinceEpoch ~/ 1000}.json');
+      try {
+        file.copySync(backup);
+      } on FileSystemException {
+        // ignore
+      }
+      logs.add('Your saved settings couldn\'t be read; a copy was kept as ${p.basename(backup)}.', LogLevel.error);
+    }
+  }
+
+  Future<void> saveNow() {
+    _saveTimer?.cancel();
+    final text = prettyJson(store.toJson());
+    _saving = _saving.then((_) async {
+      try {
+        await Paths.writePrivate(Paths.stateFile, text);
+      } on Object catch (e) {
+        logs.add('Couldn\'t save settings: $e', LogLevel.error);
+      }
+    });
+    return _saving;
+  }
+
+  /// Changes the saved state; saves shortly after and applies it to a running core.
+  void mutate(void Function(AppStore store) change) {
+    change(store);
+    _storeDidChange();
+    notifyListeners();
+  }
+
+  void _storeDidChange() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 600), saveNow);
+    if (isConnected) {
+      _applyTimer?.cancel();
+      _applyTimer = Timer(const Duration(milliseconds: 700), _applyChangesIfNeeded);
+    }
+  }
+
+  // MARK: Connect / disconnect
+
+  void toggleConnection() {
+    if (isOn) {
+      disconnect();
+    } else {
+      connect();
+    }
+  }
+
+  void _set(ConnStatus value, {String? failure}) {
+    status = value;
+    failureMessage = failure;
+    connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
+    notifyListeners();
+  }
+
+  Future<void> connect() async {
+    if (isTransitioning || isConnected) return;
+    final target = store.selected;
+    if (target == null) {
+      show(tr('Choose a server first.'), error: true);
+      return;
+    }
+    _set(ConnStatus.connecting);
+    _restartAttempts = 0;
+    _tunRestartAttempts = 0;
+    try {
+      if (usesVpn) {
+        await _startVpn(target);
+      } else {
+        await _startCore(target);
+        await _applyProtection();
+      }
+      _set(ConnStatus.connected);
+      traffic.start(_metricsPort);
+      logs.add('Connected — ${nameOf(target)}.');
+    } on Object catch (e) {
+      final message = _message(e);
+      logs.add('Connect failed: $message', LogLevel.error);
+      await _teardown(keepKillSwitch: false);
+      _set(ConnStatus.failed, failure: message);
+      show(message, error: true);
+    }
+  }
+
+  Future<void> disconnect() async {
+    if (status == ConnStatus.disconnected || status == ConnStatus.disconnecting) return;
+    _set(ConnStatus.disconnecting);
+    final ks = store.settings.killSwitch;
+    await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
+    _set(ConnStatus.disconnected);
+    logs.add('Disconnected.');
+  }
+
+  String _message(Object error) {
+    if (error is NxError) return error.message;
+    if (error is MissingPluginException || error is PlatformException) return MobileVpn.describe(error);
+    if (error is ProcessException) return error.message;
+    if (error is SocketException) return error.message;
+    return '$error';
+  }
+
+  Map<String, String> get _xrayEnvironment => {'XRAY_LOCATION_ASSET': Paths.assetsDir};
+
+  String _buildConfig(Target target) {
+    final builder = XrayConfigBuilder(store, assets: _assets());
+    final config = builder.buildMain(target, metricsPort: _metricsPort, tun: _tunContext);
+    warnings = List.of(builder.warnings);
+    for (final warning in builder.warnings) {
+      logs.add('⚠️ $warning', LogLevel.warning);
+    }
+    return prettyJson(config);
+  }
+
+  Future<void> _startCore(Target target) async {
+    final xray = CoreManager.locate();
+    if (xray == null) throw NxError(missingCoreMessage);
+    CoreManager.ensureAssets(xray);
+    if (supportsTun && store.settings.tun.enabled) {
+      await _prepareTunEnvironment();
+    } else {
+      _tunBindInterface = null;
+    }
+    final ports = await Net.freePorts(2);
+    _metricsPort = ports.where((port) => port != _tunPort).firstOrNull;
+    final text = _buildConfig(target);
+    await Paths.writePrivate(Paths.mainConfig, text);
+
+    final check = await runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
+        environment: _xrayEnvironment, timeout: const Duration(seconds: 30));
+    if (!check.ok) {
+      final lines = check.output.split('\n').where((l) => l.trim().isNotEmpty).toList();
+      final detail = lines.sublist(lines.length > 4 ? lines.length - 4 : 0).join('\n');
+      throw NxError(tr('Xray rejected the configuration:\n{0}', [detail]));
+    }
+
+    final inbound = store.settings.inbound;
+    for (final port in [inbound.socksPort, inbound.httpPort]) {
+      if (await Net.isPortOpen(port)) {
+        throw NxError(tr('Port {0} is already in use by another app. Change it in Settings › Proxy.', [port]));
+      }
+    }
+
+    final throughHelper = Platform.isMacOS && store.settings.killSwitch.enabled;
+    if (throughHelper) {
+      await ensureHelperReady();
+      await _core.start('/usr/bin/sudo', ['-n', Paths.helperInstallPath, 'launch-core', xray, Paths.mainConfig, Paths.assetsDir],
+          environment: {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'});
+    } else {
+      await _core.start(CoreManager.runnable(xray), ['run', '-c', Paths.mainConfig], environment: _xrayEnvironment);
+    }
+    _runningThroughHelper = throughHelper;
+    _runningConfigText = text;
+    _runningTarget = target;
+    final pid = _core.pid;
+    if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
+
+    final ready = await Net.waitForPort(inbound.socksPort, const Duration(seconds: 8));
+    if (!ready || !_core.isRunning) {
+      await _stopCore();
+      throw NxError(tr('Xray didn\'t start. Open Logs for details.'));
+    }
+  }
+
+  /// Xray always runs as the current user, so it's also stopped by its config path: when it was
+  /// started through sudo, the root-owned sudo process may refuse our signals.
+  Future<void> _stopCore() async {
+    _core.prepareToStop();
+    if (!Platform.isWindows && _core.isRunning) {
+      await runCommand('pkill', ['-f', Paths.mainConfig], timeout: const Duration(seconds: 5));
+    }
+    await _core.stop();
+    try {
+      File(Paths.pidFile).deleteSync();
+    } on FileSystemException {
+      // ignore
+    }
+  }
+
+  Future<void> _startVpn(Target target) async {
+    final builder = XrayConfigBuilder(store, assets: _assets());
+    final config = builder.buildMain(target);
+    warnings = List.of(builder.warnings);
+    if (!await MobileVpn.prepare()) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    await MobileVpn.start(
+      config: jsonEncode(config),
+      name: nameOf(target),
+      assets: Paths.assetsDir,
+      killSwitch: store.settings.killSwitch.enabled,
+    );
+    _runningTarget = target;
+  }
+
+  void _mobileEvent(Map<Object?, Object?> event) {
+    final state = event['state'];
+    final message = event['message'] is String ? event['message'] as String : null;
+    if (state == 'connected' && status != ConnStatus.connected) {
+      _set(ConnStatus.connected);
+    } else if (state == 'disconnected' && status == ConnStatus.connected) {
+      _set(ConnStatus.disconnected);
+      logs.add('The VPN was turned off.');
+    } else if (state == 'failed') {
+      _set(ConnStatus.failed, failure: message ?? tr('The VPN stopped.'));
+      if (message != null) logs.add(message, LogLevel.error);
+    }
+  }
+
+  /// Kill switch, TUN mode and system proxy, according to the current settings.
+  Future<void> _applyProtection() async {
+    final tunMode = supportsTun && store.settings.tun.enabled;
+    if (tunMode) {
+      // Settle the interface name first: the kill switch has to let traffic into it.
+      final preferred = store.settings.tun.interfaceName;
+      if (!tunRunning || _tunPreferredName != preferred) {
+        if (tunRunning) await _stopTun();
+        tunInterface = await TunFrontend.freeInterfaceName(preferred);
+        _tunPreferredName = preferred;
+      }
+    }
+
+    final ks = store.settings.killSwitch;
+    if (supportsKillSwitch && ks.enabled) {
+      await KillSwitch.enable(allowLAN: ks.allowLAN, allowDNS: ks.allowDNS, tunInterface: tunMode ? tunInterface : null);
+      if (!killSwitchEngaged) logs.add('Kill switch engaged.');
+      killSwitchEngaged = true;
+    } else if (killSwitchEngaged) {
+      try {
+        await KillSwitch.disable();
+      } on Object {
+        // ignore
+      }
+      killSwitchEngaged = false;
+      logs.add('Kill switch released.');
+    }
+
+    if (tunMode) {
+      if (systemProxyApplied) {
+        await _clearProxyQuietly();
+      }
+      await _startTunIfNeeded();
+      return;
+    }
+    if (Platform.isMacOS && (tunRunning || TunFrontend.dnsTakenOver)) await _stopTun();
+
+    final proxy = _proxy;
+    if (proxy != null && captureMode == CaptureMode.systemProxy) {
+      if (!systemProxyApplied || _proxySignature() != _appliedProxySignature) await _applySystemProxy();
+    } else if (systemProxyApplied) {
+      await _clearProxyQuietly();
+    }
+  }
+
+  String _proxySignature() {
+    final s = store.settings;
+    return '${s.inbound.httpPort}|${s.inbound.socksPort}|${s.systemProxy.setSOCKS}|${s.systemProxy.bypass}';
+  }
+
+  Future<void> _applySystemProxy() async {
+    final proxy = _proxy;
+    if (proxy == null) return;
+    final s = store.settings;
+    await proxy.apply(
+      httpPort: s.inbound.httpPort,
+      socksPort: s.systemProxy.setSOCKS ? s.inbound.socksPort : null,
+      bypass: s.systemProxy.bypass.splitList(',\n '),
+      helperAvailable: helperState.isUsable,
+    );
+    _markProxy(true);
+    _appliedProxySignature = _proxySignature();
+    _lastServices = await proxy.networkSignature();
+  }
+
+  Future<void> _clearProxyQuietly() async {
+    try {
+      await _proxy?.clear(helperAvailable: helperState.isUsable);
+    } on Object catch (e) {
+      logs.add('Couldn\'t reset the system proxy: ${_message(e)}', LogLevel.error);
+    }
+    _markProxy(false);
+  }
+
+  void _markProxy(bool applied) {
+    systemProxyApplied = applied;
+    if (!applied) _appliedProxySignature = null;
+    final marker = File(Paths.proxyMarker);
+    try {
+      if (applied) {
+        marker.writeAsStringSync('1');
+      } else if (marker.existsSync()) {
+        marker.deleteSync();
+      }
+    } on FileSystemException {
+      // ignore
+    }
+  }
+
+  Future<void> _teardown({required bool keepKillSwitch}) async {
+    traffic.stop();
+    if (usesVpn) {
+      try {
+        await MobileVpn.stop();
+      } on Object {
+        // Nothing to stop.
+      }
+      _runningTarget = null;
+      return;
+    }
+    if (systemProxyApplied) await _clearProxyQuietly();
+    await _stopTun();
+    await _stopCore();
+    _runningConfigText = null;
+    _runningTarget = null;
+    _tunPort = null;
+    _tunBindInterface = null;
+    _tunNetworkFingerprint = null;
+    if (killSwitchEngaged && !keepKillSwitch) {
+      try {
+        await KillSwitch.disable();
+        killSwitchEngaged = false;
+        logs.add('Kill switch released.');
+      } on Object catch (e) {
+        logs.add('Couldn\'t release the kill switch: ${_message(e)}', LogLevel.error);
+      }
+    }
+    notifyListeners();
+  }
+
+  void _coreDidExit(int code, bool requested) {
+    if (requested || !isConnected) return;
+    logs.add('Xray stopped unexpectedly (exit code $code).', LogLevel.error);
+    traffic.stop();
+    if (store.settings.autoReconnect && _restartAttempts < 3) {
+      _restartAttempts++;
+      _set(ConnStatus.connecting);
+      Timer(Duration(seconds: 2 * _restartAttempts), _recoverFromCrash);
+      return;
+    }
+    if (killSwitchEngaged) {
+      _set(ConnStatus.failed,
+          failure: tr('Xray stopped. The kill switch is blocking traffic until you reconnect or turn it off.'));
+      // Nothing can pass a dead core anyway; give the system its DNS back.
+      _stopTun();
+    } else {
+      _teardown(keepKillSwitch: false).then((_) => _set(ConnStatus.failed, failure: tr('Xray stopped unexpectedly.')));
+    }
+  }
+
+  Future<void> _recoverFromCrash() async {
+    final target = _runningTarget ?? store.selected;
+    if (status != ConnStatus.connecting || target == null) return;
+    try {
+      await _startCore(target);
+      await _applyProtection();
+      _set(ConnStatus.connected);
+      traffic.start(_metricsPort);
+      logs.add('Reconnected.');
+    } on Object catch (e) {
+      logs.add('Reconnect failed: ${_message(e)}', LogLevel.error);
+      if (killSwitchEngaged) {
+        await _stopTun();
+        _set(ConnStatus.failed, failure: tr('Reconnect failed. The kill switch is blocking traffic.'));
+      } else {
+        await _teardown(keepKillSwitch: false);
+        _set(ConnStatus.failed, failure: _message(e));
+      }
+    }
+  }
+
+  // MARK: TUN mode (macOS)
+
+  /// What the config builder needs in TUN mode (null when TUN is off or not prepared).
+  TunContext? get _tunContext {
+    final port = _tunPort;
+    final interface = _tunBindInterface;
+    if (!supportsTun || !store.settings.tun.enabled || port == null || interface == null) return null;
+    return TunContext(inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS);
+  }
+
+  /// The network's DNS servers for looking up server addresses in TUN mode.
+  Future<List<String>> _currentBootstrapDNS() async {
+    final custom = store.settings.tun.bootstrapDNS.splitList(', \n').where((s) => s.isIpAddress).toList();
+    if (custom.isNotEmpty) return custom;
+    return (await NetworkInfo.dnsServers(excluded: {TunFrontend.dnsAddress})).take(2).toList();
+  }
+
+  /// Identifies the network TUN mode is configured for; null while offline.
+  Future<String?> _currentNetworkFingerprint() async {
+    final interface = await NetworkInfo.primaryInterface();
+    if (interface == null || interface == tunInterface) return null;
+    final customDNS = store.settings.tun.bootstrapDNS.trim().isNotEmpty;
+    return '$interface|${customDNS ? '' : (await NetworkInfo.networkProvidedDNS()).join(',')}';
+  }
+
+  /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local port
+  /// the frontend forwards to (kept while the frontend runs).
+  Future<void> _prepareTunEnvironment() async {
+    final interface = await NetworkInfo.primaryInterface();
+    if (interface == null || interface == tunInterface) {
+      throw NxError(tr('TUN mode needs an active network connection (Wi-Fi or Ethernet).'));
+    }
+    _tunBindInterface = interface;
+    final fingerprint = await _currentNetworkFingerprint();
+    // While the TUN owns the system DNS, the network's servers can't be read from the global
+    // settings any more: keep the ones found at the start unless the network changed.
+    final sameNetwork = tunRunning && fingerprint == _tunNetworkFingerprint && _tunBootstrapDNS.isNotEmpty;
+    final custom = store.settings.tun.bootstrapDNS.trim().isNotEmpty;
+    if (custom || !sameNetwork) {
+      final dns = await _currentBootstrapDNS();
+      if (dns.isNotEmpty) {
+        _tunBootstrapDNS = dns;
+      } else if (_tunBootstrapDNS.isEmpty) {
+        _tunBootstrapDNS = ['1.1.1.1'];
+      }
+    }
+    _tunNetworkFingerprint = fingerprint;
+    final inbound = store.settings.inbound;
+    final port = _tunPort;
+    if (port != null && port != inbound.socksPort && port != inbound.httpPort && !await Net.isPortOpen(port)) return;
+    final free = (await Net.freePorts(3)).where((p) => p != inbound.socksPort && p != inbound.httpPort).firstOrNull;
+    if (free == null) throw NxError(tr('No free local port for TUN mode.'));
+    _tunPort = free;
+  }
+
+  /// Starts the TUN frontend, or restarts it when its settings changed.
+  Future<void> _startTunIfNeeded() async {
+    final port = _tunPort;
+    final name = tunInterface;
+    if (port == null || name == null) {
+      throw NxError(tr('TUN mode isn\'t ready. Check your network connection and try again.'));
+    }
+    final tun = store.settings.tun;
+    final level = store.settings.inbound.logLevel;
+    final signature = '$name|$port|${tun.mtu}|$level';
+    if (tunRunning && signature == _tunSignature && await TunFrontend.isRunning(interface: name)) return;
+    await ensureTunReady();
+    logs.add('Starting TUN mode on $name…');
+    try {
+      await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level);
+    } on Object catch (e) {
+      tunRunning = false;
+      _tunSignature = null;
+      throw NxError(tr('TUN mode couldn\'t start: {0}', [_message(e)]));
+    }
+    tunRunning = true;
+    _tunSignature = signature;
+    _lastServices = await _proxy?.networkSignature() ?? '';
+    _startTunMonitor();
+    logs.add('TUN mode on: IPv4 traffic goes through $name and the system DNS points at ${TunFrontend.dnsAddress}.');
+    notifyListeners();
+  }
+
+  /// Stops the TUN frontend and restores the system DNS (also after a crash of either side).
+  Future<void> _stopTun() async {
+    if (!Platform.isMacOS) return;
+    _tunMonitor?.cancel();
+    _tunMonitor = null;
+    final needed = tunRunning || TunFrontend.dnsTakenOver || await TunFrontend.isRunning();
+    final wasRunning = tunRunning;
+    tunRunning = false;
+    _tunSignature = null;
+    tunInterface = null;
+    _tunPreferredName = null;
+    if (!needed) return;
+    try {
+      await TunFrontend.stop();
+      if (wasRunning) logs.add('TUN mode off; system DNS restored.');
+    } on Object catch (e) {
+      logs.add('Couldn\'t stop TUN mode cleanly: ${_message(e)}', LogLevel.error);
+    }
+    notifyListeners();
+  }
+
+  /// The frontend runs as root, so it's watched by polling its pid and interface.
+  void _startTunMonitor() {
+    _tunMonitor?.cancel();
+    _tunMonitor = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (_tunChecking || !tunRunning) return;
+      _tunChecking = true;
+      try {
+        if (tunRunning && !await TunFrontend.isRunning(interface: tunInterface)) await _tunDidExit();
+      } finally {
+        _tunChecking = false;
+      }
+    });
+  }
+
+  Future<void> _tunDidExit() async {
+    if (!tunRunning) return;
+    tunRunning = false;
+    _tunSignature = null;
+    _tunMonitor?.cancel();
+    logs.add('The TUN interface stopped unexpectedly.', LogLevel.error);
+    for (final line in TunFrontend.logTail(6)) {
+      logs.add('[tun] $line', LogLevel.error);
+    }
+    if (!isConnected) return;
+    if (store.settings.autoReconnect && _tunRestartAttempts < 3) {
+      _tunRestartAttempts++;
+      try {
+        await _startTunIfNeeded();
+        logs.add('TUN mode restarted.');
+        return;
+      } on Object catch (e) {
+        logs.add(_message(e), LogLevel.error);
+      }
+    }
+    if (killSwitchEngaged) {
+      traffic.stop();
+      await _stopTun();
+      _set(ConnStatus.failed,
+          failure: tr('TUN mode stopped. The kill switch is blocking traffic until you reconnect or turn it off.'));
+    } else {
+      await _teardown(keepKillSwitch: false);
+      _set(ConnStatus.failed, failure: tr('TUN mode stopped unexpectedly.'));
+    }
+  }
+
+  /// Wi-Fi ↔ Ethernet, another Wi-Fi network, wake from sleep: new services get the TUN's DNS,
+  /// and Xray is restarted when the physical interface or the network's DNS changed.
+  Future<void> _tunNetworkChanged({required bool force}) async {
+    if (!isConnected || !tunRunning) return;
+    final fingerprint = await _currentNetworkFingerprint();
+    if (fingerprint == null) return; // offline for now
+    final services = await _proxy?.networkSignature() ?? '';
+    if (force || services != _lastServices) {
+      _lastServices = services;
+      try {
+        await TunFrontend.reapplyDNS();
+      } on Object catch (e) {
+        logs.add('Couldn\'t point new network services at the TUN\'s DNS: ${_message(e)}', LogLevel.warning);
+      }
+    }
+    final target = _runningTarget ?? store.selected;
+    if (fingerprint == _tunNetworkFingerprint || target == null) return;
+    logs.add('Network changed (now on ${fingerprint.split('|').first}); restarting Xray for it.');
+    await _restart(target);
+  }
+
+  /// Restarts the core when something that affects the generated config changed.
+  Future<void> _applyChangesIfNeeded() async {
+    final target = store.selected ?? _runningTarget;
+    if (!isConnected || target == null) return;
+    if (usesVpn) {
+      if (target != _runningTarget) await _restart(target);
+      return;
+    }
+    String text;
+    try {
+      // TUN mode was just switched on: the config needs its interface, DNS and port.
+      if (supportsTun && store.settings.tun.enabled && _tunContext == null) await _prepareTunEnvironment();
+      text = prettyJson(XrayConfigBuilder(store, assets: _assets())
+          .buildMain(target, metricsPort: _metricsPort, tun: _tunContext));
+    } on Object catch (e) {
+      show(_message(e), error: true);
+      return;
+    }
+    final modeChanged = Platform.isMacOS && _runningThroughHelper != store.settings.killSwitch.enabled;
+    if (text == _runningConfigText && !modeChanged && target == _runningTarget) {
+      // Nothing for Xray changed; maybe the protection settings did.
+      try {
+        await _applyProtection();
+      } on Object catch (e) {
+        show(_message(e), error: true);
+      }
+      notifyListeners();
+      return;
+    }
+    await _restart(target);
+  }
+
+  Future<void> _restart(Target target) async {
+    _set(ConnStatus.connecting);
+    traffic.stop();
+    try {
+      if (usesVpn) {
+        try {
+          await MobileVpn.stop();
+        } on Object {
+          // ignore
+        }
+        await _startVpn(target);
+      } else {
+        await _stopCore();
+        await _startCore(target);
+        await _applyProtection();
+      }
+      _set(ConnStatus.connected);
+      traffic.start(_metricsPort);
+      logs.add('Applied changes — ${nameOf(target)}.');
+    } on Object catch (e) {
+      final message = _message(e);
+      logs.add('Restart failed: $message', LogLevel.error);
+      if (killSwitchEngaged) {
+        await _stopTun();
+      } else {
+        await _teardown(keepKillSwitch: false);
+      }
+      _set(ConnStatus.failed, failure: message);
+      show(message, error: true);
+    }
+  }
+
+  void restartIfConnected() {
+    final target = store.selected ?? _runningTarget;
+    if (isConnected && target != null) _restart(target);
+  }
+
+  // MARK: Network changes (desktop)
+
+  void _startNetworkWatch() {
+    _networkTimer?.cancel();
+    _lastNetworkTick = DateTime.now();
+    _networkTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      final now = DateTime.now();
+      // A long gap between ticks means the computer slept.
+      final woke = now.difference(_lastNetworkTick) > const Duration(seconds: 30);
+      _lastNetworkTick = now;
+      _networkChanged(force: woke);
+    });
+  }
+
+  /// Re-applies the system proxy (or TUN mode's DNS and interface binding) when the network
+  /// changes: new Wi-Fi, USB Ethernet, wake from sleep.
+  Future<void> _networkChanged({bool force = false}) async {
+    if (!isConnected || _networkCheckRunning || !Platform.isMacOS) return;
+    _networkCheckRunning = true;
+    try {
+      if (tunRunning) {
+        await _tunNetworkChanged(force: force);
+        return;
+      }
+      final proxy = _proxy;
+      if (!systemProxyApplied || proxy == null) return;
+      final services = await proxy.networkSignature();
+      if (!force && services == _lastServices) return;
+      try {
+        await _applySystemProxy();
+        logs.add('Network changed — system proxy re-applied.');
+      } on Object catch (e) {
+        logs.add('Couldn\'t re-apply the system proxy: ${_message(e)}', LogLevel.warning);
+      }
+    } finally {
+      _networkCheckRunning = false;
+    }
+  }
+
+  // MARK: Selection & servers
+
+  void select(Target target) {
+    if (store.selected == target) return;
+    mutate((s) => s.selected = target);
+    if (!isOn) logs.add('Selected ${nameOf(target)}.');
+  }
+
+  void selectAndConnect(Target target) {
+    select(target);
+    if (!isOn) connect();
+  }
+
+  void addNodes(List<Node> nodes) {
+    if (nodes.isEmpty) return;
+    mutate((s) {
+      s.nodes.addAll(nodes);
+      s.selected ??= Target.node(nodes.first.id);
+    });
+  }
+
+  void saveNode(Node node) {
+    final index = store.nodes.indexWhere((n) => n.id == node.id);
+    if (index < 0) {
+      addNodes([node]);
+    } else {
+      mutate((s) => s.nodes[index] = node);
+    }
+  }
+
+  void duplicate(Node node) {
+    final copy = node.copy()
+      ..id = newId()
+      ..name = tr('{0} copy', [node.displayName])
+      ..subscriptionID = null
+      ..createdAt = DateTime.now();
+    mutate((s) => s.nodes.add(copy));
+  }
+
+  void deleteNodes(Set<String> ids) {
+    if (ids.isEmpty) return;
+    mutate((s) {
+      s.nodes.removeWhere((n) => ids.contains(n.id));
+      for (final chain in s.chains) {
+        chain.hops.removeWhere(ids.contains);
+      }
+      for (final rule in s.routing.rules) {
+        if (rule.outbound.kind == RuleOutboundKind.node && ids.contains(rule.outbound.id)) {
+          rule.outbound = RuleOutbound.proxy;
+        }
+      }
+      final selected = s.selected;
+      if (selected != null && selected.isNode && ids.contains(selected.id)) {
+        final first = s.nodes.firstOrNull;
+        s.selected = first == null ? null : Target.node(first.id);
+      }
+    });
+    for (final id in ids) {
+      latencies.remove(id);
+    }
+  }
+
+  void sortByLatency(String? subscriptionId) {
+    final group = nodesIn(subscriptionId)
+      ..sort((a, b) => (latencies[a.id]?.milliseconds ?? 1 << 30).compareTo(latencies[b.id]?.milliseconds ?? 1 << 30));
+    var next = 0;
+    mutate((s) {
+      for (var i = 0; i < s.nodes.length; i++) {
+        if (s.nodes[i].subscriptionID == subscriptionId) s.nodes[i] = group[next++];
+      }
+    });
+  }
+
+  /// Imports whatever is on the clipboard: share links, base64, Xray JSON or a subscription URL.
+  Future<String> importFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      final message = tr('The clipboard is empty.');
+      show(message, error: true);
+      return message;
+    }
+    final before = store.nodes.length + store.subscriptions.length;
+    final message = importText(text);
+    // Nothing added means the import failed.
+    show(message, error: store.nodes.length + store.subscriptions.length == before);
+    return message;
+  }
+
+  String importText(String raw) {
+    final text = raw.trim();
+    final lower = text.toLowerCase();
+    if ((lower.startsWith('http://') || lower.startsWith('https://')) && !text.contains('\n')) {
+      final uri = Uri.tryParse(text);
+      if (uri != null && uri.host.isNotEmpty) {
+        final subscription = ProxySubscription()
+          ..url = text
+          ..name = uri.host;
+        mutate((s) => s.subscriptions.add(subscription));
+        refreshSubscription(subscription.id);
+        return tr('Added subscription {0}.', [subscription.name]);
+      }
+    }
+    if (text.startsWith('{') || text.startsWith('[')) {
+      final imported = CustomConfig.nodesFromJson(tryParseJson(text));
+      if (imported.isEmpty) return tr('Couldn\'t find a proxy outbound in that JSON.');
+      addNodes(imported);
+      return imported.length == 1
+          ? tr('Imported 1 custom config.')
+          : tr('Imported {0} custom configs.', [imported.length]);
+    }
+    var linksText = text;
+    if (!text.contains('://')) {
+      final decoded = B64.decodeString(text);
+      if (decoded != null && decoded.contains('://')) linksText = decoded;
+    }
+    final parsed = ProxyLink.parseMany(linksText);
+    for (final failure in parsed.failures) {
+      logs.add('Import skipped: $failure', LogLevel.warning);
+    }
+    if (parsed.nodes.isEmpty) {
+      return parsed.failures.isEmpty ? tr('No share links found.') : tr('Couldn\'t import: {0}', [parsed.failures.first]);
+    }
+    addNodes(parsed.nodes);
+    final count = parsed.nodes.length;
+    final imported = count == 1 ? tr('Imported 1 server.') : tr('Imported {0} servers.', [count]);
+    if (parsed.failures.isEmpty) return imported;
+    return '$imported ${tr('Skipped {0} (see Logs).', [parsed.failures.length])}';
+  }
+
+  // MARK: Chains
+
+  void saveChain(ProxyChain chain) {
+    final index = store.chains.indexWhere((c) => c.id == chain.id);
+    mutate((s) {
+      if (index < 0) {
+        s.chains.add(chain);
+      } else {
+        s.chains[index] = chain;
+      }
+    });
+  }
+
+  void deleteChain(String id) {
+    mutate((s) {
+      s.chains.removeWhere((c) => c.id == id);
+      for (final rule in s.routing.rules) {
+        if (rule.outbound.kind == RuleOutboundKind.chain && rule.outbound.id == id) rule.outbound = RuleOutbound.proxy;
+      }
+      final selected = s.selected;
+      if (selected != null && selected.isChain && selected.id == id) {
+        final first = s.nodes.firstOrNull;
+        s.selected = first == null ? null : Target.node(first.id);
+      }
+    });
+  }
+
+  // MARK: Subscriptions
+
+  void saveSubscription(ProxySubscription subscription) {
+    final index = store.subscriptions.indexWhere((s) => s.id == subscription.id);
+    if (index < 0) {
+      mutate((s) => s.subscriptions.add(subscription));
+      refreshSubscription(subscription.id);
+    } else {
+      mutate((s) => s.subscriptions[index] = subscription);
+    }
+  }
+
+  void deleteSubscription(String id) {
+    final ids = store.nodes.where((n) => n.subscriptionID == id).map((n) => n.id).toSet();
+    mutate((s) => s.subscriptions.removeWhere((sub) => sub.id == id));
+    deleteNodes(ids);
+  }
+
+  Future<void> refreshAllSubscriptions() async {
+    for (final subscription in List.of(store.subscriptions)) {
+      if (subscription.enabled) await refreshSubscription(subscription.id);
+    }
+  }
+
+  Future<void> refreshSubscription(String id) async {
+    final sub = store.subscription(id);
+    if (sub == null || refreshing.contains(id)) return;
+    final url = Uri.tryParse(sub.url.trim());
+    if (url == null || (url.scheme != 'http' && url.scheme != 'https')) {
+      mutate((_) => sub.lastError = tr('Invalid URL'));
+      return;
+    }
+    refreshing.add(id);
+    notifyListeners();
+    final userAgent = sub.userAgent.trim().isEmpty ? store.settings.subscriptionUserAgent : sub.userAgent;
+    final proxyPort = isConnected && isDesktop && store.settings.updateSubscriptionsViaProxy
+        ? store.settings.inbound.httpPort
+        : null;
+    try {
+      final response = await SubscriptionFetcher.fetch(url, userAgent: userAgent, proxyPort: proxyPort);
+      final decoded = SubscriptionDecoder.decode(response.body);
+      for (final failure in decoded.failures.take(20)) {
+        logs.add('[${sub.name}] skipped: $failure', LogLevel.warning);
+      }
+      final latest = store.subscription(id);
+      if (latest == null) return; // deleted meanwhile
+      final filtered = SubscriptionDecoder.filter(decoded.nodes, latest.includeFilter, latest.excludeFilter);
+      if (filtered.isEmpty) {
+        throw NxError(decoded.failures.firstOrNull ?? tr('The subscription returned no servers.'));
+      }
+      mutate((s) {
+        final old = s.nodes.where((n) => n.subscriptionID == id).toList();
+        final merged = SubscriptionDecoder.reconcile(old, filtered, id);
+        final insertAt = s.nodes.indexWhere((n) => n.subscriptionID == id);
+        s.nodes.removeWhere((n) => n.subscriptionID == id);
+        s.nodes.insertAll(insertAt < 0 || insertAt > s.nodes.length ? s.nodes.length : insertAt, merged);
+        final remaining = s.nodes.map((n) => n.id).toSet();
+        for (final chain in s.chains) {
+          chain.hops.removeWhere((hop) => !remaining.contains(hop));
+        }
+        final selected = s.selected;
+        if (selected != null && selected.isNode && !remaining.contains(selected.id)) {
+          final first = merged.firstOrNull;
+          s.selected = first == null ? null : Target.node(first.id);
+          logs.add('The selected server disappeared from ${latest.name}; switched to '
+              '${first?.displayName ?? 'another server'}.', LogLevel.warning);
+        }
+        latest.lastUpdated = DateTime.now();
+        latest.lastError = null;
+        final usage = response.usage;
+        if (usage != null) {
+          latest.uploadBytes = usage.upload;
+          latest.downloadBytes = usage.download;
+          latest.totalBytes = usage.total;
+          latest.expiresAt = usage.expire;
+        }
+        final title = response.title;
+        if (title != null && (latest.name.isEmpty || latest.name == url.host)) latest.name = title;
+        logs.add('Updated ${latest.name}: ${merged.length} servers (${decoded.format}).');
+      });
+    } on Object catch (e) {
+      final message = _message(e);
+      mutate((_) => store.subscription(id)?.lastError = message);
+      logs.add('Updating ${sub.name} failed: $message', LogLevel.error);
+    } finally {
+      refreshing.remove(id);
+      notifyListeners();
+    }
+  }
+
+  void _startAutoUpdateLoop() {
+    _autoUpdateTimer?.cancel();
+    _autoUpdateTimer = Timer(const Duration(seconds: 8), () async {
+      await _refreshDueSubscriptions();
+      _autoUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) => _refreshDueSubscriptions());
+    });
+  }
+
+  Future<void> _refreshDueSubscriptions() async {
+    final now = DateTime.now();
+    for (final subscription in List.of(store.subscriptions)) {
+      if (!subscription.enabled || subscription.autoUpdateHours <= 0) continue;
+      final last = subscription.lastUpdated;
+      final due = last == null || now.difference(last) >= Duration(hours: subscription.autoUpdateHours);
+      if (due) await refreshSubscription(subscription.id);
+    }
+  }
+
+  // MARK: Latency
+
+  Future<void> testLatency(List<Target> targets) async {
+    final pending = targets.where((t) => !testing.contains(t.id)).toList();
+    if (pending.isEmpty) return;
+    if (!isDesktop) {
+      show(tr('Delay tests on this platform arrive with the VPN service.'), error: true);
+      return;
+    }
+    final xray = CoreManager.locate();
+    if (xray == null) {
+      show(missingCoreMessage, error: true);
+      return;
+    }
+    testing.addAll(pending.map((t) => t.id));
+    notifyListeners();
+    final results = await LatencyTester.realDelay(
+      store: store,
+      targets: pending,
+      xrayPath: xray,
+      launchThroughHelper: Platform.isMacOS && killSwitchEngaged && helperState.isUsable,
+      tun: tunRunning ? _tunContext : null,
+      log: (message) => logs.add(message, LogLevel.warning),
+    );
+    latencies.addAll(results);
+    testing.removeAll(pending.map((t) => t.id));
+    notifyListeners();
+  }
+
+  Future<void> testAll() => testLatency([
+        ...store.nodes.where((n) => n.unsupportedReason == null).map((n) => Target.node(n.id)),
+        ...store.chains.map((c) => Target.chain(c.id)),
+      ]);
+
+  Future<void> testGroup(String? subscriptionId) =>
+      testLatency(nodesIn(subscriptionId).map((n) => Target.node(n.id)).toList());
+
+  /// Tests a group and switches to its fastest server.
+  Future<void> selectFastest(String? subscriptionId) => useFastest(nodesIn(subscriptionId));
+
+  /// Tests [among] (every server by default) and switches to the fastest.
+  Future<void> useFastest([List<Node>? among]) async {
+    final group = (among ?? store.nodes).where((n) => n.unsupportedReason == null).toList();
+    if (group.isEmpty) return;
+    await testLatency(group.map((n) => Target.node(n.id)).toList());
+    Node? best;
+    var bestMs = 1 << 30;
+    for (final node in group) {
+      final ms = latencies[node.id]?.milliseconds;
+      if (ms != null && ms < bestMs) {
+        best = node;
+        bestMs = ms;
+      }
+    }
+    if (best == null) {
+      show(tr('None of these servers responded.'), error: true);
+    } else {
+      select(Target.node(best.id));
+      show(tr('Fastest: {0} ({1} ms).', [best.displayName, bestMs]), error: false);
+    }
+  }
+
+  Future<String> fetchCertificatePin(Node node) {
+    final serverName = node.tls.sni.isEmpty ? node.transport.host : node.tls.sni;
+    return CertificatePin.leafSha256(node.address, node.port, serverName: serverName);
+  }
+
+  // MARK: Settings actions
+
+  Future<void> setKillSwitch(bool enabled) async {
+    if (enabled && Platform.isMacOS) {
+      try {
+        await ensureHelperReady();
+      } on Object catch (e) {
+        show(_message(e), error: true);
+        return;
+      }
+    } else if (enabled && !supportsKillSwitch) {
+      show(usesVpn
+          ? tr('On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.')
+          : tr('The kill switch on this platform is coming in a later step.'), error: true);
+      return;
+    }
+    mutate((s) => s.settings.killSwitch.enabled = enabled);
+    if (!isOn && !enabled && killSwitchEngaged) {
+      try {
+        await KillSwitch.disable();
+      } on Object {
+        // ignore
+      }
+      killSwitchEngaged = false;
+      logs.add('Kill switch released.');
+      notifyListeners();
+    }
+  }
+
+  /// System proxy, TUN or manual. Choosing TUN installs what it needs first (admin prompt).
+  /// While connected, the change is applied by [_applyChangesIfNeeded].
+  Future<void> setCaptureMode(CaptureMode mode) async {
+    if (mode == captureMode) return;
+    if (mode == CaptureMode.tun) {
+      if (!supportsTun) {
+        show(tr('TUN mode on this platform is coming in a later step.'), error: true);
+        return;
+      }
+      try {
+        await ensureTunReady();
+      } on Object catch (e) {
+        show(_message(e), error: true);
+        return;
+      }
+    }
+    mutate((s) => s.settings.captureMode = mode);
+  }
+
+  void setMode(RoutingMode mode) => mutate((s) => s.routing.mode = mode);
+
+  /// The core to copy into the protected location when the helper is (re)installed: only
+  /// needed for TUN mode, or to refresh a copy that's already there.
+  String? get _coreForHelperInstall {
+    if (!store.settings.tun.enabled && !TunFrontend.protectedCoreInstalled) return null;
+    return CoreManager.locate();
+  }
+
+  Future<void> ensureHelperReady() async {
+    var state = await MacHelper.status();
+    if (state.isUsable) {
+      helperState = state;
+      return;
+    }
+    logs.add('Installing the privileged helper…');
+    await MacHelper.install(core: _coreForHelperInstall);
+    state = await MacHelper.status();
+    helperState = state;
+    notifyListeners();
+    if (!state.isUsable) throw NxError(tr('The helper was installed but sudo doesn\'t accept it ({0}).', [state.title]));
+    await _checkTunCore();
+    logs.add('Helper installed.');
+  }
+
+  /// The helper plus the protected Xray copy TUN mode runs as root. One admin prompt at most.
+  Future<void> ensureTunReady() async {
+    var state = await MacHelper.status();
+    if (!state.isUsable) {
+      final xray = CoreManager.locate();
+      if (xray == null) throw NxError(missingCoreMessage);
+      logs.add('Installing the privileged helper and the protected Xray copy for TUN mode…');
+      await MacHelper.install(core: xray);
+      state = await MacHelper.status();
+      helperState = state;
+      notifyListeners();
+      if (!state.isUsable) throw NxError(tr('The helper was installed but sudo doesn\'t accept it ({0}).', [state.title]));
+    } else {
+      helperState = state;
+    }
+    final xray = CoreManager.locate();
+    if (xray == null) throw NxError(missingCoreMessage);
+    await _checkTunCore();
+    if (!TunFrontend.protectedCoreInstalled || tunCoreOutdated) {
+      // The TUN side has to run the same build as the app (after an update, for example).
+      logs.add('Installing the protected copy of the core for TUN mode…');
+      await MacHelper.installProtectedCore(xray);
+      await _checkTunCore();
+    }
+    if (!TunFrontend.protectedCoreInstalled) {
+      throw NxError(tr('The protected Xray copy for TUN mode is missing. Reinstall the helper.'));
+    }
+  }
+
+  /// Copies the current Xray core to the protected location (admin prompt).
+  Future<void> updateProtectedCore() async {
+    final xray = CoreManager.locate();
+    if (xray == null) {
+      show(missingCoreMessage, error: true);
+      return;
+    }
+    try {
+      if ((await MacHelper.status()).isUsable) {
+        await MacHelper.installProtectedCore(xray);
+      } else {
+        await MacHelper.install(core: xray);
+        helperState = await MacHelper.status();
+      }
+      await _checkTunCore();
+      if (tunRunning) {
+        // Pick up the new copy right away.
+        _tunSignature = null;
+        await _startTunIfNeeded();
+      }
+      show(tr('TUN core updated ({0}).', [tunCoreVersion == null ? tr('unknown version') : 'v$tunCoreVersion']), error: false);
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    }
+    notifyListeners();
+  }
+
+  Future<void> installHelper() async {
+    try {
+      await MacHelper.install(core: _coreForHelperInstall);
+      helperState = await MacHelper.status();
+      await _checkTunCore();
+      show(tr('Helper installed.'), error: false);
+    } on Object catch (e) {
+      helperState = await MacHelper.status();
+      show(_message(e), error: true);
+    }
+    notifyListeners();
+  }
+
+  Future<void> uninstallHelper() async {
+    // Everything that depends on the helper has to be undone while it still exists.
+    if (isOn && (store.settings.killSwitch.enabled || store.settings.tun.enabled)) await disconnect();
+    if (store.settings.killSwitch.enabled) await setKillSwitch(false);
+    if (store.settings.tun.enabled) mutate((s) => s.settings.captureMode = CaptureMode.systemProxy);
+    try {
+      await MacHelper.uninstall();
+      killSwitchEngaged = false;
+      tunCoreVersion = null;
+      tunCoreOutdated = false;
+      show(tr('Helper removed.'), error: false);
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    }
+    helperState = await MacHelper.status();
+    notifyListeners();
+  }
+
+  Future<void> setLaunchAtLogin(bool enabled) async {
+    try {
+      await LaunchAtLogin.setEnabled(enabled);
+    } on Object catch (e) {
+      show(tr('Couldn\'t change the login item: {0}', [_message(e)]), error: true);
+    }
+    launchAtLogin = await LaunchAtLogin.isEnabled();
+    notifyListeners();
+  }
+
+  Future<void> _withActivity(String title, Future<void> Function() work) async {
+    if (activity != null) return;
+    activity = title;
+    notifyListeners();
+    try {
+      await work();
+    } finally {
+      activity = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateGeoFiles() => _withActivity(tr('Updating geo files…'), () async {
+        final port = isConnected && isDesktop ? store.settings.inbound.httpPort : null;
+        try {
+          await CoreManager.updateGeoFiles(store.settings.geoSource, proxyPort: port, log: logs.add);
+          _assetIndex = null;
+          show(tr('Geo files updated.'), error: false);
+          restartIfConnected();
+        } on Object catch (e) {
+          logs.add('Geo update failed: ${_message(e)}', LogLevel.error);
+          show(_message(e), error: true);
+        }
+      });
+
+  /// The config Xray would get right now (for "Show generated config").
+  Future<String> previewConfig() async {
+    final target = store.selected;
+    if (target == null) return '// ${tr('Select a server first.')}';
+    var context = _tunContext;
+    if (context == null && supportsTun && store.settings.tun.enabled) {
+      // Not connected: show what TUN mode would generate on the current network.
+      final inbound = store.settings.inbound;
+      context = TunContext(
+        inboundPort: _tunPort ?? (inbound.socksPort > inbound.httpPort ? inbound.socksPort : inbound.httpPort) % 65535 + 1,
+        bindInterface: await NetworkInfo.primaryInterface() ?? 'en0',
+        bootstrapDNS: await _currentBootstrapDNS(),
+      );
+    }
+    try {
+      return prettyJson(XrayConfigBuilder(store, assets: _assets())
+          .buildMain(target, metricsPort: _metricsPort ?? 0, tun: context));
+    } on Object catch (e) {
+      return '// ${_message(e)}';
+    }
+  }
+
+  // MARK: Banners
+
+  void show(String message, {bool error = false}) {
+    banner = NxBanner(message, error);
+    _bannerTimer?.cancel();
+    _bannerTimer = Timer(const Duration(seconds: 5), () {
+      banner = null;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void dismissBanner() {
+    banner = null;
+    notifyListeners();
+  }
+
+  // MARK: Quit
+
+  Future<void> prepareForQuit() async {
+    final ks = store.settings.killSwitch;
+    if (needsCleanupOnQuit) await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
+    status = ConnStatus.disconnected;
+    await saveNow();
+  }
+
+  @override
+  void dispose() {
+    for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor]) {
+      timer?.cancel();
+    }
+    _mobileEvents?.cancel();
+    traffic.dispose();
+    logs.dispose();
+    super.dispose();
+  }
+}
