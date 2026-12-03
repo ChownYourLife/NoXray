@@ -141,7 +141,11 @@ class _StatusBlock extends StatelessWidget {
                 style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
           if (target != null) ...[
             LatencyBadge(result: state.latencies[target.id], testing: state.testing.contains(target.id)),
-            TextButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
+            OutlinedButton.icon(
+              onPressed: () => state.testLatency([target]),
+              icon: const Icon(Icons.speed_rounded, size: 16),
+              label: Text(tr('Test delay')),
+            ),
           ],
         ],
       ),
