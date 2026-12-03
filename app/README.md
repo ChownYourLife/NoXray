@@ -79,11 +79,11 @@ For `flutter run -d windows` or `-d linux`, build the core once with `tool/build
 
 ## NoDelay's Xray core
 
-The core is the NoDelay fork of Xray-core, the same build the NoDelay servers run
-(`pasarguard-node-custom-xray`):
+The core is the NoDelay fork of Xray-core, the fork the NoDelay servers run
+(`pasarguard-node-custom-xray`, which pins its own commit):
 
 - Source: https://github.com/T3ST3ST3R0N/Xray-core
-- Pinned commit: in `tool/xray_core.env` (currently `7e50e60`)
+- Pinned commit: in `tool/xray_core.env` (currently `b44f3c8`, the latest on its `dev` branch)
 
 `tool/build_core.sh` (and `tool/build_core.ps1` on Windows) fetches exactly that commit, checks
 it out and compiles it the way the server image does:
