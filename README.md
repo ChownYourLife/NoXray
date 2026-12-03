@@ -28,23 +28,25 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
   </tr>
   <tr>
     <td align="center">🧭 Routing: Iranian sites direct, ads blocked</td>
-    <td align="center">🇮🇷 The same dashboard in Persian</td>
+    <td align="center">🦁☀️ The same dashboard in Persian</td>
   </tr>
 </table>
 
 ## ✨ What it does
 
-- ⚡ Pick a server and press the fox to connect. The menu bar (the tray on Windows and Linux) has the same controls, so you rarely need to open the window.
-- 🚀 The Xray core comes from NoDelay's fork, the one our servers run, and it's built into the app. There's nothing else to download or set up.
-- 🛡️ With the kill switch on, your traffic stops if the connection drops, so nothing leaves your computer outside the tunnel.
-- 🌐 System proxy mode covers apps that follow your proxy settings. TUN mode also catches games, terminal tools and apps that ignore them.
-- 🇮🇷 In Rules mode, Iranian sites go direct and everything else goes through the proxy. Switches block ads and keep your local network direct, and you can add your own rules on top.
-- 📥 Paste a share link, a subscription or an Xray config to import it. Subscriptions show how much traffic you have left and when they expire, and they update on their own.
-- 🏎️ Delay tests measure all your servers at once through Xray itself, and *Use fastest* picks the quickest one.
-- 🔗 Proxy chains send your traffic through two or more servers in a row, so the last server never sees your real IP.
-- 🧩 It supports VLESS (REALITY, Vision), VMess, Trojan, Shadowsocks, Hysteria2, WireGuard, SOCKS and HTTP.
-- 🗣️ The app speaks English and فارسی. You can switch in Settings at any time, and Persian turns the whole layout right to left.
-- 🪶 NoXray is built with Flutter, not a web view, so there's no browser engine running in the background.
+- ⚡ One-tap connect
+- 🚀 NoDelay's tuned Xray core
+- 🛡️ Kill switch
+- 🌐 System proxy and TUN
+- 🦁☀️ Smart Iran routing
+- 🚫 Built-in ad blocking
+- 📥 One-paste import
+- 📊 Subscription usage and expiry
+- 🏎️ Fastest server finder
+- 🔗 Multi-server proxy chains
+- 🧩 All major protocols
+- 🗣️ English and فارسی
+- 🪶 No browser engine
 
 ## 💻 Platforms
 
