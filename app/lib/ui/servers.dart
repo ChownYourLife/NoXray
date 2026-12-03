@@ -208,7 +208,7 @@ class _Chips extends StatelessWidget {
                   side: BorderSide(color: on ? const Color(0xFF3A5285) : NX.control),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   shape: const StadiumBorder(),
-                  textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  textStyle: TextStyle(fontFamily: NX.font, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 onPressed: () => onSelect(filter),
                 child: Text(label),
@@ -308,7 +308,7 @@ Widget _groupAction(String label, VoidCallback? onPressed, {bool busy = false}) 
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: const TextStyle(fontSize: 13),
+          textStyle: TextStyle(fontFamily: NX.font, fontSize: 13),
         ),
         onPressed: busy ? null : onPressed,
         child: busy
@@ -552,7 +552,7 @@ class _InUse extends StatelessWidget {
   Widget build(BuildContext context) => Text(
         tr('IN USE'),
         // Letter spacing breaks up joined Persian letters.
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: isPersian ? 0 : 0.66, color: NX.blueText),
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.66), color: NX.blueText),
       );
 }
 

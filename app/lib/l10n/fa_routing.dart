@@ -5,7 +5,7 @@ const faRouting = <String, String>{
   'Add rule': 'افزودن قانون',
   'Mode': 'حالت',
   'Bypass local network': 'دور زدن شبکهٔ محلی',
-  'Router, printers and other devices at home are reached directly.': 'روتر، چاپگرها و دیگر دستگاه‌های خانه مستقیم در دسترس‌اند.',
+  'Your router, printers and other devices at home connect directly.': 'روتر، چاپگرها و دیگر دستگاه‌های خانه مستقیم وصل می‌شوند.',
   'Bypass Iran': 'دور زدن ایران',
   'Iranian sites and addresses go direct (Rules mode).': 'سایت‌ها و آدرس‌های ایرانی مستقیم می‌روند (حالت قوانین).',
   'Block ads': 'مسدود کردن تبلیغات',
@@ -14,8 +14,8 @@ const faRouting = <String, String>{
   'Browsers fall back from HTTP/3 to TCP, which is often faster through a proxy.':
       'مرورگرها از HTTP/3 به TCP برمی‌گردند که از طریق پروکسی اغلب سریع‌تر است.',
   'Domain strategy': 'راهبرد دامنه',
-  'IPIfNonMatch also matches IP rules for domains no domain rule caught.':
-      'با IPIfNonMatch، دامنه‌هایی که با هیچ قانون دامنه‌ای تطابق ندارند با قوانین IP هم سنجیده می‌شوند.',
+  'With IPIfNonMatch, a domain that matches no domain rule is checked against the IP rules too.':
+      'با IPIfNonMatch، دامنه‌ای که با هیچ قانون دامنه‌ای جور نشود با قوانین IP هم سنجیده می‌شود.',
   'Your rules (first match wins)': 'قوانین شما (اولین تطابق اعمال می‌شود)',
   'No rules yet. Add one to send sites through a specific server, keep them direct, or block them.':
       'هنوز قانونی ندارید. یکی اضافه کنید تا سایت‌ها را از سروری مشخص بفرستید، مستقیم نگه دارید یا مسدود کنید.',
@@ -48,7 +48,7 @@ const faRouting = <String, String>{
   'Proxy (selected server)': 'پروکسی (سرور انتخاب‌شده)',
   'Edit rule': 'ویرایش قانون',
   'Name': 'نام',
-  'Send matching traffic to': 'ترافیک منطبق فرستاده شود به',
+  'Send matching traffic to': 'فرستادن ترافیک منطبق به',
   'Domains, one per line': 'دامنه‌ها، هر خط یکی',
   'A bare domain also matches its subdomains. Prefixes: full:, keyword:, regexp:, geosite:, ext:file.dat:tag.':
       'دامنهٔ ساده زیردامنه‌هایش را هم شامل می‌شود. پیشوندها: full:, keyword:, regexp:, geosite:, ext:file.dat:tag',
@@ -111,24 +111,24 @@ const faRouting = <String, String>{
   'Click the fox to connect': 'برای اتصال روی روباه کلیک کنید',
   'Test delay': 'تست تأخیر',
   'Connected for {0}': 'مدت اتصال: {0}',
-  'Capture': 'دریافت ترافیک',
-  'Your rules decide; everything else goes through the proxy.': 'قوانین شما تصمیم می‌گیرند؛ بقیه از پروکسی می‌رود.',
-  'Everything goes through the proxy. LAN still bypasses if enabled.':
-      'همه چیز از پروکسی می‌رود. اگر دور زدن شبکهٔ محلی فعال باشد، همچنان اعمال می‌شود.',
-  'Nothing is proxied. The local ports stay up for testing.': 'هیچ چیز از پروکسی نمی‌رود. پورت‌های محلی برای آزمایش باز می‌مانند.',
+  'Capture': 'نحوه ارسال ترافیک',
+  "Traffic follows your rules. Anything they don't match goes through the proxy.": 'ترافیک طبق قوانین شما می‌رود. هر چه با آن‌ها جور نشود از پروکسی عبور می‌کند.',
+  'Everything goes through the proxy, except the local network when Bypass LAN is on.':
+      'همه چیز از پروکسی می‌رود، جز شبکهٔ محلی وقتی «دور زدن شبکهٔ محلی» روشن است.',
+  'Nothing goes through the proxy. The local ports stay open for testing.': 'هیچ چیز از پروکسی نمی‌رود. پورت‌های محلی برای آزمایش باز می‌مانند.',
   'Bypass LAN': 'دور زدن شبکهٔ محلی',
   '{0} custom rule': '{0} قانون سفارشی',
   '{0} custom rules': '{0} قانون سفارشی',
   'Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.':
       'در گوشی، ترافیک خارج از VPN با تنظیم سیستمی «VPN همیشه روشن» به‌همراه «مسدود کردن اتصال‌های بدون VPN» مسدود می‌شود.',
-  'The kill switch for this platform comes in a later step of the Flutter port.':
-      'کیل‌سوییچ این پلتفرم در مرحلهٔ بعدیِ انتقال به Flutter اضافه می‌شود.',
-  'Engaged: only Xray can reach the internet, so nothing leaks around the proxy, even if it crashes.':
-      'فعال: فقط Xray به اینترنت دسترسی دارد، پس حتی اگر از کار بیفتد، چیزی بیرون از پروکسی نشت نمی‌کند.',
+  "The kill switch isn't available on this platform yet.":
+      'کیل‌سوییچ هنوز در این پلتفرم نیامده است.',
+  'On: only Xray can reach the internet, so nothing leaks past the proxy, even if Xray crashes.':
+      'روشن: فقط Xray به اینترنت دسترسی دارد، پس حتی اگر Xray از کار بیفتد چیزی بیرون از پروکسی نشت نمی‌کند.',
   "Blocks all traffic that doesn't go through Xray, even if Xray crashes.":
       'همهٔ ترافیکی را که از Xray نمی‌گذرد مسدود می‌کند، حتی اگر Xray از کار بیفتد.',
   'Kill switch': 'کیل‌سوییچ',
-  'macOS packet filter · helper: {0}': 'فیلتر بستهٔ macOS · سرویس کمکی: {0}',
+  'macOS packet filter · helper: {0}': 'فیلتر بستهٔ macOS · ابزار کمکی: {0}',
   'Upload': 'آپلود',
   'Download': 'دانلود',
   'Session': 'این نشست',

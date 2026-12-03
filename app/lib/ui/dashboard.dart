@@ -117,7 +117,7 @@ class _StatusBlock extends StatelessWidget {
       Row(mainAxisSize: MainAxisSize.min, children: [
         StatusDot(color),
         const SizedBox(width: 7),
-        Text(title.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.9, color: color)),
+        Text(title.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.9), color: color)),
       ]),
       const SizedBox(height: 8),
       Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),

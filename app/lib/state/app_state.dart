@@ -1322,7 +1322,7 @@ class AppState extends ChangeNotifier {
     final pending = targets.where((t) => !testing.contains(t.id)).toList();
     if (pending.isEmpty) return;
     if (!isDesktop) {
-      show(tr('Delay tests on this platform arrive with the VPN service.'), error: true);
+      show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
       return;
     }
     final xray = CoreManager.locate();
@@ -1396,7 +1396,7 @@ class AppState extends ChangeNotifier {
     } else if (enabled && !supportsKillSwitch) {
       show(usesVpn
           ? tr('On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.')
-          : tr('The kill switch on this platform is coming in a later step.'), error: true);
+          : tr("The kill switch isn't available on this platform yet."), error: true);
       return;
     }
     mutate((s) => s.settings.killSwitch.enabled = enabled);
@@ -1418,7 +1418,7 @@ class AppState extends ChangeNotifier {
     if (mode == captureMode) return;
     if (mode == CaptureMode.tun) {
       if (!supportsTun) {
-        show(tr('TUN mode on this platform is coming in a later step.'), error: true);
+        show(tr("TUN mode isn't available on this platform yet."), error: true);
         return;
       }
       try {

@@ -32,6 +32,12 @@ flutter:
   assets:
     - assets/brand/
     - assets/tray/
+  # Vazirmatn (SIL Open Font License 1.1, notice in the font's name table): the Persian interface font.
+  # A variable font; Flutter picks the weight from each TextStyle's fontWeight.
+  fonts:
+    - family: Vazirmatn
+      fonts:
+        - asset: assets/fonts/Vazirmatn.ttf
   # Optional display font. Put the Space Grotesk files in assets/fonts/ and uncomment;
   # without them the platform font is used.
   # fonts:

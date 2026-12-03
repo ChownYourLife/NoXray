@@ -148,7 +148,7 @@ class _WelcomePageState extends State<WelcomePage> {
         style: FilledButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          textStyle: TextStyle(fontFamily: NX.font, fontSize: 15, fontWeight: FontWeight.w600),
         ),
         onPressed: () => _add(state),
         child: Text(tr('Add subscription')),
@@ -169,12 +169,12 @@ class _WelcomePageState extends State<WelcomePage> {
       const SizedBox(height: 26),
       Text(
         tr('HI, I’M ROOBI'),
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 0.84, color: NX.orangeText),
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.84), color: NX.orangeText),
       ),
       const SizedBox(height: 12),
       Text(
         tr('Let’s get you online.'),
-        style: NX.display(phone ? 34 : 44, weight: FontWeight.w700).copyWith(height: 1.08, letterSpacing: phone ? -0.68 : -0.88),
+        style: NX.display(phone ? 34 : 44, weight: FontWeight.w700).copyWith(height: 1.08, letterSpacing: NX.tracking(phone ? -0.68 : -0.88)),
       ),
       const SizedBox(height: 12),
       Text(
@@ -203,7 +203,7 @@ class _WelcomePageState extends State<WelcomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               side: const BorderSide(color: NX.control),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-              textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+              textStyle: TextStyle(fontFamily: NX.font, fontSize: 14, fontWeight: FontWeight.w400),
             ),
             onPressed: state.importFromClipboard,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -226,7 +226,7 @@ class _WelcomePageState extends State<WelcomePage> {
       ]),
       if (status != null) ...[const SizedBox(height: 14), status],
       const SizedBox(height: 26),
-      _Step(number: 1, child: Text(tr('Add your link — servers appear in seconds.'))),
+      _Step(number: 1, child: Text(tr('Add your link and your servers show up in seconds.'))),
       const SizedBox(height: 10),
       _Step(
         number: 2,

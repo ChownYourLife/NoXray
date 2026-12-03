@@ -43,7 +43,7 @@ class RoutingPage extends StatelessWidget {
           const SizedBox(height: 6),
           SettingSwitch(
             title: tr('Bypass local network'),
-            subtitle: tr('Router, printers and other devices at home are reached directly.'),
+            subtitle: tr('Your router, printers and other devices at home connect directly.'),
             value: routing.bypassLAN,
             onChanged: (v) => state.mutate((s) => s.routing.bypassLAN = v),
           ),
@@ -67,7 +67,7 @@ class RoutingPage extends StatelessWidget {
           ),
           SettingRow(
             title: tr('Domain strategy'),
-            subtitle: tr('IPIfNonMatch also matches IP rules for domains no domain rule caught.'),
+            subtitle: tr('With IPIfNonMatch, a domain that matches no domain rule is checked against the IP rules too.'),
             trailing: NxDropdown<String>(
               width: 170,
               value: routing.domainStrategy,

@@ -67,7 +67,7 @@ class GeoAssetIndex {
     } else {
       return null;
     }
-    if (!fileExists(file)) return '$file is missing — update the geo files in Settings › Core';
+    if (!fileExists(file)) return '$file is missing. Update the geo files in Settings › Core.';
     if (!contains(file, tag)) return '“$tag” isn\'t in $file';
     return null;
   }

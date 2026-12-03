@@ -37,7 +37,7 @@ const faServers = <String, String>{
   'Needs cert pin': 'نیاز به پین گواهی',
   'Connect': 'اتصال',
   'Edit…': 'ویرایش…',
-  'Duplicate': 'تکثیر',
+  'Duplicate': 'ساخت کپی',
   'Share link copied.': 'لینک اشتراک‌گذاری کپی شد.',
   'Copy share link': 'کپی لینک اشتراک‌گذاری',
   'Delete “{0}”?': '«{0}» حذف شود؟',

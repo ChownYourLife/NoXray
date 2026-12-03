@@ -106,7 +106,7 @@ class _ProxySection extends StatelessWidget {
           value: '${inbound.socksPort}',
           onCommit: (v) {
             final port = _port(v);
-            if (port == null) return state.show(tr('Ports are between 1 and 65535.'), error: true);
+            if (port == null) return state.show(tr('Use a port from 1 to 65535.'), error: true);
             state.mutate((s) => s.settings.inbound.socksPort = port);
           },
         ),
@@ -119,7 +119,7 @@ class _ProxySection extends StatelessWidget {
           value: '${inbound.httpPort}',
           onCommit: (v) {
             final port = _port(v);
-            if (port == null) return state.show(tr('Ports are between 1 and 65535.'), error: true);
+            if (port == null) return state.show(tr('Use a port from 1 to 65535.'), error: true);
             state.mutate((s) => s.settings.inbound.httpPort = port);
           },
         ),
@@ -139,7 +139,7 @@ class _ProxySection extends StatelessWidget {
       if (Platform.isMacOS || Platform.isLinux)
         SettingSwitch(
           title: tr('Set the SOCKS proxy too'),
-          subtitle: tr('Besides HTTP and HTTPS, in the system proxy settings.'),
+          subtitle: tr('Adds SOCKS to the system proxy settings, next to HTTP and HTTPS.'),
           value: proxy.setSOCKS,
           onChanged: (v) => state.mutate((s) => s.settings.systemProxy.setSOCKS = v),
         ),
@@ -215,7 +215,7 @@ class _TunSection extends StatelessWidget {
         ),
         SettingRow(
           title: tr('Interface'),
-          subtitle: tr('The next free utunN is used if this one is taken.'),
+          subtitle: tr('If this one is taken, NoXray uses the next free utunN.'),
           trailing: CommitField(
             width: 130,
             value: tun.interfaceName,
@@ -229,7 +229,7 @@ class _TunSection extends StatelessWidget {
         ),
         SettingRow(
           title: tr('DNS for server addresses'),
-          subtitle: tr("Plain DNS servers used to look up your servers. Empty uses the network's own."),
+          subtitle: tr("Plain DNS servers that look up your server addresses. Leave it empty to use the network's DNS."),
           below: CommitField(
             value: tun.bootstrapDNS,
             hint: tr('e.g. 1.1.1.1, 8.8.8.8'),
@@ -273,7 +273,7 @@ class _KillSwitchSection extends StatelessWidget {
         ),
         SettingSwitch(
           title: tr('Allow plain DNS'),
-          subtitle: tr('Lets server names be looked up. Off is stricter; NoXray then resolves through Xray.'),
+          subtitle: tr('Lets plain DNS queries out so server names can be looked up. Turning it off is stricter, and NoXray then looks names up through Xray.'),
           value: ks.allowDNS,
           onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowDNS = v),
         ),
@@ -431,7 +431,7 @@ class _TuningSection extends StatelessWidget {
       ),
       SettingRow(
         title: tr('Subscription User-Agent'),
-        subtitle: tr('Some panels send a different format per app; v2rayN gets share links.'),
+        subtitle: tr('Some panels send each app a different format. As v2rayN, NoXray gets share links.'),
         below: CommitField(
           value: s.subscriptionUserAgent,
           onCommit: (v) => state.mutate((x) => x.settings.subscriptionUserAgent = v.trim()),
@@ -459,7 +459,7 @@ class _CoreSection extends StatelessWidget {
     return _Section(
       title: tr('Xray core'),
       note: tr(
-          "NoXray runs NoDelay's custom-tuned Xray core, compiled from source and shipped inside the app. It's updated together with the app."),
+          "NoXray uses NoDelay's own build of the Xray core. It comes inside the app and updates with it."),
       children: [
         SettingRow(
           title: core == null ? tr('Missing from this build') : 'NoDelay Xray ${core.version ?? ''}'.trim(),
@@ -510,7 +510,7 @@ class _CoreSection extends StatelessWidget {
         ),
         SettingSwitch(
           title: tr('Access log'),
-          subtitle: tr('Every connection in Logs. Noisy; useful for debugging rules.'),
+          subtitle: tr('Writes every connection to Logs. It gets noisy, but it helps when you debug rules.'),
           value: s.inbound.accessLog,
           onChanged: (v) => state.mutate((x) => x.settings.inbound.accessLog = v),
         ),

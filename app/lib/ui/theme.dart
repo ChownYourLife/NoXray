@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/l10n.dart';
+
 /// NoXray's look, from the NoDelay identity: calm grey-navy for the interface (easy on the eyes
 /// in long sessions) and the logo's exact colours for the fox and for charts.
 /// Blue means "through the proxy", orange means "direct".
@@ -48,15 +50,22 @@ class NX {
   static const proxyData = signalBlue;
   static const directData = Color(0xFFE87A00);
 
+  /// Persian text uses the bundled Vazirmatn; English keeps the platform font.
+  /// Styles that don't inherit from the theme (button and menu text) must set this themselves.
+  static String? get font => isPersian ? 'Vazirmatn' : null;
+
+  /// Letter spacing pulls joined Persian letters apart, so Persian gets none.
+  static double tracking(double value) => isPersian ? 0 : value;
+
   /// Display text (titles, server names, big numbers): Space Grotesk when it's bundled
-  /// (see pubspec.yaml), otherwise the platform font.
+  /// (see pubspec.yaml), otherwise the platform font; Vazirmatn in Persian.
   static TextStyle display(double size, {FontWeight weight = FontWeight.w600, Color color = text}) => TextStyle(
-        fontFamily: 'SpaceGrotesk',
+        fontFamily: font ?? 'SpaceGrotesk',
         fontSize: size,
         fontWeight: weight,
         color: color,
         height: 1.15,
-        letterSpacing: -0.2,
+        letterSpacing: tracking(-0.2),
       );
 
   static const mono = TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas', 'DejaVu Sans Mono', 'Roboto Mono']);
@@ -84,6 +93,7 @@ ThemeData buildTheme() {
     outlineVariant: NX.line,
   );
 
+  final font = NX.font;
   final base = ThemeData(brightness: Brightness.dark, useMaterial3: true, colorScheme: scheme);
   final text = base.textTheme.apply(bodyColor: NX.text, displayColor: NX.text);
 
@@ -95,6 +105,9 @@ ThemeData buildTheme() {
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: NX.background,
+    fontFamily: font,
+    // Persian server names in the English interface also get Vazirmatn instead of the system Naskh.
+    fontFamilyFallback: const ['Vazirmatn'],
     canvasColor: NX.background,
     dividerColor: NX.line,
     textTheme: text,
@@ -118,9 +131,9 @@ ThemeData buildTheme() {
       fillColor: NX.background,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      hintStyle: const TextStyle(color: NX.tertiaryText),
-      labelStyle: const TextStyle(color: NX.secondaryText),
-      helperStyle: const TextStyle(color: NX.tertiaryText),
+      hintStyle: TextStyle(fontFamily: font, color: NX.tertiaryText),
+      labelStyle: TextStyle(fontFamily: font, color: NX.secondaryText),
+      helperStyle: TextStyle(fontFamily: font, color: NX.tertiaryText),
       border: border(NX.line),
       enabledBorder: border(NX.line),
       focusedBorder: border(NX.accent),
@@ -130,7 +143,7 @@ ThemeData buildTheme() {
       style: FilledButton.styleFrom(
         backgroundColor: NX.accent,
         foregroundColor: Colors.white,
-        textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w600, fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
@@ -139,7 +152,7 @@ ThemeData buildTheme() {
       style: OutlinedButton.styleFrom(
         foregroundColor: NX.text,
         side: const BorderSide(color: NX.control),
-        textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+        textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w500, fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
@@ -147,7 +160,7 @@ ThemeData buildTheme() {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: NX.blueText,
-        textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
+        textStyle: TextStyle(fontFamily: font, fontWeight: FontWeight.w500, fontSize: 13),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
@@ -157,12 +170,12 @@ ThemeData buildTheme() {
     popupMenuTheme: PopupMenuThemeData(
       color: NX.raised,
       surfaceTintColor: Colors.transparent,
-      textStyle: const TextStyle(color: NX.text, fontSize: 13),
+      textStyle: TextStyle(fontFamily: font, color: NX.text, fontSize: 13),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: NX.line)),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(color: NX.raised, borderRadius: BorderRadius.circular(6), border: Border.all(color: NX.line)),
-      textStyle: const TextStyle(color: NX.text, fontSize: 12),
+      textStyle: TextStyle(fontFamily: font, color: NX.text, fontSize: 12),
       waitDuration: const Duration(milliseconds: 500),
     ),
     scrollbarTheme: ScrollbarThemeData(
@@ -180,6 +193,7 @@ ThemeData buildTheme() {
       surfaceTintColor: Colors.transparent,
       height: 64,
       labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
+            fontFamily: font,
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
             color: s.contains(WidgetState.selected) ? NX.selectedText : NX.tertiaryText,
