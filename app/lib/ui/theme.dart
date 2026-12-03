@@ -169,6 +169,9 @@ ThemeData buildTheme() {
       thumbColor: WidgetStateProperty.all(NX.control),
       radius: const Radius.circular(8),
       thickness: WidgetStateProperty.all(6),
+      // Keep the thumb off the window edge and out of its rounded corners.
+      crossAxisMargin: 3,
+      mainAxisMargin: 14,
     ),
     listTileTheme: const ListTileThemeData(iconColor: NX.secondaryText, textColor: NX.text, dense: true),
     navigationBarTheme: NavigationBarThemeData(
