@@ -76,36 +76,6 @@ This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and i
 
 <sub>The repository root also holds the original SwiftUI macOS app (`Sources/`, built with `scripts/build-app.sh`). The Flutter app replaces it.</sub>
 
-## 💬 FAQ
-
-<details>
-<summary>🔒 Is the kill switch safe to turn on?</summary>
-
-Yes. On macOS it installs a small helper the first time, which asks for your password. While it's on, only NoXray's connection can reach the internet. Disconnecting, turning the kill switch off or restarting your Mac lets everything through again. If *Lockdown* is on, blocking continues after you disconnect, until you turn the kill switch off.
-
-If you ever get stuck offline while NoXray isn't running, this clears the block:
-
-```bash
-sudo pfctl -a com.apple/400.NoXray -F rules
-```
-</details>
-
-<details>
-<summary>🌐 Websites stopped loading after NoXray quit unexpectedly in TUN mode</summary>
-
-Restart your Mac, or run:
-
-```bash
-sudo /Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper tun-stop
-```
-</details>
-
-<details>
-<summary>🖥️ Can other apps or devices use NoXray?</summary>
-
-Yes. NoXray runs a local proxy at SOCKS `127.0.0.1:10808` and HTTP `127.0.0.1:10809`. *Dashboard › Copy terminal exports* gives you the lines that point command-line tools at it, and *Allow other devices on the network* lets phones and TVs use your computer as their proxy.
-</details>
-
 <div align="center">
 
 Made with 🧡 by NoDelay · Join us on Telegram: [@NodelayVPN](https://t.me/NodelayVPN)
