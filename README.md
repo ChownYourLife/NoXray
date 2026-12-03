@@ -28,25 +28,21 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
   </tr>
   <tr>
     <td align="center">🧭 Routing: Iranian sites direct, ads blocked</td>
-    <td align="center">🦁☀️ The same dashboard in Persian</td>
+    <td align="center"><img src="docs/flag-of-iran.svg" height="14" alt="Flag of Iran"> The same dashboard in Persian</td>
   </tr>
 </table>
 
 ## ✨ What it does
 
-- ⚡ One-tap connect
-- 🚀 NoDelay's tuned Xray core
+- 🚀 NoDelay's custom tuned Xray core
 - 🛡️ Kill switch
 - 🌐 System proxy and TUN
-- 🦁☀️ Smart Iran routing
+- <img src="docs/flag-of-iran.svg" height="14" alt="Flag of Iran"> Smart Iran routing
 - 🚫 Built-in ad blocking
-- 📥 One-paste import
 - 📊 Subscription usage and expiry
-- 🏎️ Fastest server finder
 - 🔗 Multi-server proxy chains
 - 🧩 All major protocols
 - 🗣️ English and فارسی
-- 🪶 No browser engine
 
 ## 💻 Platforms
 
