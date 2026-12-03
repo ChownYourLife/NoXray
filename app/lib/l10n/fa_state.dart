@@ -114,6 +114,7 @@ const faState = <String, String>{
   'in {0} h': '{0} ساعت دیگر',
   'in {0} min': '{0} دقیقه دیگر',
   'Leak test': 'تست نشت',
+  'Full report on cleanip.io': 'گزارش کامل در cleanip.io',
   'Run test': 'اجرای تست',
   'Run again': 'اجرای دوباره',
   'Shows the IP and DNS servers websites see, and how clean that IP looks to them.': 'آی‌پی و سرورهای DNS که سایت‌ها می‌بینند و این‌که آن آی‌پی از نگاه آن‌ها چقدر تمیز است را نشان می‌دهد.',

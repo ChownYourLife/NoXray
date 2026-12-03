@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
@@ -472,8 +473,19 @@ class _LeakTestCard extends StatelessWidget {
               small: true,
             ),
           const SizedBox(height: 6),
-          Text(r.viaNoXray ? tr('Tested through NoXray') : tr('Tested without NoXray: not connected'),
-              style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+          Row(children: [
+            Expanded(
+              child: Text(r.viaNoXray ? tr('Tested through NoXray') : tr('Tested without NoXray: not connected'),
+                  style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+            ),
+            if (r.ip.isNotEmpty)
+              // cleanip.io combines many reputation sources; its web report is free.
+              TextButton.icon(
+                onPressed: () => launchUrl(Uri.https('cleanip.io', '/${r.ip}'), mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new_rounded, size: 14),
+                label: Text(tr('Full report on cleanip.io'), style: const TextStyle(fontSize: 12)),
+              ),
+          ]),
         ],
       ]),
     );
