@@ -58,8 +58,10 @@ class PageHeader extends StatelessWidget {
         ],
       ],
     );
+    // Right to left puts the header buttons under the macOS window buttons, which stay top-left.
+    final clearWindowButtons = Platform.isMacOS && !compact && Directionality.of(context) == TextDirection.rtl;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+      padding: EdgeInsets.only(top: clearWindowButtons ? 16 : 0, bottom: 18),
       child: compact && actions.length > 1
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               titleBlock,

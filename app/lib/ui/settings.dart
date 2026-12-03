@@ -19,19 +19,6 @@ class SettingsPage extends StatelessWidget {
     return PageBody(maxWidth: 860, children: [
       PageHeader(title: tr('Settings')),
       _Section(title: tr('General'), children: [
-        SettingRow(
-          title: tr('Language'),
-          subtitle: tr('Persian also switches the layout to right-to-left.'),
-          trailing: NxDropdown<String>(
-            width: 140,
-            value: state.store.settings.language,
-            items: const [('en', 'English'), ('fa', 'فارسی')],
-            onChanged: (v) {
-              setLanguage(v);
-              state.mutate((s) => s.settings.language = v);
-            },
-          ),
-        ),
         SettingSwitch(
           title: tr('Connect when NoXray starts'),
           value: state.store.settings.autoConnectOnLaunch,

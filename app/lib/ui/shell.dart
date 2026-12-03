@@ -159,6 +159,14 @@ class _ShellState extends State<Shell> {
                 _go(s);
               },
             ),
+          ListTile(
+            leading: const Icon(Icons.translate),
+            title: Text(isPersian ? 'English' : 'فارسی', style: const TextStyle(fontSize: 15)),
+            onTap: () {
+              Navigator.pop(context);
+              AppScope.read(context).switchLanguage();
+            },
+          ),
           const SizedBox(height: 8),
         ]),
       ),
@@ -188,6 +196,22 @@ class _Sidebar extends StatelessWidget {
           Text('NoXray', style: NX.display(17, weight: FontWeight.w700)),
           Text(tr('by NoDelay'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
         ]),
+        const Spacer(),
+        Tooltip(
+          message: tr('Language'),
+          child: OutlinedButton.icon(
+            onPressed: state.switchLanguage,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 30),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              foregroundColor: NX.secondaryText,
+              side: const BorderSide(color: NX.line),
+            ),
+            icon: const Icon(Icons.translate, size: 15),
+            // Names the language a tap switches to.
+            label: Text(isPersian ? 'EN' : 'فا', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+        ),
       ]),
     );
     return Container(

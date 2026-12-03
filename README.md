@@ -42,7 +42,6 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 - 📊 Subscription usage and expiry
 - 🔗 Multi-server proxy chains
 - 🧩 All major protocols
-- 🗣️ English and فارسی
 
 ## 💻 Platforms
 
@@ -74,12 +73,8 @@ bash tool/build_macos.sh --install
 
 This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and installs the app in `/Applications`. Building for Windows or Linux, and how the core build works, is covered in [app/README.md](app/README.md).
 
-<sub>The repository root also holds the original SwiftUI macOS app (`Sources/`, built with `scripts/build-app.sh`). The Flutter app replaces it.</sub>
-
 <div align="center">
 
 Made with 🧡 by NoDelay · Join us on Telegram: [@NodelayVPN](https://t.me/NodelayVPN)
-
-<sub>NoXray's Xray core is licensed under the MPL-2.0. The exact source it was built from is named in `SOURCE.txt`, next to the core inside the app.</sub>
 
 </div>

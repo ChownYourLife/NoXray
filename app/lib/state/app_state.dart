@@ -339,6 +339,13 @@ class AppState extends ChangeNotifier {
   }
 
   /// Changes the saved state; saves shortly after and applies it to a running core.
+  /// Flips between English and Persian (right to left) and saves the choice.
+  void switchLanguage() {
+    final next = isPersian ? 'en' : 'fa';
+    setLanguage(next);
+    mutate((s) => s.settings.language = next);
+  }
+
   void mutate(void Function(AppStore store) change) {
     change(store);
     _storeDidChange();
