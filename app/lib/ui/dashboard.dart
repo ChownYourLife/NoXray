@@ -7,6 +7,7 @@ import '../core/format.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/engine.dart';
+import '../platform/leak_test.dart';
 import '../state/app_state.dart';
 import 'fox.dart';
 import 'shell.dart';
@@ -209,9 +210,9 @@ class _RoutingCard extends StatelessWidget {
     final routing = state.store.routing;
     final custom = routing.rules.where((r) => r.enabled).length;
     final description = switch (routing.mode) {
-      RoutingMode.rule => tr('Your rules decide; everything else goes through the proxy.'),
-      RoutingMode.global => tr('Everything goes through the proxy. LAN still bypasses if enabled.'),
-      RoutingMode.direct => tr('Nothing is proxied. The local ports stay up for testing.'),
+      RoutingMode.rule => tr("Traffic follows your rules. Anything they don't match goes through the proxy."),
+      RoutingMode.global => tr('Everything goes through the proxy, except the local network when Bypass LAN is on.'),
+      RoutingMode.direct => tr('Nothing goes through the proxy. The local ports stay open for testing.'),
     };
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -249,9 +250,9 @@ class _KillSwitchCard extends StatelessWidget {
     if (state.usesVpn) {
       text = tr('Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.');
     } else if (!state.supportsKillSwitch) {
-      text = tr('The kill switch for this platform comes in a later step of the Flutter port.');
+      text = tr("The kill switch isn't available on this platform yet.");
     } else if (state.killSwitchEngaged) {
-      text = tr('Engaged: only Xray can reach the internet, so nothing leaks around the proxy, even if it crashes.');
+      text = tr('On: only Xray can reach the internet, so nothing leaks past the proxy, even if Xray crashes.');
     } else {
       text = tr("Blocks all traffic that doesn't go through Xray, even if Xray crashes.");
     }
@@ -411,15 +412,30 @@ class _LeakTestCard extends StatelessWidget {
         'Business' => tr('Business'),
         'Hosting' => tr('Hosting'),
         'Wireless' => tr('Mobile'),
+        'VPN' => 'VPN',
         _ => type,
+      };
+
+  static String _factor(ScoreFactor factor, IpScore score, String located) => switch (factor) {
+        ScoreFactor.vpn => tr('Flagged as a VPN'),
+        ScoreFactor.proxy => tr('Flagged as a proxy'),
+        ScoreFactor.fraudHigh => tr('High fraud risk'),
+        ScoreFactor.fraudMedium => tr('Some fraud risk'),
+        ScoreFactor.tor => tr('Tor exit'),
+        ScoreFactor.attackList => tr('On an attack and botnet blocklist (DroneBL)'),
+        ScoreFactor.emailList => tr('On an email blocklist: {0}', [score.blocklistHits.where((n) => n != 'DroneBL').join(', ')]),
+        ScoreFactor.foreignRegistration => tr('Registered in {0} but located in {1}', [score.registeredCountry, located]),
+        ScoreFactor.nativeRegistration => tr('Registered in the country it is located in'),
+        ScoreFactor.rpkiValid => tr('Route is signed (RPKI valid)'),
+        ScoreFactor.rpkiInvalid => tr('Route signature is invalid (RPKI)'),
       };
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final r = state.leakReport;
-    final risk = r?.risk;
-    final riskColor = risk == null ? NX.secondaryText : (risk <= 33 ? NX.blueText : (risk <= 66 ? NX.orangeText : NX.alert));
+    final score = r?.score.score;
+    final scoreColor = score == null ? NX.secondaryText : (score >= 66 ? NX.blueText : (score >= 46 ? NX.orangeText : NX.alert));
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -448,15 +464,22 @@ class _LeakTestCard extends StatelessWidget {
             _LeakRow(label: '', value: tr("This is an Iranian IP: your traffic isn't going through the proxy."), color: NX.alert),
           _LeakRow(
             label: tr('IP score'),
-            value: risk == null
-                ? tr('Unavailable')
+            value: score == null
+                ? tr('Not enough data to score')
                 : [
-                    tr('{0}/100 risk', [risk]),
-                    if (r.ipType != null) _type(r.ipType!),
-                    if (r.flaggedAsProxy) tr('flagged as VPN or proxy'),
+                    '$score/100 · ${r.score.grade}',
+                    if (r.ipType != null && r.ipType!.isNotEmpty) _type(r.ipType!),
+                    tr('{0} of {1} sources checked', [r.score.checked, IpScore.sourceCount]),
                   ].join(' · '),
-            color: riskColor,
+            color: scoreColor,
           ),
+          for (final (factor, points) in r.score.factors)
+            _LeakRow(
+              label: '',
+              value: '${points > 0 ? '+' : ''}$points  ${_factor(factor, r.score, r.countryCode)}',
+              color: points > 0 ? NX.blueText : NX.orangeText,
+              small: true,
+            ),
           _LeakRow(
             label: tr('DNS'),
             value: r.dnsServers.isEmpty

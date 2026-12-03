@@ -12,7 +12,7 @@ const faState = <String, String>{
   'v2fly (official)': 'v2fly (رسمی)',
 
   // Tray / menu bar
-  'Added by you': 'افزوده‌شده توسط شما',
+  'Added by you': 'افزوده‌های شما',
   'Subscription': 'اشتراک',
   'Connect': 'اتصال',
   'Disconnect': 'قطع اتصال',
@@ -39,18 +39,18 @@ const faState = <String, String>{
   'Only apps you point at 127.0.0.1:{0} (SOCKS) or :{1} (HTTP).':
       'فقط برنامه‌هایی که خودتان روی 127.0.0.1:{0} (SOCKS) یا 127.0.0.1:{1} (HTTP) تنظیم کنید.',
   "This copy of NoXray was built without NoDelay's Xray core, so it can't connect. Build the app with {0}, or run {1} once while developing.":
-      'این نسخه از NoXray بدون هسته Xray مربوط به NoDelay ساخته شده و نمی‌تواند وصل شود. برنامه را با {0} بسازید، یا هنگام توسعه یک بار {1} را اجرا کنید.',
+      'این نسخه از NoXray بدون هستهٔ Xray ساخت NoDelay ساخته شده و نمی‌تواند وصل شود. برنامه را با {0} بسازید، یا هنگام توسعه یک بار {1} را اجرا کنید.',
   'Choose a server first.': 'ابتدا یک سرور انتخاب کنید.',
   'Select a server first.': 'ابتدا یک سرور انتخاب کنید.',
   'Xray rejected the configuration:\n{0}': 'Xray پیکربندی را نپذیرفت:\n{0}',
   'Port {0} is already in use by another app. Change it in Settings › Proxy.':
-      'پورت {0} در حال استفاده توسط برنامه دیگری است. آن را در تنظیمات › پروکسی تغییر دهید.',
+      'برنامهٔ دیگری از پورت {0} استفاده می‌کند. آن را در تنظیمات › پروکسی عوض کنید.',
   "Xray didn't start. Open Logs for details.": 'Xray اجرا نشد. برای جزئیات، گزارش‌ها را باز کنید.',
   'NoXray needs permission to set up a VPN.': 'NoXray برای راه‌اندازی VPN به اجازه نیاز دارد.',
   'The VPN stopped.': 'VPN متوقف شد.',
   'Xray stopped. The kill switch is blocking traffic until you reconnect or turn it off.':
       'Xray متوقف شد. کیل‌سوییچ تا وقتی دوباره وصل شوید یا آن را خاموش کنید، ترافیک را مسدود می‌کند.',
-  'Xray stopped unexpectedly.': 'Xray به‌طور غیرمنتظره متوقف شد.',
+  'Xray stopped unexpectedly.': 'Xray ناگهان متوقف شد.',
   'Reconnect failed. The kill switch is blocking traffic.':
       'اتصال دوباره ناموفق بود. کیل‌سوییچ ترافیک را مسدود کرده است.',
   'TUN mode needs an active network connection (Wi-Fi or Ethernet).':
@@ -61,7 +61,7 @@ const faState = <String, String>{
   "TUN mode couldn't start: {0}": 'حالت TUN اجرا نشد: {0}',
   'TUN mode stopped. The kill switch is blocking traffic until you reconnect or turn it off.':
       'حالت TUN متوقف شد. کیل‌سوییچ تا وقتی دوباره وصل شوید یا آن را خاموش کنید، ترافیک را مسدود می‌کند.',
-  'TUN mode stopped unexpectedly.': 'حالت TUN به‌طور غیرمنتظره متوقف شد.',
+  'TUN mode stopped unexpectedly.': 'حالت TUN ناگهان متوقف شد.',
   '{0} copy': '{0} (کپی)',
   'The clipboard is empty.': 'کلیپ‌بورد خالی است.',
   'Added subscription {0}.': 'اشتراک {0} اضافه شد.',
@@ -75,15 +75,15 @@ const faState = <String, String>{
   'Skipped {0} (see Logs).': '{0} مورد رد شد (گزارش‌ها را ببینید).',
   'Invalid URL': 'نشانی نامعتبر',
   'The subscription returned no servers.': 'اشتراک هیچ سروری برنگرداند.',
-  'Delay tests on this platform arrive with the VPN service.':
-      'تست تأخیر در این پلتفرم همراه با سرویس VPN اضافه می‌شود.',
+  "Delay tests on this platform need the VPN service, which isn't here yet.":
+      'تست تأخیر در این پلتفرم به سرویس VPN نیاز دارد که هنوز اضافه نشده است.',
   'None of these servers responded.': 'هیچ‌کدام از این سرورها پاسخ ندادند.',
   'Fastest: {0} ({1} ms).': 'سریع‌ترین: {0} ({1} میلی‌ثانیه).',
   'On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.':
       'در گوشی‌ها از تنظیم سیستمی «VPN همیشه روشن» همراه با «مسدود کردن اتصال‌های بدون VPN» استفاده کنید.',
-  'The kill switch on this platform is coming in a later step.':
-      'کیل‌سوییچ در این پلتفرم در نسخه‌های بعدی اضافه می‌شود.',
-  'TUN mode on this platform is coming in a later step.': 'حالت TUN در این پلتفرم در نسخه‌های بعدی اضافه می‌شود.',
+  "The kill switch isn't available on this platform yet.":
+      'کیل‌سوییچ هنوز در این پلتفرم نیامده است.',
+  "TUN mode isn't available on this platform yet.": 'حالت TUN هنوز در این پلتفرم نیامده است.',
   "The helper was installed but sudo doesn't accept it ({0}).":
       'ابزار کمکی نصب شد، اما sudo آن را نمی‌پذیرد ({0}).',
   'The protected Xray copy for TUN mode is missing. Reinstall the helper.':
@@ -114,16 +114,27 @@ const faState = <String, String>{
   'in {0} h': '{0} ساعت دیگر',
   'in {0} min': '{0} دقیقه دیگر',
   'Leak test': 'تست نشت',
+  'Not enough data to score': 'داده برای امتیازدهی کافی نیست',
+  '{0} of {1} sources checked': '{0} از {1} منبع بررسی شد',
+  'Flagged as a VPN': 'به‌عنوان VPN شناخته شده',
+  'Flagged as a proxy': 'به‌عنوان پروکسی شناخته شده',
+  'High fraud risk': 'ریسک تقلب بالا',
+  'Some fraud risk': 'کمی ریسک تقلب',
+  'Tor exit': 'خروجی Tor',
+  'On an attack and botnet blocklist (DroneBL)': 'در فهرست سیاه حمله و بات‌نت (DroneBL)',
+  'On an email blocklist: {0}': 'در فهرست سیاه ایمیل: {0}',
+  'Registered in {0} but located in {1}': 'ثبت‌شده در {0} ولی واقع در {1}',
+  'Registered in the country it is located in': 'در همان کشوری ثبت شده که در آن قرار دارد',
+  'Route is signed (RPKI valid)': 'مسیر امضا شده است (RPKI معتبر)',
+  'Route signature is invalid (RPKI)': 'امضای مسیر نامعتبر است (RPKI)',
   'Full report on cleanip.io': 'گزارش کامل در cleanip.io',
   'Run test': 'اجرای تست',
   'Run again': 'اجرای دوباره',
-  'Shows the IP and DNS servers websites see, and how clean that IP looks to them.': 'آی‌پی و سرورهای DNS که سایت‌ها می‌بینند و این‌که آن آی‌پی از نگاه آن‌ها چقدر تمیز است را نشان می‌دهد.',
+  'Shows the IP and DNS servers websites see, and how clean that IP looks to them.': 'نشان می‌دهد سایت‌ها کدام آی‌پی و سرورهای DNS را می‌بینند و آن آی‌پی از نگاهشان چقدر تمیز است.',
   'IP': 'آی‌پی',
   'IP score': 'امتیاز آی‌پی',
   'DNS': 'DNS',
   'Unavailable': 'در دسترس نیست',
-  '{0}/100 risk': 'ریسک {0} از ۱۰۰',
-  'flagged as VPN or proxy': 'شناخته‌شده به‌عنوان VPN یا پروکسی',
   'Residential': 'خانگی',
   'Business': 'تجاری',
   'Hosting': 'دیتاسنتر',
@@ -132,7 +143,7 @@ const faState = <String, String>{
   'Leaking: an Iranian DNS server answered': 'نشت: یک سرور DNS ایرانی پاسخ داد',
   'No leak: none of the {0} DNS servers is in Iran': 'بدون نشت: هیچ‌کدام از {0} سرور DNS در ایران نیست',
   'No DNS servers answered': 'هیچ سرور DNS پاسخ نداد',
-  'Tested through NoXray': 'آزمایش‌شده از طریق NoXray',
-  'Tested without NoXray: not connected': 'آزمایش‌شده بدون NoXray: متصل نیستید',
+  'Tested through NoXray': 'از طریق NoXray آزمایش شد',
+  'Tested without NoXray: not connected': 'بدون NoXray آزمایش شد: متصل نیستید',
   'The leak test could not finish: {0}': 'تست نشت کامل نشد: {0}',
 };
