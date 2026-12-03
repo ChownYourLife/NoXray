@@ -441,18 +441,21 @@ class _ChainGroup extends StatelessWidget {
   }
 }
 
-/// "DE" from a flag emoji in the name (regional indicator letters), or null.
-String? _countryCode(String name) {
+/// The flag emoji in the name (two regional indicator letters), or null. Windows' emoji font has
+/// no flags, so there it's the country code ("DE") instead.
+String? _flag(String name) {
   final runes = name.runes.toList();
   for (var i = 0; i + 1 < runes.length; i++) {
     final a = runes[i] - 0x1F1E6;
     final b = runes[i + 1] - 0x1F1E6;
-    if (a >= 0 && a < 26 && b >= 0 && b < 26) return String.fromCharCodes([0x41 + a, 0x41 + b]);
+    if (a >= 0 && a < 26 && b >= 0 && b < 26) {
+      return Platform.isWindows ? String.fromCharCodes([0x41 + a, 0x41 + b]) : String.fromCharCodes([runes[i], runes[i + 1]]);
+    }
   }
   return null;
 }
 
-/// The name without flag emoji (the country code has its own column).
+/// The name without flag emoji (the flag has its own column).
 String _plainName(String name) {
   final runes = name.runes.where((r) => r < 0x1F1E6 || r > 0x1F1FF);
   final text = String.fromCharCodes(runes).trim();
@@ -477,8 +480,10 @@ class NodeRow extends StatelessWidget {
       menu: (context) => _nodeMenu(context, state, node, link),
       leading: SizedBox(
         width: 28,
-        child: Text(_countryCode(node.name) ?? '',
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: NX.secondaryText)),
+        child: Text(_flag(node.name) ?? '',
+            style: Platform.isWindows
+                ? const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: NX.secondaryText)
+                : const TextStyle(fontSize: 18)),
       ),
       title: _plainName(node.displayName),
       detail: unsupported ?? node.summary,

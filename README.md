@@ -105,12 +105,6 @@ sudo /Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper tun-st
 </details>
 
 <details>
-<summary>⚠️ A server says "needs cert pin"</summary>
-
-Its link asks to skip certificate checks, which our core doesn't allow for your safety. Open the server, fetch its certificate, and you're good to go.
-</details>
-
-<details>
 <summary>🖥️ Can other apps or devices use NoXray?</summary>
 
 Yes. NoXray runs a local proxy (SOCKS `127.0.0.1:10808`, HTTP `127.0.0.1:10809`). *Dashboard › Copy terminal exports* sets up command-line tools, and *Allow other devices on the network* lets phones and TVs use your computer as a proxy.
