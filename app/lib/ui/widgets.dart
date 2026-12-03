@@ -58,8 +58,7 @@ class PageHeader extends StatelessWidget {
         ],
       ],
     );
-    // On macOS the sidebar logo sits below the window buttons; drop the title to its line
-    // (this also keeps right-to-left header buttons clear of the window buttons).
+    // On macOS the sidebar logo sits below the window buttons; drop the title to its line.
     final belowWindowButtons = Platform.isMacOS && !compact;
     return Padding(
       padding: EdgeInsets.only(top: belowWindowButtons ? 14 : 0, bottom: 18),

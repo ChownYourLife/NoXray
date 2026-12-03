@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../l10n/l10n.dart';
@@ -160,6 +161,14 @@ class _ShellState extends State<Shell> {
               },
             ),
           ListTile(
+            leading: const Icon(Icons.telegram, color: _telegramBlue),
+            title: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 15)),
+            onTap: () {
+              Navigator.pop(context);
+              _openTelegramChannel();
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.translate),
             title: Text(isPersian ? 'English' : 'فارسی', style: const TextStyle(fontSize: 15)),
             onTap: () {
@@ -228,6 +237,22 @@ class _Sidebar extends StatelessWidget {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _openTelegramChannel,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 36),
+                foregroundColor: NX.secondaryText,
+                side: const BorderSide(color: NX.line),
+              ),
+              icon: const Icon(Icons.telegram, size: 18, color: _telegramBlue),
+              label: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 13)),
+            ),
+          ),
+        ),
         const _SidebarStatus(),
       ]),
     );
@@ -271,6 +296,10 @@ class _NavItem extends StatelessWidget {
         ),
       );
 }
+
+const _telegramBlue = Color(0xFF26A5E4);
+
+void _openTelegramChannel() => launchUrl(Uri.parse('https://t.me/NodelayVPN'), mode: LaunchMode.externalApplication);
 
 /// Connection status at the bottom of the sidebar, with an on/off switch.
 class _SidebarStatus extends StatelessWidget {

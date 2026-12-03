@@ -3,6 +3,7 @@ const faSettings = <String, String>{
   'Settings': 'تنظیمات',
   'General': 'عمومی',
   'Language': 'زبان',
+  'Telegram channel': 'کانال تلگرام',
   'Persian also switches the layout to right-to-left.': 'فارسی چیدمان را هم راست‌به‌چپ می‌کند.',
   'Connect when NoXray starts': 'اتصال هنگام اجرای NoXray',
   'Reconnect automatically': 'اتصال دوباره خودکار',

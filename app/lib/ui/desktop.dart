@@ -3,7 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -43,11 +43,21 @@ class DesktopIntegration with TrayListener, WindowListener {
       }
     }));
     await windowManager.setPreventClose(true);
+    if (Platform.isMacOS) {
+      appLanguage.addListener(_syncWindowButtons);
+      _syncWindowButtons();
+    }
     windowManager.addListener(this);
     trayManager.addListener(this);
     state.addListener(_scheduleTrayUpdate);
     await _updateTray();
   }
+
+  static const _window = MethodChannel('noxray/window');
+
+  /// macOS: the window buttons sit on the right in Persian (MainFlutterWindow.swift).
+  void _syncWindowButtons() =>
+      unawaited(_window.invokeMethod<void>('setButtonsTrailing', isPersian).catchError((Object _) {}));
 
   /// macOS: the Dock icon shows only while the window is open, like a menu bar app.
   Future<void> _setDockIcon(bool visible) async {
