@@ -298,7 +298,11 @@ class XrayConfigBuilder {
         outbound['protocol'] = 'vless';
         outbound['settings'] = {
           'vnext': [
-            {'address': address, 'port': node.port, 'users': [user]}
+            {
+              'address': address,
+              'port': node.port,
+              'users': [user]
+            }
           ]
         };
         outbound['streamSettings'] = _streamSettings(node);
@@ -580,8 +584,7 @@ class XrayConfigBuilder {
       case ProxyProtocol.vless || ProxyProtocol.vmess || ProxyProtocol.trojan:
         final network = TransportSettings.normalize(node.transport.network);
         final security = node.tls.security.toLowerCase();
-        return const ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'].contains(network) &&
-            (security == 'tls' || security == 'reality');
+        return const ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp'].contains(network) && (security == 'tls' || security == 'reality');
       case ProxyProtocol.socks || ProxyProtocol.http:
         return node.tls.security == 'tls';
       default:
@@ -629,7 +632,17 @@ class XrayConfigBuilder {
     return direct;
   }
 
-  Json _blockOutbound() => {'tag': blockTag, 'protocol': 'blackhole', 'settings': <String, dynamic>{}};
+  // A freedom outbound with a block-everything firewall rule: what Xray says to use instead of the
+  // deprecated blackhole. logLevel none keeps blackhole's silence about each blocked connection.
+  Json _blockOutbound() => {
+        'tag': blockTag,
+        'protocol': 'freedom',
+        'settings': {
+          'firewall': [
+            {'action': 'block', 'logLevel': 'none'},
+          ],
+        },
+      };
 
   Json _logObject() {
     final inbound = _settings.inbound;
@@ -689,7 +702,7 @@ class XrayConfigBuilder {
   List<Json> _bind(List<Json> outbounds, String interface) {
     for (final outbound in outbounds) {
       final proto = '${outbound['protocol'] ?? ''}'.toLowerCase();
-      if (const ['blackhole', 'dns', 'loopback'].contains(proto)) continue;
+      if (const ['blackhole', 'dns', 'loopback'].contains(proto) || outbound['tag'] == blockTag) continue;
       if (outbound['proxySettings'] != null) continue;
       final stream = _obj(outbound['streamSettings']);
       final sockopt = _obj(stream['sockopt']);

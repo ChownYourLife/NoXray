@@ -92,6 +92,18 @@ void main() {
       expect(at(exit, ['streamSettings', 'sockopt', 'dialerProxy']), 'proxy-hop1');
     });
 
+    test('block outbound is freedom with a block firewall rule, not the deprecated blackhole', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final block = outbounds.firstWhere((o) => o['tag'] == 'block');
+      expect(block['protocol'], 'freedom');
+      expect(at(block, ['settings', 'firewall']), [
+        {'action': 'block', 'logLevel': 'none'}
+      ]);
+      expect(outbounds.where((o) => o['protocol'] == 'blackhole'), isEmpty);
+    });
+
     test('rule with domains and IPs becomes two Xray rules', () {
       final a = ProxyLink.parse('trojan://p@a.example:443#A');
       final store = storeWith([a]);
@@ -111,8 +123,8 @@ void main() {
 
     test('TUN binds outbounds and hijacks DNS', () {
       final a = ProxyLink.parse('trojan://p@a.example:443#A');
-      final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id),
-          tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['192.168.1.1']));
+      final config = XrayConfigBuilder(storeWith([a]))
+          .buildMain(Target.node(a.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['192.168.1.1']));
       final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
       expect(at(proxy, ['streamSettings', 'sockopt', 'interface']), 'en0');
       final first = at(config, ['routing', 'rules', 0]) as Map;
