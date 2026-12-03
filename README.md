@@ -9,7 +9,7 @@ A lightweight Xray client by **NoDelay**, powered by our own custom-tuned Xray c
 
 [![Telegram channel](https://img.shields.io/badge/Telegram-@NodelayVPN-26A5E4?logo=telegram&logoColor=white)](https://t.me/NodelayVPN)
 ![Platforms](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-supported-3B5BDB)
-![Languages](https://img.shields.io/badge/English%20·%20فارسی-✓-F08C00)
+![Languages](https://img.shields.io/badge/languages-English%20·%20Persian-F08C00)
 
 📣 **News, updates and support: [t.me/NodelayVPN](https://t.me/NodelayVPN)**
 
