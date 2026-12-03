@@ -20,6 +20,7 @@ import '../l10n/l10n.dart';
 import '../platform/core_manager.dart';
 import '../platform/engine.dart';
 import '../platform/launch_at_login.dart';
+import '../platform/leak_test.dart';
 import '../platform/mac_helper.dart';
 import '../platform/mobile_vpn.dart';
 import '../platform/system.dart';
@@ -1230,6 +1231,32 @@ class AppState extends ChangeNotifier {
       final last = subscription.lastUpdated;
       final due = last == null || now.difference(last) >= Duration(hours: subscription.autoUpdateHours);
       if (due) await refreshSubscription(subscription.id);
+    }
+  }
+
+  // MARK: Leak test
+
+  LeakReport? leakReport;
+  String? leakError;
+  bool leakTesting = false;
+
+  Future<void> runLeakTest() async {
+    if (leakTesting) return;
+    leakTesting = true;
+    leakError = null;
+    notifyListeners();
+    try {
+      // With TUN the app's own traffic is captured like everything else, so it goes direct.
+      leakReport = await LeakReport.run(
+        proxyPort: isDesktop && isConnected && !tunRunning ? store.settings.inbound.httpPort : null,
+        viaNoXray: isConnected,
+      );
+    } on Object catch (e) {
+      leakError = tr('The leak test could not finish: {0}', [e]);
+      logs.add('Leak test: $e', LogLevel.warning);
+    } finally {
+      leakTesting = false;
+      notifyListeners();
     }
   }
 

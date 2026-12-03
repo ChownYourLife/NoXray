@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
@@ -47,6 +49,8 @@ class DashboardPage extends StatelessWidget {
       ],
       const SizedBox(height: 18),
       _TrafficCard(traffic: state.traffic),
+      const SizedBox(height: 18),
+      const _LeakTestCard(),
       if (state.supportsSystemProxy) ...[const SizedBox(height: 18), const _EndpointsCard()],
       if (state.warnings.isNotEmpty) ...[const SizedBox(height: 18), const _WarningsCard()],
     ]);
@@ -391,6 +395,109 @@ class ShareBar extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Which IP and DNS servers websites see, and the IP's risk score.
+class _LeakTestCard extends StatelessWidget {
+  const _LeakTestCard();
+
+  static String _flag(String code) => !RegExp(r'^[A-Z]{2}$').hasMatch(code) || Platform.isWindows
+      ? code
+      : String.fromCharCodes(code.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
+
+  static String _type(String type) => switch (type) {
+        'Residential' => tr('Residential'),
+        'Business' => tr('Business'),
+        'Hosting' => tr('Hosting'),
+        'Wireless' => tr('Mobile'),
+        _ => type,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final r = state.leakReport;
+    final risk = r?.risk;
+    final riskColor = risk == null ? NX.secondaryText : (risk <= 33 ? NX.blueText : (risk <= 66 ? NX.orangeText : NX.alert));
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(tr('Leak test'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+          OutlinedButton.icon(
+            onPressed: state.leakTesting ? null : state.runLeakTest,
+            icon: state.leakTesting
+                ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.travel_explore_rounded, size: 16),
+            label: Text(r == null ? tr('Run test') : tr('Run again')),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        if (state.leakError != null)
+          Text(state.leakError!, style: const TextStyle(fontSize: 12, height: 1.35, color: NX.alert))
+        else if (r == null)
+          Text(tr('Shows the IP and DNS servers websites see, and how clean that IP looks to them.'),
+              style: const TextStyle(fontSize: 12, height: 1.35, color: NX.secondaryText))
+        else ...[
+          _LeakRow(
+            label: tr('IP'),
+            value: [_flag(r.countryCode), r.ip, r.country, r.provider].where((s) => s.isNotEmpty).join(' · '),
+            color: r.ipInIran ? NX.alert : null,
+          ),
+          if (r.ipInIran)
+            _LeakRow(label: '', value: tr("This is an Iranian IP: your traffic isn't going through the proxy."), color: NX.alert),
+          _LeakRow(
+            label: tr('IP score'),
+            value: risk == null
+                ? tr('Unavailable')
+                : [
+                    tr('{0}/100 risk', [risk]),
+                    if (r.ipType != null) _type(r.ipType!),
+                    if (r.flaggedAsProxy) tr('flagged as VPN or proxy'),
+                  ].join(' · '),
+            color: riskColor,
+          ),
+          _LeakRow(
+            label: tr('DNS'),
+            value: r.dnsServers.isEmpty
+                ? tr('No DNS servers answered')
+                : r.dnsLeak
+                    ? tr('Leaking: an Iranian DNS server answered')
+                    : tr('No leak: none of the {0} DNS servers is in Iran', [r.dnsServers.length]),
+            color: r.dnsServers.isEmpty ? NX.orangeText : (r.dnsLeak ? NX.alert : NX.blueText),
+          ),
+          for (final dns in r.dnsServers)
+            _LeakRow(
+              label: '',
+              value: [_flag(dns.countryCode), dns.ip, dns.country, dns.asn].where((s) => s.isNotEmpty).join(' · '),
+              small: true,
+            ),
+          const SizedBox(height: 6),
+          Text(r.viaNoXray ? tr('Tested through NoXray') : tr('Tested without NoXray: not connected'),
+              style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+        ],
+      ]),
+    );
+  }
+}
+
+class _LeakRow extends StatelessWidget {
+  const _LeakRow({required this.label, required this.value, this.color, this.small = false});
+  final String label;
+  final String value;
+  final Color? color;
+  final bool small;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 80, child: Text(label, style: const TextStyle(fontSize: 12, color: NX.tertiaryText))),
+          Expanded(
+            child: SelectableText(value,
+                style: TextStyle(fontSize: small ? 11.5 : 12.5, color: color ?? (small ? NX.tertiaryText : NX.text))),
+          ),
+        ]),
+      );
 }
 
 class _EndpointsCard extends StatelessWidget {
