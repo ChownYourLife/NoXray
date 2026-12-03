@@ -1,0 +1,46 @@
+# Builds NoXray for Windows (x64) with NoDelay's Xray core and Wintun, and uploads the Release
+# folder as an artifact. Run it from the Actions tab, or let a push to main that touches the app run it.
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/windows.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Fetch packages
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build
+        working-directory: app
+        run: powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Arch x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoXray-windows-x64
+          path: app/build/windows/x64/runner/Release
+          if-no-files-found: error

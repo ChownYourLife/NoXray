@@ -39,6 +39,7 @@ class SettingsPage extends StatelessWidget {
           ),
       ]),
       if (state.supportsSystemProxy) const _ProxySection(),
+      if (state.supportsPerApp) const _PerAppSection(),
       if (state.supportsTun) const _TunSection(),
       if (state.supportsKillSwitch) const _KillSwitchSection(),
       const _DnsSection(),
@@ -152,6 +153,42 @@ class _ProxySection extends StatelessWidget {
         ),
       ),
     ]);
+  }
+}
+
+class _PerAppSection extends StatelessWidget {
+  const _PerAppSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final apps = state.store.settings.tun.apps;
+    final fullTun = state.supportsTun && state.store.settings.tun.enabled;
+    return _Section(
+      title: tr('Apps through Xray'),
+      note: fullTun
+          ? tr('TUN mode already sends every app through Xray. This list applies again when you switch to another capture mode.')
+          : [
+              tr('Picked apps go through Xray even if they ignore the proxy settings. Other apps keep the capture mode you chose, and NoXray starts TUN for the picked ones by itself.'),
+              if (Platform.isWindows) tr('Windows asks for administrator rights each time NoXray connects.'),
+            ].join(' '),
+      children: [
+        for (final app in apps)
+          SettingRow(
+            title: AppState.appLabel(app),
+            subtitle: app,
+            trailing: IconButton(
+              tooltip: tr('Remove'),
+              icon: const Icon(Icons.close),
+              onPressed: () => state.removePerApp(app),
+            ),
+          ),
+        SettingRow(
+          title: apps.isEmpty ? tr('No apps picked yet.') : '',
+          trailing: OutlinedButton(onPressed: state.addPerApp, child: Text(tr('Add app…'))),
+        ),
+      ],
+    );
   }
 }
 

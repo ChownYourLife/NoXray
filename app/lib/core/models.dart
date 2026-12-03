@@ -815,6 +815,11 @@ class TunSettings {
   /// Plain DNS servers used to look up server addresses. Empty = the network's own DNS.
   String bootstrapDNS = '';
 
+  /// Per-app mode: apps sent through Xray by a TUN that starts on its own, while other apps
+  /// keep the chosen capture mode. Xray `process` matchers: an absolute path, or a folder
+  /// (ending in "/", a macOS .app bundle) whose every process matches.
+  List<String> apps = [];
+
   TunSettings();
 
   /// "utun" followed by 1-4 digits.
@@ -824,9 +829,11 @@ class TunSettings {
     ..enabled = jBool(j, 'enabled', false)
     ..mtu = jInt(j, 'mtu', 1500)
     ..interfaceName = jStr(j, 'interfaceName', 'utun217')
-    ..bootstrapDNS = jStr(j, 'bootstrapDNS');
+    ..bootstrapDNS = jStr(j, 'bootstrapDNS')
+    ..apps = jStrList(j, 'apps');
 
-  Json toJson() => {'enabled': enabled, 'mtu': mtu, 'interfaceName': interfaceName, 'bootstrapDNS': bootstrapDNS};
+  Json toJson() =>
+      {'enabled': enabled, 'mtu': mtu, 'interfaceName': interfaceName, 'bootstrapDNS': bootstrapDNS, 'apps': apps};
 }
 
 /// How traffic reaches Xray while connected (desktop).

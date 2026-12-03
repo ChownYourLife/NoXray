@@ -21,7 +21,7 @@ import Foundation
 import Darwin
 #endif
 
-let helperVersion = "1.1"
+let helperVersion = "1.2"
 let installPath = "/Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper"
 let sudoersDirectory = "/private/etc/sudoers.d"
 let sudoersPath = "/private/etc/sudoers.d/noxray"
@@ -476,14 +476,22 @@ func stopTunProcess() {
     try? FileManager.default.removeItem(atPath: tunPidPath)
 }
 
+/// An app for per-app mode: a process name or an absolute path (a folder when it ends in "/").
+/// Xray's special values ("self/", "xray/") would match the frontend itself, so they're refused.
+func isValidAppMatcher(_ value: String) -> Bool {
+    guard !value.isEmpty, value.utf8.count <= 1024, value != "self/", value != "xray/" else { return false }
+    return !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+}
+
 func tunLogTail(_ count: Int = 12) -> String {
     guard let text = try? String(contentsOfFile: tunLogPath, encoding: .utf8) else { return "" }
     return text.split(separator: "\n").suffix(count).joined(separator: "\n")
 }
 
-/// The only config the TUN frontend ever runs: utun → SOCKS on 127.0.0.1:<port>, nothing else.
-func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String) -> Data? {
-    let config: [String: Any] = [
+/// The only config the TUN frontend ever runs: utun → SOCKS on 127.0.0.1:<port>. With [apps]
+/// (per-app mode), only those apps and the system's DNS queries go to NoXray; the rest leaves directly.
+func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [String] = []) -> Data? {
+    var config: [String: Any] = [
         "log": ["loglevel": logLevel, "access": "none"],
         "inbounds": [[
             "tag": "tun-in",
@@ -503,6 +511,14 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String) -> Data
             "settings": ["servers": [["address": "127.0.0.1", "port": socksPort] as [String: Any]]],
         ] as [String: Any]],
     ]
+    if !apps.isEmpty {
+        config["outbounds"] = (config["outbounds"] as! [[String: Any]]) + [["tag": "direct", "protocol": "freedom"]]
+        config["routing"] = ["rules": [
+            ["ip": [tunDNSAddress + "/32"], "outboundTag": "noxray"],
+            ["process": apps, "outboundTag": "noxray"],
+            ["network": "tcp,udp", "outboundTag": "direct"],
+        ] as [[String: Any]]]
+    }
     return try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
 }
 
@@ -563,6 +579,8 @@ func tunStart(arguments: [String]) {
     }
     let logLevel = option("--log-level", in: arguments) ?? "warning"
     guard ["debug", "info", "warning", "error", "none"].contains(logLevel) else { fail("Invalid --log-level.") }
+    let apps = options("--app", in: arguments)
+    guard apps.count <= 64, apps.allSatisfy(isValidAppMatcher) else { fail("Invalid --app.") }
     verifyProtectedCore()
 
     stopTunProcess()
@@ -571,7 +589,7 @@ func tunStart(arguments: [String]) {
     }
 
     ensureRootDirectory(tunRunDirectory)
-    guard let config = tunConfig(socksPort: port, name: name, mtu: mtu, logLevel: logLevel),
+    guard let config = tunConfig(socksPort: port, name: name, mtu: mtu, logLevel: logLevel, apps: apps),
           writeRootFile(config, to: tunConfigPath, mode: 0o644) else {
         fail("Couldn't write the TUN config.")
     }

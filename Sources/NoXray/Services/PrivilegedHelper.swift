@@ -33,7 +33,7 @@ enum HelperState: Equatable {
 /// Bridge to NoXrayHelper (see Sources/NoXrayHelper/main.swift).
 enum PrivilegedHelper {
     /// Must match `helperVersion` in the helper.
-    static let bundledVersion = "1.1"
+    static let bundledVersion = "1.2"
     static var path: String { Paths.helperInstallPath }
 
     static func status() async -> HelperState {

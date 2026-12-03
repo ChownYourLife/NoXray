@@ -29,6 +29,14 @@ const faSettings = <String, String>{
   'Besides HTTP and HTTPS, in the system proxy settings.': 'علاوه بر HTTP و HTTPS، در تنظیمات پروکسی سیستم.',
   'Bypass the system proxy for': 'عبور از پروکسی سیستم برای',
   'TUN mode': 'حالت TUN',
+  'Apps through Xray': 'برنامه‌هایی که از Xray عبور می‌کنند',
+  'TUN mode already sends every app through Xray. This list applies again when you switch to another capture mode.':
+      'حالت TUN همین حالا همه برنامه‌ها را از Xray عبور می‌دهد. این فهرست وقتی نحوه ارسال ترافیک را عوض کنید دوباره اعمال می‌شود.',
+  'Picked apps go through Xray even if they ignore the proxy settings. Other apps keep the capture mode you chose, and NoXray starts TUN for the picked ones by itself.':
+      'برنامه‌هایی که انتخاب می‌کنید از Xray عبور می‌کنند، حتی اگر تنظیمات پروکسی را نادیده بگیرند. بقیه برنامه‌ها روی همان نحوه ارسال ترافیکی که انتخاب کرده‌اید می‌مانند و NoXray برای برنامه‌های انتخاب‌شده خودش TUN را روشن می‌کند.',
+  'Windows asks for administrator rights each time NoXray connects.': 'ویندوز هر بار که NoXray وصل می‌شود اجازه مدیر سیستم را می‌خواهد.',
+  'No apps picked yet.': 'هنوز برنامه‌ای انتخاب نشده است.',
+  'Add app…': 'افزودن برنامه…',
   "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper.": 'ترافیک IPv4 همه برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. یک نسخه محافظت‌شده از Xray با دسترسی root از طریق ابزار کمکی اجرا می‌شود.',
   'Interface': 'رابط شبکه',
   'The next free utunN is used if this one is taken.': 'اگر این رابط در حال استفاده باشد، اولین utunN آزاد بعدی به کار می‌رود.',

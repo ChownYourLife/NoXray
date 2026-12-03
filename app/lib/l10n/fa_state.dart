@@ -95,6 +95,10 @@ const faState = <String, String>{
   "Couldn't change the login item: {0}": 'تغییر اجرای خودکار هنگام ورود ممکن نشد: {0}',
   'Updating geo files…': 'در حال به‌روزرسانی فایل‌های Geo…',
   'Geo files updated.': 'فایل‌های Geo به‌روزرسانی شدند.',
+  'Also through Xray: {0}.': 'این برنامه‌ها هم از Xray عبور می‌کنند: {0}.',
+  "Windows didn't give NoXray administrator rights for TUN.": 'ویندوز به NoXray اجازه مدیر سیستم برای TUN را نداد.',
+  "Xray couldn't create the TUN adapter.": 'Xray نتوانست آداپتور TUN را بسازد.',
+  'wintun.dll is missing next to the Xray core. Reinstall NoXray.': 'فایل wintun.dll کنار هسته Xray نیست. NoXray را دوباره نصب کنید.',
 
   // Helper status (mac_helper.dart)
   'Checking…': 'در حال بررسی…',

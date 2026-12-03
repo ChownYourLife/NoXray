@@ -20,8 +20,9 @@ class TunContext {
   /// Local SOCKS port the TUN frontend forwards to.
   final int inboundPort;
 
-  /// Physical interface (e.g. "en0") that Xray's outgoing connections are bound to.
-  final String bindInterface;
+  /// Physical interface (e.g. "en0") Xray binds its connections to, so they bypass the TUN. Null on Windows,
+  /// where the TUN side recognizes NoXray's Xray by its file and sends its connections out directly.
+  final String? bindInterface;
 
   /// Plain DNS servers of the physical network, used to look up server addresses.
   final List<String> bootstrapDNS;
@@ -91,7 +92,7 @@ class XrayConfigBuilder {
         if (!_validPort(tun.inboundPort) || tun.inboundPort == inbound.socksPort || tun.inboundPort == inbound.httpPort) {
           throw ConfigBuildError('The TUN forwarding port clashes with the local proxy ports.');
         }
-        if (tun.bindInterface.trim().isEmpty) {
+        if (tun.bindInterface?.trim().isEmpty ?? false) {
           throw ConfigBuildError('TUN mode needs the name of the physical network interface.');
         }
         if (_routing.mode == RoutingMode.rule && _routing.rules.any((r) => r.enabled && r.processes.isNotEmpty)) {
@@ -133,7 +134,7 @@ class XrayConfigBuilder {
       outbounds.add(_blockOutbound());
       if (tun != null) {
         outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
-        outbounds = _bind(outbounds, tun.bindInterface);
+        if (tun.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
       }
 
       return {
@@ -197,7 +198,7 @@ class XrayConfigBuilder {
       };
       if (tun != null) {
         // Server names are looked up with the network's own DNS, sent around the TUN.
-        outbounds = _bind(outbounds, tun.bindInterface);
+        if (tun.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
         final bootstrap = _bootstrapDnsServers();
         root['dns'] = {'servers': bootstrap, 'queryStrategy': 'UseIPv4'};
         rules.insert(0, {'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});

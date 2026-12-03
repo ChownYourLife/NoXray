@@ -1,0 +1,50 @@
+// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/config_builder.dart';
+import 'package:noxray/core/models.dart';
+import 'package:noxray/core/share_link.dart';
+import 'package:noxray/platform/windows_tun.dart';
+import 'package:noxray/state/app_state.dart';
+
+void main() {
+  test('Windows TUN sends only the picked apps and DNS to NoXray, and never loops NoXray\'s own Xray', () {
+    final config = WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe']);
+    final rules = (config['routing'] as Map)['rules'] as List;
+    expect(rules.first, {
+      'process': ['xray/'],
+      'outboundTag': 'direct',
+    });
+    expect(rules[1]['outboundTag'], 'noxray');
+    expect(rules[1]['ip'], ['${XrayConfigBuilder.tunDNSAddress}/32']);
+    expect(rules[2], {
+      'process': ['C:/Apps/Telegram.exe'],
+      'outboundTag': 'noxray',
+    });
+    expect(rules.last['outboundTag'], 'direct');
+    final tun = ((config['inbounds'] as List).single as Map)['settings'] as Map;
+    expect(tun['dns'], [XrayConfigBuilder.tunDNSAddress]);
+    expect(tun['autoSystemWfpBlockLeak'], ['dns']);
+  });
+
+  test('TUN without an interface to bind (Windows) leaves the outbounds unbound', () {
+    final a = ProxyLink.parse('trojan://p@a.example:443#A');
+    final store = AppStore()..nodes = [a];
+    final config = XrayConfigBuilder(store)
+        .buildMain(Target.node(a.id), tun: const TunContext(inboundPort: 40000, bindInterface: null, bootstrapDNS: ['1.1.1.1']));
+    final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy') as Map;
+    expect(jsonEncode(proxy).contains('"interface"'), isFalse);
+  });
+
+  test('picked apps survive a save', () {
+    final settings = TunSettings()..apps = ['/Applications/Telegram.app/'];
+    expect(TunSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>).apps,
+        ['/Applications/Telegram.app/']);
+  });
+
+  test('app labels', () {
+    expect(AppState.appLabel('/Applications/Telegram.app/'), 'Telegram');
+    expect(AppState.appLabel('C:/Program Files/Mozilla Firefox/firefox.EXE'), 'firefox');
+  });
+}
