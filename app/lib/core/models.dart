@@ -384,6 +384,9 @@ class ProxySubscription {
   /// Optional regular expressions applied to node names.
   String includeFilter = '';
   String excludeFilter = '';
+
+  /// Fetch through the running proxy (desktop, while connected) instead of directly.
+  bool updateViaProxy = false;
   DateTime? lastUpdated;
   String? lastError;
   int? uploadBytes;
@@ -405,6 +408,7 @@ class ProxySubscription {
     ..userAgent = jStr(j, 'userAgent')
     ..includeFilter = jStr(j, 'includeFilter')
     ..excludeFilter = jStr(j, 'excludeFilter')
+    ..updateViaProxy = jBool(j, 'updateViaProxy', false)
     ..lastUpdated = jDate(j, 'lastUpdated')
     ..lastError = jStrOpt(j, 'lastError')
     ..uploadBytes = jIntOpt(j, 'uploadBytes')
@@ -421,6 +425,7 @@ class ProxySubscription {
         'userAgent': userAgent,
         'includeFilter': includeFilter,
         'excludeFilter': excludeFilter,
+        'updateViaProxy': updateViaProxy,
         if (lastUpdated != null) 'lastUpdated': isoDate(lastUpdated!),
         if (lastError != null) 'lastError': lastError,
         if (uploadBytes != null) 'uploadBytes': uploadBytes,
@@ -874,6 +879,10 @@ class AppSettings {
   String latencyTestURL = 'https://www.gstatic.com/generate_204';
   int latencyTimeout = 6;
   String subscriptionUserAgent = 'v2rayN/7.0';
+  /// Where a newly added subscription's own [ProxySubscription.updateViaProxy] switch starts.
+  bool subscriptionsViaProxyByDefault = false;
+
+  /// No longer used: each subscription has its own switch now (see [xrayPath] on why it's kept).
   bool updateSubscriptionsViaProxy = true;
   bool autoConnectOnLaunch = false;
   bool autoReconnect = true;
@@ -916,6 +925,7 @@ class AppSettings {
     ..latencyTestURL = jStr(j, 'latencyTestURL', 'https://www.gstatic.com/generate_204')
     ..latencyTimeout = jInt(j, 'latencyTimeout', 6)
     ..subscriptionUserAgent = jStr(j, 'subscriptionUserAgent', 'v2rayN/7.0')
+    ..subscriptionsViaProxyByDefault = jBool(j, 'subscriptionsViaProxyByDefault', false)
     ..updateSubscriptionsViaProxy = jBool(j, 'updateSubscriptionsViaProxy', true)
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
@@ -936,6 +946,7 @@ class AppSettings {
         'latencyTestURL': latencyTestURL,
         'latencyTimeout': latencyTimeout,
         'subscriptionUserAgent': subscriptionUserAgent,
+        'subscriptionsViaProxyByDefault': subscriptionsViaProxyByDefault,
         'updateSubscriptionsViaProxy': updateSubscriptionsViaProxy,
         'autoConnectOnLaunch': autoConnectOnLaunch,
         'autoReconnect': autoReconnect,

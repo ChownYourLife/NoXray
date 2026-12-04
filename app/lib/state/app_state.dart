@@ -1118,7 +1118,7 @@ class AppState extends ChangeNotifier {
     if ((lower.startsWith('http://') || lower.startsWith('https://')) && !text.contains('\n')) {
       final uri = Uri.tryParse(text);
       if (uri != null && uri.host.isNotEmpty) {
-        final subscription = ProxySubscription()
+        final subscription = newSubscription()
           ..url = text
           ..name = uri.host;
         mutate((s) => s.subscriptions.add(subscription));
@@ -1182,6 +1182,10 @@ class AppState extends ChangeNotifier {
 
   // MARK: Subscriptions
 
+  /// A blank subscription with the user's default for updating through the proxy.
+  ProxySubscription newSubscription() =>
+      ProxySubscription()..updateViaProxy = store.settings.subscriptionsViaProxyByDefault;
+
   void saveSubscription(ProxySubscription subscription) {
     final index = store.subscriptions.indexWhere((s) => s.id == subscription.id);
     if (index < 0) {
@@ -1215,7 +1219,7 @@ class AppState extends ChangeNotifier {
     refreshing.add(id);
     notifyListeners();
     final userAgent = sub.userAgent.trim().isEmpty ? store.settings.subscriptionUserAgent : sub.userAgent;
-    final proxyPort = isConnected && isDesktop && store.settings.updateSubscriptionsViaProxy
+    final proxyPort = isConnected && isDesktop && sub.updateViaProxy
         ? store.settings.inbound.httpPort
         : null;
     try {

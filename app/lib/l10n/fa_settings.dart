@@ -87,7 +87,12 @@ const faSettings = <String, String>{
   'Delay test timeout (seconds)': 'مهلت تست تأخیر (ثانیه)',
   'Subscription User-Agent': 'User-Agent اشتراک',
   'Some panels send each app a different format. As v2rayN, NoXray gets share links.': 'برخی پنل‌ها به هر برنامه قالب متفاوتی می‌دهند. NoXray با نام v2rayN لینک اشتراک‌گذاری می‌گیرد.',
-  'Update subscriptions through the proxy': 'به‌روزرسانی اشتراک‌ها از طریق پروکسی',
+  'Update new subscriptions through the proxy': 'به‌روزرسانی اشتراک‌های جدید از طریق پروکسی',
+  'Where new subscriptions start. Each one has its own switch on the Subscriptions page.':
+      'حالت شروع اشتراک‌های جدید. هر اشتراک در صفحه اشتراک‌ها کلید خودش را دارد.',
+  'Update through the proxy': 'به‌روزرسانی از طریق پروکسی',
+  'Only while connected. Turn on if the link is blocked without a proxy.':
+      'فقط وقتی وصل هستید. اگر لینک بدون پروکسی باز نمی‌شود، روشنش کنید.',
   'Xray core': 'هسته Xray',
   "NoXray uses NoDelay's own build of the Xray core. It comes inside the app and updates with it.": 'NoXray از نسخهٔ خود NoDelay از هستهٔ Xray استفاده می‌کند. این هسته درون برنامه است و همراه آن به‌روز می‌شود.',
   'Missing from this build': 'در این نسخه موجود نیست',

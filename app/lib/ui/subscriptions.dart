@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
+import '../platform/system.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -25,7 +26,7 @@ class SubscriptionsPage extends StatelessWidget {
           ),
         ],
         primary: FilledButton.icon(
-          onPressed: () => showSubscriptionEditor(context, ProxySubscription()),
+          onPressed: () => showSubscriptionEditor(context, state.newSubscription()),
           icon: const Icon(Icons.add_rounded, size: 16),
           label: Text(tr('Add')),
         ),
@@ -74,13 +75,21 @@ class _SubscriptionCard extends StatelessWidget {
                   style: const TextStyle(fontSize: 12, color: NX.tertiaryText)),
             ]),
           ),
-          Switch(
+          nxSwitch(
             value: sub.enabled,
             onChanged: (v) => state.mutate((_) => sub.enabled = v),
           ),
         ]),
         const SizedBox(height: 10),
         Text(details, style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+        // The proxy only exists on desktop; phones fetch directly.
+        if (isDesktop)
+          SettingSwitch(
+            title: tr('Update through the proxy'),
+            subtitle: tr('Only while connected. Turn on if the link is blocked without a proxy.'),
+            value: sub.updateViaProxy,
+            onChanged: (v) => state.mutate((_) => sub.updateViaProxy = v),
+          ),
         if (used != null || sub.expiresAt != null) ...[
           const SizedBox(height: 12),
           if (used != null && total != null && total > 0) _UsageBar(used: used, total: total),

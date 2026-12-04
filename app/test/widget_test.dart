@@ -149,6 +149,15 @@ void main() {
     });
   });
 
+  test('subscriptions update directly unless switched to the proxy', () {
+    expect(ProxySubscription().updateViaProxy, isFalse);
+    expect(AppSettings().subscriptionsViaProxyByDefault, isFalse);
+    // Saved before the per-subscription switch existed: stays direct.
+    expect(ProxySubscription.fromJson({'url': 'https://example.com/sub'}).updateViaProxy, isFalse);
+    final sub = ProxySubscription()..updateViaProxy = true;
+    expect(ProxySubscription.fromJson(jsonDecode(jsonEncode(sub.toJson())) as Map<String, dynamic>).updateViaProxy, isTrue);
+  });
+
   test('state.json stays Swift compatible', () {
     final store = AppStore()..selected = const Target.node('ABC');
     store.routing.rules = [RoutingRule()..outbound = RuleOutbound.proxy];

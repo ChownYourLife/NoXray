@@ -53,7 +53,7 @@ class _WelcomePageState extends State<WelcomePage> {
         ..lastError = null);
       state.refreshSubscription(pending.id);
     } else {
-      state.saveSubscription(ProxySubscription()
+      state.saveSubscription(state.newSubscription()
         ..url = text
         ..name = uri.host);
     }

@@ -439,9 +439,10 @@ class _TuningSection extends StatelessWidget {
       ),
       if (isDesktop)
         SettingSwitch(
-          title: tr('Update subscriptions through the proxy'),
-          value: s.updateSubscriptionsViaProxy,
-          onChanged: (v) => state.mutate((x) => x.settings.updateSubscriptionsViaProxy = v),
+          title: tr('Update new subscriptions through the proxy'),
+          subtitle: tr('Where new subscriptions start. Each one has its own switch on the Subscriptions page.'),
+          value: s.subscriptionsViaProxyByDefault,
+          onChanged: (v) => state.mutate((x) => x.settings.subscriptionsViaProxyByDefault = v),
         ),
     ]);
   }
