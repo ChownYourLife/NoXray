@@ -14,7 +14,7 @@ Future<void> showNodeEditor(BuildContext context, Node node) => showDialog<void>
       builder: (context) => isCompact(context)
           ? Dialog.fullscreen(backgroundColor: NX.background, child: NodeEditor(node: node))
           : Dialog(
-              backgroundColor: NX.card,
+              backgroundColor: NX.dialogBackground,
               insetPadding: const EdgeInsets.all(24),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760),
@@ -288,7 +288,7 @@ class _NodeEditorState extends State<NodeEditor> {
         padding: const EdgeInsetsDirectional.fromSTEB(20, 18, 12, 8),
         child: Row(children: [
           Expanded(child: Text(_isNew ? tr('Add server') : tr('Edit server'), style: NX.display(20))),
-          IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
+          IconButton(tooltip: tr('Close'), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
         ]),
       ),
       Expanded(

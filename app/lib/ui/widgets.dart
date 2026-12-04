@@ -41,10 +41,14 @@ class NxCard extends StatelessWidget {
 
 /// Page title row with actions; scrolls with the content on phones.
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, this.subtitle, this.actions = const []});
+  const PageHeader({super.key, required this.title, this.subtitle, this.actions = const [], this.primary});
   final String title;
   final String? subtitle;
   final List<Widget> actions;
+
+  /// The page's one primary action (a [FilledButton]), placed last. In Liquid Glass it gets its own
+  /// tinted capsule instead of sharing the secondary actions' glass.
+  final Widget? primary;
 
   @override
   Widget build(BuildContext context) {
@@ -61,20 +65,25 @@ class PageHeader extends StatelessWidget {
     );
     // On macOS the sidebar logo sits below the window buttons; drop the title to its line.
     final belowWindowButtons = Platform.isMacOS && !compact;
+    final all = [...actions, if (primary != null) primary!];
     return Padding(
       padding: EdgeInsets.only(top: belowWindowButtons ? 14 : 0, bottom: 18),
-      child: compact && actions.length > 1
+      child: compact && all.length > 1
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               titleBlock,
               const SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: actions),
+              Wrap(spacing: 8, runSpacing: 8, children: all),
             ])
           : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
               Expanded(child: titleBlock),
-              if (NX.glass && actions.isNotEmpty)
-                Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions))
-              else
-                for (final action in actions)
+              if (NX.glass) ...[
+                if (actions.isNotEmpty)
+                  Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions)),
+                // A fixed space between groups: the primary action never shares the secondary glass.
+                if (primary != null)
+                  Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: GlassPrimary(child: primary!)),
+              ] else
+                for (final action in all)
                   Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: action),
             ]),
     );
@@ -115,6 +124,49 @@ class GlassActions extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Liquid Glass prominent action: the button becomes a capsule of accent-tinted glass, the same
+/// height as a toolbar group.
+class GlassPrimary extends StatelessWidget {
+  const GlassPrimary({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassSurface(
+      tint: NX.accent,
+      child: Theme(
+        data: theme.copyWith(
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              disabledBackgroundColor: Colors.transparent,
+              foregroundColor: Colors.white,
+              disabledForegroundColor: Colors.white38,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+            ).merge(theme.filledButtonTheme.style),
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// A menu item with a leading symbol, so common actions scan at a glance.
+PopupMenuItem<T> menuItem<T>(T value, IconData icon, String label, {bool destructive = false}) {
+  final color = destructive ? NX.alert : null;
+  return PopupMenuItem<T>(
+    value: value,
+    child: Row(children: [
+      Icon(icon, size: 16, color: color ?? NX.secondaryText),
+      const SizedBox(width: 10),
+      Flexible(child: Text(label, style: TextStyle(color: color))),
+    ]),
+  );
 }
 
 /// A scrolling page with the standard padding and width limit.
@@ -296,15 +348,9 @@ class SegmentedChoice<T> extends StatelessWidget {
   final double height;
 
   @override
-  Widget build(BuildContext context) => Container(
-        height: height,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: NX.background,
-          borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 9),
-          border: Border.all(color: NX.glass ? const Color(0x12FFFFFF) : NX.line),
-        ),
-        child: Row(
+  Widget build(BuildContext context) {
+    final index = options.indexWhere((o) => o.$1 == value);
+    final row = Row(
           children: [
             for (final (option, title) in options)
               Expanded(
@@ -318,7 +364,8 @@ class SegmentedChoice<T> extends StatelessWidget {
                       duration: const Duration(milliseconds: 140),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: option == value ? NX.selectedFill : Colors.transparent,
+                        // Liquid Glass draws one selection that glides instead (below).
+                        color: option == value && !NX.glass ? NX.selectedFill : Colors.transparent,
                         borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 6),
                       ),
                       child: Text(
@@ -336,8 +383,34 @@ class SegmentedChoice<T> extends StatelessWidget {
                 ),
               ),
           ],
+        );
+    Widget? lens;
+    if (NX.glass && index >= 0) {
+      final reduce = GlassEnvironment.of(context).reduceMotion;
+      lens = AnimatedAlign(
+        alignment: AlignmentDirectional(options.length == 1 ? 0 : -1 + 2 * index / (options.length - 1), 0),
+        duration: reduce ? const Duration(milliseconds: 180) : SpringCurve.selection.settlingDuration,
+        curve: reduce ? Curves.easeOut : SpringCurve.selection,
+        child: FractionallySizedBox(
+          widthFactor: 1 / options.length,
+          heightFactor: 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: NX.selectedFill, borderRadius: BorderRadius.circular(height / 2)),
+          ),
         ),
       );
+    }
+    return Container(
+      height: height,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: NX.background,
+        borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 9),
+        border: Border.all(color: NX.glass ? const Color(0x12FFFFFF) : NX.line),
+      ),
+      child: lens == null ? row : Stack(children: [Positioned.fill(child: lens), row]),
+    );
+  }
 }
 
 /// Title, optional explanation, and a control on the right.
@@ -350,7 +423,8 @@ class SettingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        // Liquid Glass rows are roomier.
+        padding: EdgeInsets.symmetric(vertical: NX.glass ? 11 : 9),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
@@ -483,7 +557,7 @@ class NxDropdown<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: NX.background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(NX.controlRadius),
         border: Border.all(color: NX.line),
       ),
       child: DropdownButtonHideUnderline(
@@ -491,8 +565,8 @@ class NxDropdown<T> extends StatelessWidget {
           value: items.any((i) => i.$1 == value) ? value : null,
           isExpanded: true,
           isDense: true,
-          dropdownColor: NX.raised,
-          borderRadius: BorderRadius.circular(10),
+          dropdownColor: NX.glass ? const Color(0xF0192132) : NX.raised,
+          borderRadius: BorderRadius.circular(NX.glass ? 16 : 10),
           style: const TextStyle(fontSize: 13.5, color: NX.text),
           icon: const Icon(Icons.expand_more, size: 18, color: NX.secondaryText),
           items: [
@@ -558,7 +632,7 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
   final result = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      backgroundColor: NX.glass ? null : NX.card,
+      backgroundColor: NX.dialogBackground,
       title: Text(title, style: NX.display(18)),
       content: Text(message, style: const TextStyle(color: NX.secondaryText, fontSize: 13.5)),
       actions: [
@@ -584,7 +658,7 @@ void copyText(BuildContext context, String text, String message) {
 Future<void> showTextSheet(BuildContext context, {required String title, required String text}) => showDialog<void>(
       context: context,
       builder: (context) => Dialog(
-        backgroundColor: NX.glass ? null : NX.card,
+        backgroundColor: NX.dialogBackground,
         insetPadding: const EdgeInsets.all(24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 860, maxHeight: 680),
@@ -598,7 +672,7 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
                   icon: const Icon(Icons.copy, size: 16),
                   label: Text(tr('Copy')),
                 ),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+                IconButton(tooltip: tr('Close'), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
               ]),
               const SizedBox(height: 12),
               Expanded(

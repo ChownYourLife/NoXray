@@ -50,19 +50,26 @@ class _LogsPageState extends State<LogsPage> {
       padding: EdgeInsets.fromLTRB(compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         PageHeader(title: tr('Logs'), subtitle: tr('Xray output and NoXray events'), actions: [
+          OutlinedButton(onPressed: () => copyText(context, logs.plainText, tr('Logs copied.')), child: Text(tr('Copy'))),
+          OutlinedButton(onPressed: logs.clear, child: Text(tr('Clear'))),
+        ]),
+        // Filters sit with the content they filter; the toolbar keeps only actions.
+        Row(children: [
+          Expanded(
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v.toLowerCase()),
+              decoration:
+                  InputDecoration(hintText: tr('Filter'), prefixIcon: const Icon(Icons.filter_list_rounded, size: 18)),
+            ),
+          ),
+          const SizedBox(width: 10),
           NxDropdown<LogLevel>(
             width: 130,
             value: _minimum,
             items: [for (final l in LogLevel.values) (l, '${tr(l.title)}+')],
             onChanged: (v) => setState(() => _minimum = v),
           ),
-          OutlinedButton(onPressed: () => copyText(context, logs.plainText, tr('Logs copied.')), child: Text(tr('Copy'))),
-          OutlinedButton(onPressed: logs.clear, child: Text(tr('Clear'))),
         ]),
-        TextField(
-          onChanged: (v) => setState(() => _query = v.toLowerCase()),
-          decoration: InputDecoration(hintText: tr('Filter'), prefixIcon: const Icon(Icons.filter_list_rounded, size: 18)),
-        ),
         const SizedBox(height: 12),
         Expanded(
           child: Container(

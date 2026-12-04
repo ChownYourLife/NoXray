@@ -147,7 +147,7 @@ class _WelcomePageState extends State<WelcomePage> {
       child: FilledButton(
         style: FilledButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+          shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
           textStyle: TextStyle(fontFamily: NX.font, fontSize: 15, fontWeight: FontWeight.w600),
         ),
         onPressed: () => _add(state),
@@ -202,7 +202,7 @@ class _WelcomePageState extends State<WelcomePage> {
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               side: const BorderSide(color: NX.control),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              shape: NX.buttonShape,
               textStyle: TextStyle(fontFamily: NX.font, fontSize: 14, fontWeight: FontWeight.w400),
             ),
             onPressed: state.importFromClipboard,
@@ -242,7 +242,8 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 
   static OutlineInputBorder _border(Color color) =>
-      OutlineInputBorder(borderRadius: BorderRadius.circular(11), borderSide: BorderSide(color: color));
+      // Liquid Glass: a capsule field beside the capsule button.
+      OutlineInputBorder(borderRadius: BorderRadius.circular(NX.glass ? 24 : 11), borderSide: BorderSide(color: color));
 }
 
 /// Roobi, filling the panel (the user's render from the design).

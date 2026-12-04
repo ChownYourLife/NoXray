@@ -98,7 +98,7 @@ class _ServersPageState extends State<ServersPage> {
           fillColor: NX.sidebar,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
           enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: NX.control)),
+              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9), borderSide: const BorderSide(color: NX.control)),
         ),
       ),
     );
@@ -125,19 +125,23 @@ class _ServersPageState extends State<ServersPage> {
             ]),
           ),
           _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
-          SizedBox(
-            height: 38,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape:
-                    NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-              ),
-              onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
-              child: Text(tr('Use fastest')),
-            ),
-          ),
         ],
+        primary: NX.glass
+            ? FilledButton(
+                onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
+                child: Text(tr('Use fastest')),
+              )
+            : SizedBox(
+                height: 38,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                  ),
+                  onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
+                  child: Text(tr('Use fastest')),
+                ),
+              ),
       ),
       if (compact) ...[
         search,
@@ -305,7 +309,7 @@ Widget _groupAction(String label, VoidCallback? onPressed, {bool busy = false}) 
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           textStyle: TextStyle(fontFamily: NX.font, fontSize: 13),
         ),
         onPressed: busy ? null : onPressed,
@@ -503,23 +507,24 @@ class NodeRow extends StatelessWidget {
 
   static List<PopupMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) =>
       [
-        PopupMenuItem(value: () => state.selectAndConnect(Target.node(node.id)), child: Text(tr('Connect'))),
-        PopupMenuItem(value: () => state.testLatency([Target.node(node.id)]), child: Text(tr('Test delay'))),
+        menuItem(() => state.selectAndConnect(Target.node(node.id)), Icons.power_settings_new_rounded, tr('Connect')),
+        menuItem(() => state.testLatency([Target.node(node.id)]), Icons.speed_rounded, tr('Test delay')),
         const PopupMenuDivider(),
-        PopupMenuItem(value: () => showNodeEditor(context, node.copy()), child: Text(tr('Edit…'))),
-        PopupMenuItem(value: () => state.duplicate(node), child: Text(tr('Duplicate'))),
+        menuItem(() => showNodeEditor(context, node.copy()), Icons.edit_outlined, tr('Edit…')),
+        menuItem(() => state.duplicate(node), Icons.copy_all_outlined, tr('Duplicate')),
         if (link != null)
-          PopupMenuItem(
-              value: () => copyText(context, link, tr('Share link copied.')), child: Text(tr('Copy share link'))),
+          menuItem(() => copyText(context, link, tr('Share link copied.')), Icons.link_rounded, tr('Copy share link')),
         const PopupMenuDivider(),
-        PopupMenuItem(
-          value: () async {
+        menuItem(
+          () async {
             if (await confirm(context,
                 title: tr('Delete “{0}”?', [node.displayName]), message: tr("This can't be undone."))) {
               state.deleteNodes({node.id});
             }
           },
-          child: Text(tr('Delete'), style: const TextStyle(color: NX.alert)),
+          Icons.delete_outline_rounded,
+          tr('Delete'),
+          destructive: true,
         ),
       ];
 }
@@ -538,9 +543,10 @@ class ChainRow extends StatelessWidget {
       onSelect: () => state.select(target),
       onConnect: () => state.selectAndConnect(target),
       menu: (context) => [
-        PopupMenuItem(value: () => state.selectAndConnect(target), child: Text(tr('Connect'))),
-        PopupMenuItem(value: () => state.testLatency([target]), child: Text(tr('Test delay'))),
-        PopupMenuItem(value: () => showChainEditor(context, chain.copy()), child: Text(tr('Edit…'))),
+        menuItem(() => state.selectAndConnect(target), Icons.power_settings_new_rounded, tr('Connect')),
+        menuItem(() => state.testLatency([target]), Icons.speed_rounded, tr('Test delay')),
+        const PopupMenuDivider(),
+        menuItem(() => showChainEditor(context, chain.copy()), Icons.edit_outlined, tr('Edit…')),
       ],
       leading: const SizedBox(width: 28, child: Icon(Icons.link_rounded, size: 16, color: NX.secondaryText)),
       title: chain.name.isEmpty ? tr('Chain') : chain.name,
@@ -689,7 +695,7 @@ class _Row extends StatelessWidget {
 Future<void> _showQr(BuildContext context, String name, String link) => showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: NX.card,
+        backgroundColor: NX.dialogBackground,
         title: Text(name, style: NX.display(18), maxLines: 2, overflow: TextOverflow.ellipsis),
         content: SizedBox(
           width: 300,

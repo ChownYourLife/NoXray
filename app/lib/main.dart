@@ -68,9 +68,19 @@ class _NoXrayAppState extends State<NoXrayApp> {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               // The interface is always dark, so glass takes the dark tone whatever the system appearance.
               builder: NX.glass
-                  ? (context, child) => GlassTheme(
-                        style: const GlassStyle(accent: NX.accent, darkTint: Color(0xFF141A28), largeTintAlpha: 0.26),
-                        child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
+                  ? (context, child) => ValueListenableBuilder(
+                        valueListenable: displayOptions,
+                        builder: (context, display, _) => GlassTheme(
+                          style: GlassStyle(
+                            accent: NX.accent,
+                            darkTint: const Color(0xFF141A28),
+                            largeTintAlpha: 0.26,
+                            reduceTransparency: display.reduceTransparency,
+                            // Off here still lets Flutter's own high-contrast flag through.
+                            increaseContrast: display.increaseContrast ? true : null,
+                          ),
+                          child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
+                        ),
                       )
                   : null,
               home: const Shell(),

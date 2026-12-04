@@ -104,6 +104,7 @@ const faServers = <String, String>{
   'Port': 'پورت',
   'Advanced': 'پیشرفته',
   'Cancel': 'لغو',
+  'Close': 'بستن',
   'Add': 'افزودن',
   'Save': 'ذخیره',
   'Several servers in a row': 'چند سرور پشت سر هم',

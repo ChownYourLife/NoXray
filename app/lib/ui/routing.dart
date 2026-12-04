@@ -15,8 +15,10 @@ class RoutingPage extends StatelessWidget {
     final routing = state.store.routing;
     final rules = routing.rules;
     return PageBody(children: [
-      PageHeader(title: tr('Routing'), subtitle: tr('What goes through the proxy, what goes direct'), actions: [
-        PopupMenuButton<RoutingRule Function()>(
+      PageHeader(
+        title: tr('Routing'),
+        subtitle: tr('What goes through the proxy, what goes direct'),
+        primary: PopupMenuButton<RoutingRule Function()>(
           tooltip: tr('Add rule'),
           onSelected: (make) => showRuleEditor(context, make()),
           itemBuilder: (context) => _templates(state),
@@ -30,7 +32,7 @@ class RoutingPage extends StatelessWidget {
                 ])),
           ),
         ),
-      ]),
+      ),
       NxCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(tr('Mode'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
@@ -241,7 +243,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         );
     const protocols = ['http', 'tls', 'quic', 'bittorrent'];
     return AlertDialog(
-      backgroundColor: NX.card,
+      backgroundColor: NX.dialogBackground,
       title: Text(isNew ? tr('New rule') : tr('Edit rule'), style: NX.display(19)),
       content: SizedBox(
         width: 560,

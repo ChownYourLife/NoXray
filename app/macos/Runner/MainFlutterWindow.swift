@@ -26,11 +26,19 @@ class MainFlutterWindow: NSWindow {
       case "setButtonsOffset":
         guard let xy = call.arguments as? [Double], xy.count == 2 else { return result(FlutterMethodNotImplemented) }
         self?.buttonsOffset = CGSize(width: xy[0], height: xy[1])
+      case "displayOptions":
+        return result(MainFlutterWindow.displayOptions())
       default:
         return result(FlutterMethodNotImplemented)
       }
       self?.layoutWindowButtons()
       result(nil)
+    }
+    // Reduce Transparency and Increase Contrast change how the glass draws; tell Flutter when they flip.
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+      channel.invokeMethod("displayOptionsChanged", arguments: MainFlutterWindow.displayOptions())
     }
     // AppKit puts the buttons back on the left whenever it lays out the title bar.
     for name in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
@@ -42,6 +50,14 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+  }
+
+  private static func displayOptions() -> [String: Bool] {
+    let workspace = NSWorkspace.shared
+    return [
+      "reduceTransparency": workspace.accessibilityDisplayShouldReduceTransparency,
+      "increaseContrast": workspace.accessibilityDisplayShouldIncreaseContrast,
+    ]
   }
 
   private func layoutWindowButtons() {

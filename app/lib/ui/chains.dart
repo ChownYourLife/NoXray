@@ -16,13 +16,11 @@ class ChainsPage extends StatelessWidget {
       PageHeader(
         title: tr('Chains'),
         subtitle: tr('Several servers in a row'),
-        actions: [
-          FilledButton.icon(
-            onPressed: state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain()),
-            icon: const Icon(Icons.add_rounded, size: 16),
-            label: Text(tr('New chain')),
-          ),
-        ],
+        primary: FilledButton.icon(
+          onPressed: state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain()),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: Text(tr('New chain')),
+        ),
       ),
       NxCard(
         child: Text(
@@ -111,7 +109,7 @@ class _ChainEditorState extends State<_ChainEditor> {
     final state = AppScope.read(context);
     final isNew = state.store.chain(chain.id) == null;
     return AlertDialog(
-      backgroundColor: NX.card,
+      backgroundColor: NX.dialogBackground,
       title: Text(isNew ? tr('New chain') : tr('Edit chain'), style: NX.display(19)),
       content: SizedBox(
         width: 520,
@@ -204,7 +202,7 @@ class _ServerPickerState extends State<_ServerPicker> {
         .where((n) => query.isEmpty || n.displayName.toLowerCase().contains(query))
         .toList();
     return AlertDialog(
-      backgroundColor: NX.card,
+      backgroundColor: NX.dialogBackground,
       title: Text(tr('Choose a server'), style: NX.display(18)),
       content: SizedBox(
         width: 460,

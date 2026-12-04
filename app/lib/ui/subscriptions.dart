@@ -23,12 +23,12 @@ class SubscriptionsPage extends StatelessWidget {
             icon: const Icon(Icons.refresh_rounded, size: 16),
             label: Text(tr('Update all')),
           ),
-          FilledButton.icon(
-            onPressed: () => showSubscriptionEditor(context, ProxySubscription()),
-            icon: const Icon(Icons.add_rounded, size: 16),
-            label: Text(tr('Add')),
-          ),
         ],
+        primary: FilledButton.icon(
+          onPressed: () => showSubscriptionEditor(context, ProxySubscription()),
+          icon: const Icon(Icons.add_rounded, size: 16),
+          label: Text(tr('Add')),
+        ),
       ),
       if (subs.isEmpty)
         NxCard(
@@ -194,7 +194,7 @@ class _SubscriptionEditorState extends State<_SubscriptionEditor> {
           ),
         );
     return AlertDialog(
-      backgroundColor: NX.card,
+      backgroundColor: NX.dialogBackground,
       title: Text(isNew ? tr('Add subscription') : tr('Edit subscription'), style: NX.display(19)),
       content: SizedBox(
         width: 520,

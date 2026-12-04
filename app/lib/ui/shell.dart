@@ -103,14 +103,17 @@ class _ShellState extends State<Shell> {
         );
       }
     }
-    // Sections cross-fade with a slight settle instead of cutting.
+    // Sections cross-fade with a slight settle instead of cutting (a plain short fade with Reduce Motion).
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final page = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 240),
+      duration: Duration(milliseconds: reduceMotion ? 150 : 240),
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => FadeTransition(
         opacity: animation,
-        child: ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(animation), child: child),
+        child: reduceMotion
+            ? child
+            : ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(animation), child: child),
       ),
       child: KeyedSubtree(key: ValueKey(_section), child: _page(state)),
     );
@@ -274,6 +277,7 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    final reduceMotion = NX.glass && GlassEnvironment.of(context).reduceMotion;
     final counts = <Section, int>{
       Section.servers: state.store.nodes.length,
       Section.subscriptions: state.store.subscriptions.length,
@@ -318,8 +322,8 @@ class _Sidebar extends StatelessWidget {
                 // Liquid Glass: the selection is one lens that glides between rows.
                 Stack(children: [
                   AnimatedPositioned(
-                    duration: SpringCurve.selection.settlingDuration,
-                    curve: SpringCurve.selection,
+                    duration: reduceMotion ? const Duration(milliseconds: 180) : SpringCurve.selection.settlingDuration,
+                    curve: reduceMotion ? Curves.easeOut : SpringCurve.selection,
                     top: Section.values.indexOf(section) * _NavItem.rowHeight + 1.5,
                     height: _NavItem.rowHeight - 3,
                     left: 0,

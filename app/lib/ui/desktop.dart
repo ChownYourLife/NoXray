@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -12,6 +13,10 @@ import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'shell.dart' show statusLook;
 import 'theme.dart';
+
+/// macOS Reduce Transparency and Increase Contrast, which the glass follows (see main.dart).
+final displayOptions = ValueNotifier<({bool reduceTransparency, bool increaseContrast})>(
+    (reduceTransparency: false, increaseContrast: false));
 
 class DesktopIntegration with TrayListener, WindowListener {
   DesktopIntegration._();
@@ -47,7 +52,17 @@ class DesktopIntegration with TrayListener, WindowListener {
       appLanguage.addListener(_syncWindowButtons);
       _syncWindowButtons();
       // Liquid Glass: inside the inset sidebar's corner rather than on its edge.
-      if (NX.glass) unawaited(_window.invokeMethod<void>('setButtonsOffset', [12.0, 7.0]).catchError((Object _) {}));
+      if (NX.glass) {
+        unawaited(_window.invokeMethod<void>('setButtonsOffset', [12.0, 7.0]).catchError((Object _) {}));
+        _window.setMethodCallHandler((call) async {
+          if (call.method == 'displayOptionsChanged') _setDisplayOptions(call.arguments);
+        });
+        try {
+          _setDisplayOptions(await _window.invokeMethod<Object?>('displayOptions'));
+        } on Object {
+          // Older runner without the method: keep the defaults.
+        }
+      }
     }
     windowManager.addListener(this);
     trayManager.addListener(this);
@@ -56,6 +71,14 @@ class DesktopIntegration with TrayListener, WindowListener {
   }
 
   static const _window = MethodChannel('noxray/window');
+
+  static void _setDisplayOptions(Object? options) {
+    if (options is! Map) return;
+    displayOptions.value = (
+      reduceTransparency: options['reduceTransparency'] == true,
+      increaseContrast: options['increaseContrast'] == true,
+    );
+  }
 
   /// macOS: the window buttons sit on the right in Persian (MainFlutterWindow.swift).
   void _syncWindowButtons() =>

@@ -27,6 +27,8 @@ class NX {
   // (window ≈ 26, sidebar inset 8 → 18 for the sidebar and cards).
   static const double cardRadius = glass ? 18 : 14;
   static const double controlRadius = glass ? 12 : 8;
+  /// Modals keep the theme's glass dialog background; only the classic look paints its own.
+  static const Color? dialogBackground = glass ? null : card;
   static const OutlinedBorder buttonShape =
       glass ? StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
 
