@@ -19,6 +19,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -82,6 +83,7 @@ class SpringCurve extends Curve {
   static final SpringCurve bouncy = SpringCurve(bounce: 0.3);
   static final SpringCurve press = SpringCurve(duration: 0.25, bounce: 0.15);
   static final SpringCurve morph = SpringCurve(duration: 0.45, bounce: 0.12);
+  static final SpringCurve selection = SpringCurve(duration: 0.4, bounce: 0.2);
 
   static double _step(double t, double w, double z) {
     if (t <= 0) return 0;
@@ -412,17 +414,22 @@ class GlassSurface extends StatelessWidget {
       painter: _OuterPainter(shape: shape, textDirection: textDirection, strength: m, large: large),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.compose(
+        child: _GlassBackdrop(
+          frost: ui.ImageFilter.compose(
             outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
             inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
           ),
+          cornerRadius: _cornerRadius(shape),
+          // Lensing fades out under Reduce Transparency, like the system's.
+          depth: env.reduceTransparency ? 0 : (large ? 16.0 : 12.0) * m,
+          devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
           child: CustomPaint(
             painter: _GlassPainter(
               shape: shape,
               textDirection: textDirection,
               fill: base.withValues(alpha: alpha * m),
-              rim: (dark ? 0.6 : 1.0) * m,
+              rim: (dark ? 0.85 : 1.0) * m,
+              large: large,
               glow: glow,
               glowCenter: glowCenter,
             ),
@@ -442,6 +449,7 @@ class _GlassPainter extends CustomPainter {
     required this.rim,
     required this.glow,
     required this.glowCenter,
+    this.large = false,
   });
 
   final OutlinedBorder shape;
@@ -450,6 +458,7 @@ class _GlassPainter extends CustomPainter {
   final double rim;
   final double glow;
   final Offset? glowCenter;
+  final bool large;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -476,18 +485,41 @@ class _GlassPainter extends CustomPainter {
     }
 
     if (rim > 0.001) {
+      // Sheen: light caught by the curved top of the glass.
+      final sheenHeight = math.min(size.height * 0.5, large ? 90.0 : 28.0);
+      canvas.save();
+      canvas.clipPath(path);
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, size.width, sheenHeight),
+        Paint()
+          ..shader = ui.Gradient.linear(Offset.zero, Offset(0, sheenHeight), <Color>[
+            const Color(0xFFFFFFFF).withValues(alpha: 0.10 * rim),
+            const Color(0x00FFFFFF),
+          ]),
+      );
+      // Inner glow along the rim: the glass is thickest at its edge.
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = large ? 10 : 6
+          ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.035 * rim)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+      );
+      canvas.restore();
       final ring = shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
+        ..strokeWidth = 1.2
+        // Specular: bright toward the light (top), dim on the sides, a second catch at the bottom.
         ..shader = ui.Gradient.linear(
           rect.topLeft,
           rect.bottomRight,
           <Color>[
-            const Color(0xFFFFFFFF).withValues(alpha: 0.78 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.16 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.04 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.38 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.9 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.22 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.05 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.16 : 0.45) * rim),
           ],
           const <double>[0, 0.32, 0.58, 1],
         );
@@ -497,7 +529,152 @@ class _GlassPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlassPainter old) =>
-      old.fill != fill || old.rim != rim || old.glow != glow || old.glowCenter != glowCenter || old.shape != shape;
+      old.fill != fill ||
+      old.rim != rim ||
+      old.glow != glow ||
+      old.glowCenter != glowCenter ||
+      old.shape != shape ||
+      old.large != large;
+}
+
+/// Corner radius of a glass shape, or null for a capsule/circle (half the short side).
+double? _cornerRadius(OutlinedBorder shape) => switch (shape) {
+      RoundedSuperellipseBorder(:final borderRadius) => borderRadius.resolve(TextDirection.ltr).topLeft.x,
+      RoundedRectangleBorder(:final borderRadius) => borderRadius.resolve(TextDirection.ltr).topLeft.x,
+      _ => null,
+    };
+
+/// Loads the refraction shader. Call once before runApp; without it (or off Impeller) glass is frost only.
+abstract final class GlassRefraction {
+  static ui.FragmentProgram? _program;
+
+  static Future<void> load() async {
+    if (!ui.ImageFilter.isShaderFilterSupported || !const bool.fromEnvironment('GLASS_LENS', defaultValue: true)) return;
+    try {
+      _program = await ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag');
+    } on Object {
+      // Frost only.
+    }
+  }
+}
+
+/// The backdrop of a glass surface: frost (blur + saturation) followed by rim lensing.
+class _GlassBackdrop extends SingleChildRenderObjectWidget {
+  const _GlassBackdrop({
+    required this.frost,
+    required this.cornerRadius,
+    required this.depth,
+    required this.devicePixelRatio,
+    super.child,
+  });
+
+  final ui.ImageFilter frost;
+  final double? cornerRadius;
+  final double depth;
+  final double devicePixelRatio;
+
+  @override
+  _RenderGlassBackdrop createRenderObject(BuildContext context) =>
+      _RenderGlassBackdrop(frost, cornerRadius, depth, devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderGlassBackdrop renderObject) => renderObject
+    ..frost = frost
+    ..cornerRadius = cornerRadius
+    ..lensDepth = depth
+    ..devicePixelRatio = devicePixelRatio
+    ..markNeedsPaint();
+}
+
+class _RenderGlassBackdrop extends RenderProxyBox {
+  _RenderGlassBackdrop(this.frost, this.cornerRadius, this.lensDepth, this.devicePixelRatio);
+
+  ui.ImageFilter frost;
+  double? cornerRadius;
+  double lensDepth;
+  double devicePixelRatio;
+  ui.FragmentShader? _shader;
+  Offset? _paintedAt;
+
+  @override
+  bool get alwaysNeedsCompositing => true;
+
+  /// The lens, or null when there's no shader (frost only).
+  ui.ImageFilter? _lens() {
+    final program = GlassRefraction._program;
+    if (program == null || lensDepth < 0.5 || !hasSize) return null;
+    final shader = _shader ??= program.fragmentShader();
+    // The shader works in window pixels; it also handles an input cropped to the glass's bounds.
+    final origin = localToGlobal(Offset.zero) * devicePixelRatio;
+    final w = size.width * devicePixelRatio, h = size.height * devicePixelRatio;
+    final radius = (cornerRadius ?? size.shortestSide / 2) * devicePixelRatio;
+    final band = math.min(22.0, size.shortestSide / 2.5) * devicePixelRatio;
+    shader
+      ..setFloat(2, origin.dx)
+      ..setFloat(3, origin.dy)
+      ..setFloat(4, w)
+      ..setFloat(5, h)
+      ..setFloat(6, radius)
+      ..setFloat(7, band)
+      ..setFloat(8, lensDepth * devicePixelRatio);
+    return ui.ImageFilter.shader(shader);
+  }
+
+  final _lensLayer = LayerHandle<BackdropFilterLayer>();
+
+  // Frost and lens are two backdrop passes: a blur pads its output, which would shift the lens's
+  // coordinates; on its own the lens gets exactly the glass's bounds.
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _paintedAt = localToGlobal(Offset.zero);
+    final frostLayer = (layer as BackdropFilterLayer?) ?? BackdropFilterLayer();
+    frostLayer.filter = frost;
+    layer = frostLayer;
+    final lens = _lens();
+    context.pushLayer(frostLayer, (context, offset) {
+      if (lens == null) {
+        _lensLayer.layer = null;
+        return super.paint(context, offset);
+      }
+      final lensLayer = _lensLayer.layer ?? BackdropFilterLayer();
+      lensLayer.filter = lens;
+      _lensLayer.layer = lensLayer;
+      context.pushLayer(lensLayer, super.paint, offset);
+    }, offset);
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    markNeedsPaint();
+  }
+
+  /// Glass that moves without relayout (scrolling, a parent's transform) re-aims its lens after each frame.
+  bool _watching = false;
+
+  void _recheck(Duration _) {
+    if (!attached) {
+      _watching = false;
+      return;
+    }
+    if (hasSize && _paintedAt != null && localToGlobal(Offset.zero) != _paintedAt) markNeedsPaint();
+    WidgetsBinding.instance.addPostFrameCallback(_recheck);
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    if (_watching) return;
+    _watching = true;
+    WidgetsBinding.instance.addPostFrameCallback(_recheck);
+  }
+
+  @override
+  void dispose() {
+    _lensLayer.layer = null;
+    _shader?.dispose();
+    super.dispose();
+  }
 }
 
 /// Shadow + darkened edge painted only *outside* the shape, so translucent glass stays clean.
@@ -517,12 +694,14 @@ class _OuterPainter extends CustomPainter {
     final outside = Path.combine(PathOperation.difference, Path()..addRect(rect.inflate(80)), path);
     canvas.save();
     canvas.clipPath(outside);
-    final dy = large ? 12.0 : 6.0;
-    final sigma = large ? 22.0 : 10.0;
+    // Large glass (sidebars) sits a few points from the window edge: a long, low shadow would pool
+    // in that gap as a dark band, so it stays tight and faint.
+    final dy = large ? 2.0 : 6.0;
+    final sigma = large ? 8.0 : 10.0;
     canvas.drawPath(
       path.shift(Offset(0, dy)),
       Paint()
-        ..color = const Color(0xFF000000).withValues(alpha: (large ? 0.2 : 0.13) * strength)
+        ..color = const Color(0xFF000000).withValues(alpha: (large ? 0.08 : 0.13) * strength)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma),
     );
     canvas.drawPath(

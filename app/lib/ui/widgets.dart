@@ -71,8 +71,48 @@ class PageHeader extends StatelessWidget {
             ])
           : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
               Expanded(child: titleBlock),
-              for (final action in actions) Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: action),
+              if (NX.glass && actions.isNotEmpty)
+                Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions))
+              else
+                for (final action in actions)
+                  Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: action),
             ]),
+    );
+  }
+}
+
+/// Liquid Glass toolbar group: related actions share one glass capsule; inside it buttons lose their
+/// borders and fills (no glass on glass), except the tinted primary action.
+class GlassActions extends StatelessWidget {
+  const GlassActions({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final flat = OutlinedButton.styleFrom(
+      side: BorderSide.none,
+      backgroundColor: Colors.transparent,
+      foregroundColor: NX.text,
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+    );
+    return GlassSurface(
+      padding: const EdgeInsets.all(4),
+      child: Theme(
+        data: theme.copyWith(
+          outlinedButtonTheme: OutlinedButtonThemeData(style: flat.merge(theme.outlinedButtonTheme.style)),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 36)).merge(theme.filledButtonTheme.style),
+          ),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (final (i, child) in children.indexed) ...[
+            if (i > 0) const SizedBox(width: 2),
+            child,
+          ],
+        ]),
+      ),
     );
   }
 }
@@ -86,17 +126,85 @@ class PageBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = isCompact(context);
-    return ListView(
-      // Bottom inset: room for the floating tab bar in the Liquid Glass build.
-      padding: EdgeInsets.fromLTRB(compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom),
-      children: [
-        Center(
+    // Bottom inset: room for the floating tab bar in the Liquid Glass build.
+    final padding = EdgeInsets.fromLTRB(
+        compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom);
+    Widget limit(List<Widget> column) => Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: column),
           ),
+        );
+    if (NX.glass && !compact && children.isNotEmpty && children.first is PageHeader) {
+      return _PinnedHeaderPage(header: limit([children.first]), body: limit(children.sublist(1)), padding: padding);
+    }
+    return ListView(padding: padding, children: [limit(children)]);
+  }
+}
+
+/// Liquid Glass (Mac): the page header stays put and content scrolls under its glass actions, fading
+/// out beneath the title (a soft scroll edge, shown only once something is under it).
+class _PinnedHeaderPage extends StatefulWidget {
+  const _PinnedHeaderPage({required this.header, required this.body, required this.padding});
+  final Widget header;
+  final Widget body;
+  final EdgeInsets padding;
+
+  @override
+  State<_PinnedHeaderPage> createState() => _PinnedHeaderPageState();
+}
+
+class _PinnedHeaderPageState extends State<_PinnedHeaderPage> {
+  bool _scrolled = false;
+
+  bool _onScroll(ScrollNotification n) {
+    final scrolled = n.metrics.pixels > 1;
+    if (n.depth == 0 && scrolled != _scrolled) setState(() => _scrolled = scrolled);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.padding;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: CustomScrollView(slivers: [
+        PinnedHeaderSliver(
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: -28,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _scrolled ? 1 : 0,
+                  duration: const Duration(milliseconds: 220),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          NX.background.withValues(alpha: 0.8),
+                          NX.background.withValues(alpha: 0.45),
+                          NX.background.withValues(alpha: 0),
+                        ],
+                        stops: const [0, 0.5, 1],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(padding: EdgeInsets.fromLTRB(p.left, p.top, p.right, 0), child: widget.header),
+          ]),
         ),
-      ],
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(p.left, 0, p.right, p.bottom),
+          sliver: SliverToBoxAdapter(child: widget.body),
+        ),
+      ]),
     );
   }
 }
@@ -111,7 +219,8 @@ class SectionLabel extends StatelessWidget {
         NX.glass ? text : text.toUpperCase(),
         style: NX.glass
             ? const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: NX.secondaryText)
-            : TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: NX.tracking(0.8), color: NX.tertiaryText),
+            : TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: NX.tracking(0.8), color: NX.tertiaryText),
       );
 }
 
@@ -170,7 +279,8 @@ class LatencyBadge extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: fg, fontFeatures: const [FontFeature.tabularFigures()]),
+        style: TextStyle(
+            fontSize: 11, fontWeight: FontWeight.w600, color: fg, fontFeatures: const [FontFeature.tabularFigures()]),
       ),
     );
   }
@@ -178,7 +288,8 @@ class LatencyBadge extends StatelessWidget {
 
 /// A row of mutually exclusive choices; the selected one gets a tint.
 class SegmentedChoice<T> extends StatelessWidget {
-  const SegmentedChoice({super.key, required this.value, required this.options, required this.onChanged, this.height = 32});
+  const SegmentedChoice(
+      {super.key, required this.value, required this.options, required this.onChanged, this.height = 32});
   final T value;
   final List<(T, String)> options;
   final ValueChanged<T> onChanged;
@@ -384,7 +495,10 @@ class NxDropdown<T> extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           style: const TextStyle(fontSize: 13.5, color: NX.text),
           icon: const Icon(Icons.expand_more, size: 18, color: NX.secondaryText),
-          items: [for (final (v, title) in items) DropdownMenuItem<T>(value: v, child: Text(title, overflow: TextOverflow.ellipsis))],
+          items: [
+            for (final (v, title) in items)
+              DropdownMenuItem<T>(value: v, child: Text(title, overflow: TextOverflow.ellipsis))
+          ],
           onChanged: (v) {
             if (v != null) onChanged(v);
           },
@@ -494,7 +608,8 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
                   decoration: BoxDecoration(color: NX.background, borderRadius: BorderRadius.circular(10)),
                   child: SingleChildScrollView(
                     child: SelectableText(text,
-                        textDirection: TextDirection.ltr, style: NX.mono.copyWith(fontSize: 12, color: NX.neutralTintText)),
+                        textDirection: TextDirection.ltr,
+                        style: NX.mono.copyWith(fontSize: 12, color: NX.neutralTintText)),
                   ),
                 ),
               ),

@@ -46,6 +46,8 @@ class DesktopIntegration with TrayListener, WindowListener {
     if (Platform.isMacOS) {
       appLanguage.addListener(_syncWindowButtons);
       _syncWindowButtons();
+      // Liquid Glass: inside the inset sidebar's corner rather than on its edge.
+      if (NX.glass) unawaited(_window.invokeMethod<void>('setButtonsOffset', [12.0, 7.0]).catchError((Object _) {}));
     }
     windowManager.addListener(this);
     trayManager.addListener(this);

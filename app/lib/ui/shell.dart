@@ -103,7 +103,17 @@ class _ShellState extends State<Shell> {
         );
       }
     }
-    final page = KeyedSubtree(key: ValueKey(_section), child: _page(state));
+    // Sections cross-fade with a slight settle instead of cutting.
+    final page = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(animation), child: child),
+      ),
+      child: KeyedSubtree(key: ValueKey(_section), child: _page(state)),
+    );
     final content = Stack(children: [
       Positioned.fill(child: page),
       const Align(alignment: Alignment.bottomCenter, child: BannerView()),
@@ -304,8 +314,31 @@ class _Sidebar extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             children: [
-              for (final s in Section.values)
-                _NavItem(section: s, selected: s == section, count: counts[s], onTap: () => onSelect(s)),
+              if (NX.glass)
+                // Liquid Glass: the selection is one lens that glides between rows.
+                Stack(children: [
+                  AnimatedPositioned(
+                    duration: SpringCurve.selection.settlingDuration,
+                    curve: SpringCurve.selection,
+                    top: Section.values.indexOf(section) * _NavItem.rowHeight + 1.5,
+                    height: _NavItem.rowHeight - 3,
+                    left: 0,
+                    right: 0,
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: NX.chromeSelected,
+                        borderRadius: BorderRadius.all(Radius.circular(10)),
+                      ),
+                    ),
+                  ),
+                  Column(children: [
+                    for (final s in Section.values)
+                      _NavItem(section: s, selected: s == section, count: counts[s], onTap: () => onSelect(s)),
+                  ]),
+                ])
+              else
+                for (final s in Section.values)
+                  _NavItem(section: s, selected: s == section, count: counts[s], onTap: () => onSelect(s)),
             ],
           ),
         ),
@@ -344,17 +377,21 @@ class _NavItem extends StatelessWidget {
   final int? count;
   final VoidCallback onTap;
 
+  /// Liquid Glass rows have a fixed height so the selection lens can glide between them.
+  static const rowHeight = 41.0;
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => Container(
+        height: NX.glass ? rowHeight : null,
         padding: const EdgeInsets.symmetric(vertical: 1.5),
         child: Material(
-          color: selected ? (NX.glass ? NX.chromeSelected : NX.selectedRow) : Colors.transparent,
+          color: selected && !NX.glass ? NX.selectedRow : Colors.transparent,
           borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
           child: InkWell(
             borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+              padding: EdgeInsets.symmetric(horizontal: 10, vertical: NX.glass ? 0 : 9),
               child: Row(children: [
                 Icon(section.icon, size: 18, color: selected ? NX.blueText : NX.tertiaryText),
                 const SizedBox(width: 11),

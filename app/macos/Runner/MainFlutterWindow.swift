@@ -5,6 +5,9 @@ class MainFlutterWindow: NSWindow {
   /// Persian runs right to left, so the window buttons move to the right edge, as on a Mac set to an RTL language.
   private var buttonsTrailing = false
   private var buttonsLeadingX: [CGFloat] = []
+  private var buttonsY: [CGFloat] = []
+  /// Liquid Glass: the buttons sit inside the floating sidebar, this far in from AppKit's spot.
+  private var buttonsOffset = CGSize.zero
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -16,11 +19,16 @@ class MainFlutterWindow: NSWindow {
 
     let channel = FlutterMethodChannel(name: "noxray/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "setButtonsTrailing", let trailing = call.arguments as? Bool else {
-        result(FlutterMethodNotImplemented)
-        return
+      switch call.method {
+      case "setButtonsTrailing":
+        guard let trailing = call.arguments as? Bool else { return result(FlutterMethodNotImplemented) }
+        self?.buttonsTrailing = trailing
+      case "setButtonsOffset":
+        guard let xy = call.arguments as? [Double], xy.count == 2 else { return result(FlutterMethodNotImplemented) }
+        self?.buttonsOffset = CGSize(width: xy[0], height: xy[1])
+      default:
+        return result(FlutterMethodNotImplemented)
       }
-      self?.buttonsTrailing = trailing
       self?.layoutWindowButtons()
       result(nil)
     }
@@ -42,10 +50,14 @@ class MainFlutterWindow: NSWindow {
     if buttonsLeadingX.isEmpty {
       if !buttonsTrailing && buttons[0].frame.minX > bar.bounds.midX { return }
       buttonsLeadingX = buttons.map { $0.frame.minX }
+      buttonsY = buttons.map { $0.frame.minY }
     }
-    for (button, x) in zip(buttons, buttonsLeadingX) {
-      let newX = buttonsTrailing ? bar.bounds.width - x - button.frame.width : x
-      if button.frame.minX != newX { button.setFrameOrigin(NSPoint(x: newX, y: button.frame.minY)) }
+    for ((button, x), y) in zip(zip(buttons, buttonsLeadingX), buttonsY) {
+      let leadingX = x + buttonsOffset.width
+      let newX = buttonsTrailing ? bar.bounds.width - leadingX - button.frame.width : leadingX
+      // Down, but not past the title bar's bottom, where the buttons would stop taking clicks.
+      let newY = max(0, y - buttonsOffset.height)
+      if button.frame.origin != NSPoint(x: newX, y: newY) { button.setFrameOrigin(NSPoint(x: newX, y: newY)) }
     }
   }
 }

@@ -10,7 +10,7 @@ class NX {
   static const glass = bool.fromEnvironment('LIQUID_GLASS', defaultValue: true);
 
   // Interface surfaces
-  static const background = glass ? Color(0xFF0C111D) : Color(0xFF151B28);
+  static const background = glass ? Color(0xFF10172A) : Color(0xFF151B28);
   static const sidebar = Color(0xFF182030);
   static const card = Color(0xFF1C2433);
   static const raised = Color(0xFF252F42);

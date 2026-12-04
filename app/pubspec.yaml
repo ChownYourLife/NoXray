@@ -32,6 +32,9 @@ flutter:
   assets:
     - assets/brand/
     - assets/tray/
+  # Liquid Glass refraction (Impeller only; other renderers use the plain frosted glass).
+  shaders:
+    - shaders/liquid_glass.frag
   # Vazirmatn (SIL Open Font License 1.1, notice in the font's name table): the Persian interface font.
   # A variable font; Flutter picks the weight from each TextStyle's fontWeight.
   fonts:

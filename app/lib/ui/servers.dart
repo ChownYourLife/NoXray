@@ -80,7 +80,8 @@ class _ServersPageState extends State<ServersPage> {
 
     final groups = <Widget>[
       for (final sub in store.subscriptions)
-        if (_shows(_Sub(sub.id))) _SubscriptionGroup(subscription: sub, nodes: state.nodesIn(sub.id).where(_matches).toList()),
+        if (_shows(_Sub(sub.id)))
+          _SubscriptionGroup(subscription: sub, nodes: state.nodesIn(sub.id).where(_matches).toList()),
       if (_shows(const _Manual())) _ManualGroup(nodes: manual.where(_matches).toList()),
       if (store.chains.isNotEmpty && _shows(const _Chains())) _ChainGroup(query: _query),
     ];
@@ -102,66 +103,60 @@ class _ServersPageState extends State<ServersPage> {
       ),
     );
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(compact ? 16 : 36, compact ? 12 : 28, compact ? 16 : 36, 36 + MediaQuery.paddingOf(context).bottom),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              PageHeader(
-                title: tr('Servers'),
-                subtitle: [
-                  tr('{0} servers', [store.nodes.length]),
-                  store.subscriptions.length == 1 ? tr('1 subscription') : tr('{0} subscriptions', [store.subscriptions.length]),
-                  store.chains.length == 1 ? tr('1 chain') : tr('{0} chains', [store.chains.length]),
-                ].join(' · '),
-                actions: [
-                  _HeaderButton(
-                    onPressed: state.importFromClipboard,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(tr('Import')),
-                      if (shortcut != null) ...[
-                        const SizedBox(width: 6),
-                        Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
-                      ],
-                    ]),
-                  ),
-                  _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
-                  SizedBox(
-                    height: 38,
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-                      ),
-                      onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
-                      child: Text(tr('Use fastest')),
-                    ),
-                  ),
-                ],
-              ),
-              if (compact) ...[
-                search,
-                const SizedBox(height: 10),
-                _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f)),
-              ] else
-                Row(children: [
-                  Expanded(child: _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f))),
-                  const SizedBox(width: 12),
-                  SizedBox(width: 280, child: search),
-                ]),
-              const SizedBox(height: 20),
-              for (final group in groups) Padding(padding: const EdgeInsets.only(bottom: 16), child: group),
+    return PageBody(children: [
+      PageHeader(
+        title: tr('Servers'),
+        subtitle: [
+          tr('{0} servers', [store.nodes.length]),
+          store.subscriptions.length == 1
+              ? tr('1 subscription')
+              : tr('{0} subscriptions', [store.subscriptions.length]),
+          store.chains.length == 1 ? tr('1 chain') : tr('{0} chains', [store.chains.length]),
+        ].join(' · '),
+        actions: [
+          _HeaderButton(
+            onPressed: state.importFromClipboard,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(tr('Import')),
+              if (shortcut != null) ...[
+                const SizedBox(width: 6),
+                Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
+              ],
             ]),
           ),
-        ),
-      ],
-    );
+          _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
+          SizedBox(
+            height: 38,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape:
+                    NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+              ),
+              onPressed: store.nodes.isEmpty || busy ? null : () => state.useFastest(),
+              child: Text(tr('Use fastest')),
+            ),
+          ),
+        ],
+      ),
+      if (compact) ...[
+        search,
+        const SizedBox(height: 10),
+        _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f)),
+      ] else
+        Row(children: [
+          Expanded(child: _Chips(chips: chips, selected: _filter, onSelect: (f) => setState(() => _filter = f))),
+          const SizedBox(width: 12),
+          SizedBox(width: 280, child: search),
+        ]),
+      const SizedBox(height: 20),
+      for (final group in groups) Padding(padding: const EdgeInsets.only(bottom: 16), child: group),
+    ]);
   }
 }
 
-String _subName(ProxySubscription sub) => sub.name.isEmpty ? (Uri.tryParse(sub.url)?.host ?? tr('Subscription')) : sub.name;
+String _subName(ProxySubscription sub) =>
+    sub.name.isEmpty ? (Uri.tryParse(sub.url)?.host ?? tr('Subscription')) : sub.name;
 
 class _HeaderButton extends StatelessWidget {
   const _HeaderButton({required this.onPressed, required this.child});
@@ -173,9 +168,11 @@ class _HeaderButton extends StatelessWidget {
         height: 38,
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
-            backgroundColor: NX.card,
+            // Liquid Glass: flat inside the toolbar's glass capsule.
+            backgroundColor: NX.glass ? Colors.transparent : NX.card,
+            side: NX.glass ? BorderSide.none : null,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+            shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
           ),
           onPressed: onPressed,
           child: child,
@@ -235,10 +232,11 @@ class _GroupCard extends StatelessWidget {
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           header,
-          for (final row in rows) DecoratedBox(
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
-            child: row,
-          ),
+          for (final row in rows)
+            DecoratedBox(
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
+              child: row,
+            ),
           if (rows.isEmpty && empty != null)
             Container(
               decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
@@ -356,7 +354,8 @@ class _SubscriptionGroup extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text('${tr('{0} of {1} GB', [_gb(used), _gb(total)])}$left',
-            style: const TextStyle(fontSize: 12, color: NX.secondaryText, fontFeatures: [FontFeature.tabularFigures()])),
+            style:
+                const TextStyle(fontSize: 12, color: NX.secondaryText, fontFeatures: [FontFeature.tabularFigures()])),
       ]);
     } else if (sub.expiresAt != null) {
       usage = Text(_daysLeft(sub.expiresAt!), style: const TextStyle(fontSize: 12, color: NX.secondaryText));
@@ -429,11 +428,13 @@ class _ChainGroup extends StatelessWidget {
         buttons: [
           IconButton(
             tooltip: tr('Test delay'),
-            onPressed: chains.isEmpty || busy ? null : () => state.testLatency(chains.map((c) => Target.chain(c.id)).toList()),
+            onPressed:
+                chains.isEmpty || busy ? null : () => state.testLatency(chains.map((c) => Target.chain(c.id)).toList()),
             icon: const Icon(Icons.speed_rounded, size: 18),
           ),
           const SizedBox(width: 6),
-          _groupAction(tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
+          _groupAction(
+              tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
         ],
       ),
       rows: [for (final chain in chains) ChainRow(chain: chain)],
@@ -449,7 +450,9 @@ String? _flag(String name) {
     final a = runes[i] - 0x1F1E6;
     final b = runes[i + 1] - 0x1F1E6;
     if (a >= 0 && a < 26 && b >= 0 && b < 26) {
-      return Platform.isWindows ? String.fromCharCodes([0x41 + a, 0x41 + b]) : String.fromCharCodes([runes[i], runes[i + 1]]);
+      return Platform.isWindows
+          ? String.fromCharCodes([0x41 + a, 0x41 + b])
+          : String.fromCharCodes([runes[i], runes[i + 1]]);
     }
   }
   return null;
@@ -498,18 +501,21 @@ class NodeRow extends StatelessWidget {
     );
   }
 
-  static List<PopupMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) => [
+  static List<PopupMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) =>
+      [
         PopupMenuItem(value: () => state.selectAndConnect(Target.node(node.id)), child: Text(tr('Connect'))),
         PopupMenuItem(value: () => state.testLatency([Target.node(node.id)]), child: Text(tr('Test delay'))),
         const PopupMenuDivider(),
         PopupMenuItem(value: () => showNodeEditor(context, node.copy()), child: Text(tr('Edit…'))),
         PopupMenuItem(value: () => state.duplicate(node), child: Text(tr('Duplicate'))),
         if (link != null)
-          PopupMenuItem(value: () => copyText(context, link, tr('Share link copied.')), child: Text(tr('Copy share link'))),
+          PopupMenuItem(
+              value: () => copyText(context, link, tr('Share link copied.')), child: Text(tr('Copy share link'))),
         const PopupMenuDivider(),
         PopupMenuItem(
           value: () async {
-            if (await confirm(context, title: tr('Delete “{0}”?', [node.displayName]), message: tr("This can't be undone."))) {
+            if (await confirm(context,
+                title: tr('Delete “{0}”?', [node.displayName]), message: tr("This can't be undone."))) {
               state.deleteNodes({node.id});
             }
           },
@@ -552,7 +558,8 @@ class _InUse extends StatelessWidget {
   Widget build(BuildContext context) => Text(
         tr('IN USE'),
         // Letter spacing breaks up joined Persian letters.
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.66), color: NX.blueText),
+        style:
+            TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.66), color: NX.blueText),
       );
 }
 
@@ -643,7 +650,10 @@ class _Row extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 2),
                   Text(detail,
                       maxLines: 1,
@@ -656,7 +666,8 @@ class _Row extends StatelessWidget {
               latency,
               const SizedBox(width: 6),
               if (qr != null)
-                IconButton(tooltip: tr('Share as QR code'), onPressed: qr, icon: const Icon(Icons.qr_code_2_rounded, size: 17))
+                IconButton(
+                    tooltip: tr('Share as QR code'), onPressed: qr, icon: const Icon(Icons.qr_code_2_rounded, size: 17))
               else
                 const SizedBox(width: 40),
               Builder(

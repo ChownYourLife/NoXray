@@ -1,6 +1,7 @@
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' as ui show AppExitResponse, Image;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'l10n/l10n.dart';
@@ -17,6 +18,7 @@ import 'ui/widgets.dart';
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState();
+  if (NX.glass) await GlassRefraction.load();
   final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
   if (isDesktop) await DesktopIntegration.instance.init(state, startHidden: hidden);
   runApp(NoXrayApp(state: state));
@@ -40,7 +42,7 @@ class _NoXrayAppState extends State<NoXrayApp> {
     // Quit from the Dock, ⌘Q, log out or shut down: undo the system proxy, kill switch and TUN first.
     _lifecycle = AppLifecycleListener(onExitRequested: () async {
       await widget.state.prepareForQuit();
-      return AppExitResponse.exit;
+      return ui.AppExitResponse.exit;
     });
   }
 
@@ -53,25 +55,97 @@ class _NoXrayAppState extends State<NoXrayApp> {
   @override
   Widget build(BuildContext context) => AppScope(
         state: widget.state,
-        child: ValueListenableBuilder<String>(
-          valueListenable: appLanguage,
-          // Persian ('fa') makes the whole app right-to-left.
-          builder: (context, language, _) => MaterialApp(
-            title: 'NoXray',
-            debugShowCheckedModeBanner: false,
-            theme: buildTheme(),
-            locale: Locale(language),
-            supportedLocales: const [Locale('en'), Locale('fa')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            // The interface is always dark, so glass takes the dark tone whatever the system appearance.
-            builder: NX.glass
-                ? (context, child) => GlassTheme(
-                      style: const GlassStyle(accent: NX.accent, darkTint: Color(0xFF141A28), largeTintAlpha: 0.36),
-                      child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
-                    )
-                : null,
-            home: const Shell(),
+        child: _LanguageCrossFade(
+          child: ValueListenableBuilder<String>(
+            valueListenable: appLanguage,
+            // Persian ('fa') makes the whole app right-to-left.
+            builder: (context, language, _) => MaterialApp(
+              title: 'NoXray',
+              debugShowCheckedModeBanner: false,
+              theme: buildTheme(),
+              locale: Locale(language),
+              supportedLocales: const [Locale('en'), Locale('fa')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              // The interface is always dark, so glass takes the dark tone whatever the system appearance.
+              builder: NX.glass
+                  ? (context, child) => GlassTheme(
+                        style: const GlassStyle(accent: NX.accent, darkTint: Color(0xFF141A28), largeTintAlpha: 0.26),
+                        child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
+                      )
+                  : null,
+              home: const Shell(),
+            ),
           ),
         ),
       );
+}
+
+/// Switching language flips the whole layout (Persian is right to left). Instead of snapping, the
+/// last frame is kept as a picture and fades out over the new layout.
+class _LanguageCrossFade extends StatefulWidget {
+  const _LanguageCrossFade({required this.child});
+  final Widget child;
+
+  @override
+  State<_LanguageCrossFade> createState() => _LanguageCrossFadeState();
+}
+
+class _LanguageCrossFadeState extends State<_LanguageCrossFade> with SingleTickerProviderStateMixin {
+  final _boundary = GlobalKey();
+  late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 320));
+  ui.Image? _snapshot;
+
+  @override
+  void initState() {
+    super.initState();
+    appLanguage.addListener(_languageChanging);
+  }
+
+  /// Runs as the language changes, before the new layout is built: the old frame is still painted.
+  void _languageChanging() {
+    final boundary = _boundary.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary == null ||
+        !boundary.hasSize ||
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) return;
+    final ui.Image picture;
+    try {
+      picture = boundary.toImageSync(pixelRatio: View.of(context).devicePixelRatio);
+    } on Object {
+      return;
+    }
+    setState(() {
+      _snapshot?.dispose();
+      _snapshot = picture;
+    });
+    _fade.forward(from: 0).whenCompleteOrCancel(() {
+      if (!mounted || _snapshot != picture) return;
+      setState(() => _snapshot = null);
+      picture.dispose();
+    });
+  }
+
+  @override
+  void dispose() {
+    appLanguage.removeListener(_languageChanging);
+    _fade.dispose();
+    _snapshot?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = _snapshot;
+    return Stack(alignment: Alignment.topLeft, textDirection: TextDirection.ltr, children: [
+      RepaintBoundary(key: _boundary, child: widget.child),
+      if (snapshot != null)
+        Positioned.fill(
+          child: IgnorePointer(
+            child: FadeTransition(
+              opacity: ReverseAnimation(CurvedAnimation(parent: _fade, curve: Curves.easeInOutCubic)),
+              child: RawImage(image: snapshot, fit: BoxFit.fill),
+            ),
+          ),
+        ),
+    ]);
+  }
 }
