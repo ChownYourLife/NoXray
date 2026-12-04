@@ -201,8 +201,6 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  bool get needsCleanupOnQuit =>
-      status != ConnStatus.disconnected || systemProxyApplied || killSwitchEngaged || _core.isRunning || tunRunning;
 
   // MARK: Startup
 
@@ -1634,11 +1632,25 @@ class AppState extends ChangeNotifier {
 
   // MARK: Quit
 
+  /// Quitting gives the network back: system proxy, TUN, kill switch (even in lockdown mode) and the core
+  /// all go. Never throws and never hangs, so ⌘Q, the tray's Quit and log-out always exit.
   Future<void> prepareForQuit() async {
-    final ks = store.settings.killSwitch;
-    if (needsCleanupOnQuit) await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
+    try {
+      await _teardown(keepKillSwitch: false).timeout(const Duration(seconds: 12));
+    } on Object catch (e) {
+      logs.add('Cleanup before quitting didn\'t finish: ${_message(e)}', LogLevel.error);
+      try {
+        await _stopCore().timeout(const Duration(seconds: 3));
+      } on Object {
+        // Exiting anyway; the next launch cleans up what's left (_cleanUpAfterCrash).
+      }
+    }
     status = ConnStatus.disconnected;
-    await saveNow();
+    try {
+      await saveNow().timeout(const Duration(seconds: 3));
+    } on Object {
+      // The state was saved on every change; losing the last write is better than not quitting.
+    }
   }
 
   @override
