@@ -29,11 +29,23 @@ android {
         versionName = flutter.versionName
     }
 
+    // Releases are signed with NoXray's own key, so a new version installs over the old one. CI passes
+    // it in from repository secrets; without these variables, release builds use the debug key.
+    val keystore = System.getenv("NOXRAY_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("NOXRAY_KEYSTORE_PASSWORD")
+                keyAlias = "noxray"
+                keyPassword = System.getenv("NOXRAY_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
 }

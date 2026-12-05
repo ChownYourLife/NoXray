@@ -64,10 +64,16 @@ jobs:
           flutter-version: 3.50.1
           cache: true
 
-      # shortcut: signed with the debug key (see android/app/build.gradle.kts); add a release keystore before shipping to a store.
+      # Signed with NoXray's release key (android/app/build.gradle.kts), so updates install over old versions.
       - name: Build
         working-directory: app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          NOXRAY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "The ANDROID_KEYSTORE_BASE64 secret is missing." >&2; exit 1; }
+          export NOXRAY_KEYSTORE="$RUNNER_TEMP/release.p12"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$NOXRAY_KEYSTORE"
           flutter pub get
           flutter build apk --release
           mv build/app/outputs/flutter-apk/app-release.apk ../NoXray-android.apk
@@ -93,5 +99,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist/NoXray-windows-x64 && zip -qr ../../NoXray-windows-x64.zip .)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
-            NoXray-windows-x64.zip dist/NoXray-macos/NoXray-macos.zip dist/NoXray-android/NoXray-android.apk
+          files=(NoXray-windows-x64.zip dist/NoXray-macos/NoXray-macos.zip dist/NoXray-android/NoXray-android.apk)
+          # Re-running for a tag that already has a release replaces its files.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes "${files[@]}" ||
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
