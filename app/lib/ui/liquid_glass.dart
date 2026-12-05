@@ -510,16 +510,17 @@ class _GlassPainter extends CustomPainter {
       final ring = shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
+        ..strokeWidth = 1.0
         // Specular: bright toward the light (top), dim on the sides, a second catch at the bottom.
+        // Kept thin and soft: a hairline catch of light, not a drawn outline.
         ..shader = ui.Gradient.linear(
           rect.topLeft,
           rect.bottomRight,
           <Color>[
-            const Color(0xFFFFFFFF).withValues(alpha: 0.9 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.22 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.05 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.16 : 0.45) * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.62 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.16 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.04 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.14 : 0.28) * rim),
           ],
           const <double>[0, 0.32, 0.58, 1],
         );

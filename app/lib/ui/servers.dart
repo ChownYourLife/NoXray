@@ -562,10 +562,8 @@ class _InUse extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-        tr('IN USE'),
-        // Letter spacing breaks up joined Persian letters.
-        style:
-            TextStyle(fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.66), color: NX.blueText),
+        tr('In use'),
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: NX.blueText),
       );
 }
 

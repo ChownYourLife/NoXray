@@ -44,7 +44,7 @@ const faServers = <String, String>{
   "This can't be undone.": 'این کار برگشت‌پذیر نیست.',
   'Delete': 'حذف',
   'Chain': 'زنجیره',
-  'IN USE': 'در حال استفاده',
+  'In use': 'در حال استفاده',
   'Share as QR code': 'اشتراک‌گذاری با کد QR',
   'More': 'بیشتر',
   'Scan it with NoXray or any v2ray app on another device.': 'آن را با NoXray یا هر برنامه v2ray دیگری در دستگاه دیگر اسکن کنید.',

@@ -114,21 +114,23 @@ class _StatusBlock extends StatelessWidget {
     final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = centered ? TextAlign.center : TextAlign.start;
     return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        StatusDot(color),
-        const SizedBox(width: 7),
-        Text(title.toUpperCase(), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: NX.tracking(0.9), color: color)),
-      ]),
-      const SizedBox(height: 8),
       Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
-      if (detail.isNotEmpty) ...[
-        const SizedBox(height: 6),
-        Text(detail,
-            textAlign: textAlign,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
-      ],
+      const SizedBox(height: 6),
+      // The state reads as part of the sentence about the server, not as a label above it.
+      Text.rich(
+        TextSpan(children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(padding: const EdgeInsetsDirectional.only(end: 7), child: StatusDot(color)),
+          ),
+          TextSpan(text: title, style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+          if (detail.isNotEmpty) TextSpan(text: '  ·  $detail'),
+        ]),
+        textAlign: textAlign,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 13, color: NX.secondaryText),
+      ),
       if (state.status == ConnStatus.failed && state.failureMessage != null) ...[
         const SizedBox(height: 8),
         SelectableText(state.failureMessage!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
@@ -299,25 +301,23 @@ class _TrafficCard extends StatelessWidget {
                 _legend(NX.proxyData, tr('Through the proxy')),
                 _legend(NX.directData, tr('Direct')),
               ]),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               if (compact)
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 2.3,
-                  children: tiles,
-                )
+                Column(children: [
+                  Row(children: [Expanded(child: tiles[0]), Expanded(child: tiles[1])]),
+                  const SizedBox(height: 14),
+                  Row(children: [Expanded(child: tiles[2]), Expanded(child: tiles[3])]),
+                ])
               else
-                Row(children: [
-                  for (var i = 0; i < tiles.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 10),
-                    Expanded(child: tiles[i]),
-                  ],
-                ]),
-              const SizedBox(height: 14),
+                IntrinsicHeight(
+                  child: Row(children: [
+                    for (var i = 0; i < tiles.length; i++) ...[
+                      if (i > 0) const VerticalDivider(width: 33, thickness: 1, color: NX.line),
+                      Expanded(child: tiles[i]),
+                    ],
+                  ]),
+                ),
+              const SizedBox(height: 16),
               ShareBar(proxy: proxyTotal, direct: directTotal),
             ]),
           );
@@ -332,6 +332,7 @@ class _TrafficCard extends StatelessWidget {
 }
 
 /// A number with a coloured marker for what it measures; the number itself stays in text colour.
+/// Plain figures on the card, no box of their own.
 class StatTile extends StatelessWidget {
   const StatTile({super.key, required this.title, required this.value, this.marker});
   final String title;
@@ -339,25 +340,22 @@ class StatTile extends StatelessWidget {
   final Color? marker;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: NX.sidebar, borderRadius: BorderRadius.circular(10)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Row(children: [
-            if (marker != null) ...[
-              Container(width: 8, height: 8, decoration: BoxDecoration(color: marker, borderRadius: BorderRadius.circular(2))),
-              const SizedBox(width: 6),
-            ],
-            Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
-          ]),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(value, style: NX.display(20).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-          ),
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          if (marker != null) ...[
+            Container(width: 8, height: 8, decoration: BoxDecoration(color: marker, borderRadius: BorderRadius.circular(2))),
+            const SizedBox(width: 6),
+          ],
+          Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
         ]),
-      );
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(value, style: NX.display(20).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+        ),
+      ]);
 }
 
 /// How this session's bytes split between the proxy and direct routes.

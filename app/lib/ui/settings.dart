@@ -67,7 +67,9 @@ class _Section extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    if (!NX.glass) {
+      return Padding(
         padding: const EdgeInsets.only(bottom: 18),
         child: NxCard(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
@@ -82,6 +84,27 @@ class _Section extends StatelessWidget {
           ]),
         ),
       );
+    }
+    // Liquid Glass: a grouped form. The heading sits above its box, the note under it.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 26),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 4, bottom: 8),
+          child: Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+        ),
+        NxCard(
+          padding: const EdgeInsets.fromLTRB(18, 6, 18, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+        ),
+        if (note != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 4, top: 8, end: 4),
+            child: Text(note!, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
+          ),
+      ]),
+    );
+  }
 }
 
 int? _port(String text) {

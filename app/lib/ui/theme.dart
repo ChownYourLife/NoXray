@@ -236,33 +236,22 @@ ThemeData buildTheme() {
   );
 }
 
-/// The window background for the Liquid Glass build: night navy lit by the logo's blue and orange,
-/// so the floating glass picks up colour as it frosts.
+/// The window background for the Liquid Glass build: night navy, a little lighter toward the top,
+/// so the floating glass has a gradient to bend without a coloured glow behind it.
 class NxBackdrop extends StatelessWidget {
   const NxBackdrop({super.key, required this.child});
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-        color: NX.background,
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(-0.2, -1.5), // not directional: the light spans the top either way
-              radius: 1.6,
-              colors: [Color(0x7A1E6BFF), Color(0x001E6BFF)],
-            ),
-          ),
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: RadialGradient(
-                center: Alignment(1.1, 1.3),
-                radius: 1.2,
-                colors: [Color(0x33FF8A00), Color(0x00FF8A00)],
-              ),
-            ),
-            child: child,
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF1A2440), NX.background, Color(0xFF0D1322)],
+            stops: [0, 0.45, 1],
           ),
         ),
+        child: child,
       );
 }
