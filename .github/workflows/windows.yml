@@ -1,9 +1,11 @@
 # Builds NoXray for Windows (x64) with NoDelay's Xray core and Wintun, and uploads the Release
 # folder as an artifact. Run it from the Actions tab, or let a push to main that touches the app run it.
+# release.yml calls it too.
 name: Windows build
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     branches: [main]
     paths:
