@@ -93,7 +93,7 @@ else
   fi
   git -C "$SRC" remote set-url origin "$REPO"
   if ! git -C "$SRC" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
-    echo "› Fetching NoDelay's Xray core at ${COMMIT:0:7} from $REPO…"
+    echo "› Fetching NoDelay's Xray core at ${COMMIT:0:7} from ${REPO}…"
     git -C "$SRC" fetch -q --depth 1 origin "$COMMIT" || fail "couldn't fetch $COMMIT from $REPO."
   fi
   git -C "$SRC" -c advice.detachedHead=false checkout -q --force "$COMMIT"
@@ -183,7 +183,7 @@ for target in "${TARGETS[@]}"; do
     macos)
       if up_to_date "$dir" xray; then echo "› $target: already built from ${COMMIT:0:7}"; package "$dir"; continue; fi
       [[ "$(uname -s)" == Darwin ]] || fail "the macOS core is built on a Mac (it needs lipo for the universal binary)."
-      echo "› Building the core for $target…"
+      echo "› Building the core for ${target}…"
       mkdir -p "$dir"
       tmp="$(mktemp -d)"
       go_build "$tmp/xray-arm64" darwin arm64
@@ -195,7 +195,7 @@ for target in "${TARGETS[@]}"; do
     windows-x64|windows-arm64)
       if up_to_date "$dir" xray.exe; then echo "› $target: already built from ${COMMIT:0:7}"; package "$dir"; continue; fi
       goarch=amd64; [[ "$target" == windows-arm64 ]] && goarch=arm64
-      echo "› Building the core for $target…"
+      echo "› Building the core for ${target}…"
       mkdir -p "$dir"
       go_build "$dir/xray.exe" windows "$goarch"
       go_build "$dir/wxray.exe" windows "$goarch" "-H windowsgui" # no console window
@@ -203,7 +203,7 @@ for target in "${TARGETS[@]}"; do
     linux-x64|linux-arm64)
       if up_to_date "$dir" xray; then echo "› $target: already built from ${COMMIT:0:7}"; package "$dir"; continue; fi
       goarch=amd64; [[ "$target" == linux-arm64 ]] && goarch=arm64
-      echo "› Building the core for $target…"
+      echo "› Building the core for ${target}…"
       mkdir -p "$dir"
       go_build "$dir/xray" linux "$goarch"
       chmod 755 "$dir/xray"
