@@ -72,12 +72,9 @@ class _LogsPageState extends State<LogsPage> {
         ]),
         const SizedBox(height: 12),
         Expanded(
-          child: Container(
-            decoration: BoxDecoration(
-              color: NX.sidebar,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: NX.line),
-            ),
+          child: NxCard(
+            padding: EdgeInsets.zero,
+            clip: true,
             child: ListenableBuilder(
               listenable: logs,
               builder: (context, _) {

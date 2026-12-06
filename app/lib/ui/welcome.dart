@@ -134,32 +134,49 @@ class _WelcomePageState extends State<WelcomePage> {
         onSubmitted: (_) => _add(state),
         decoration: InputDecoration(
           hintText: 'https://…',
-          fillColor: NX.sidebar,
+          fillColor: NX.glass ? const Color(0x660A1020) : NX.sidebar,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          border: _border(_fieldBorder),
-          enabledBorder: _border(_fieldBorder),
-          focusedBorder: _border(NX.accent),
+          border: _border(NX.glass ? const Color(0x22FFFFFF) : _fieldBorder),
+          enabledBorder: _border(NX.glass ? const Color(0x22FFFFFF) : _fieldBorder),
+          focusedBorder: _border(NX.glass ? NX.blueText.withValues(alpha: 0.75) : NX.accent),
         ),
       ),
     );
-    final addButton = SizedBox(
-      height: 48,
-      child: FilledButton(
-        style: FilledButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-          textStyle: TextStyle(fontFamily: NX.font, fontSize: 15, fontWeight: FontWeight.w600),
-        ),
-        onPressed: () => _add(state),
-        child: Text(tr('Add subscription')),
+    final rawAddButton = FilledButton(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+        textStyle: TextStyle(
+            fontFamily: NX.font, fontFamilyFallback: NX.fontFallback, fontSize: 15, fontWeight: FontWeight.w600),
       ),
+      onPressed: () => _add(state),
+      child: Text(tr('Add subscription')),
     );
+    final addButton = SizedBox(height: 48, child: NX.glass ? GlassPrimary(child: rawAddButton) : rawAddButton);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Row(children: [
         const FoxMark(size: 34),
         const SizedBox(width: 10),
         Text('NoXray', style: NX.display(20, weight: FontWeight.w700)),
         const Spacer(),
+        Tooltip(
+          message: tr('Language'),
+          child: OutlinedButton.icon(
+            onPressed: state.switchLanguage,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              foregroundColor: NX.secondaryText,
+              backgroundColor: NX.glass ? NX.chromeFill : null,
+              side: BorderSide(color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
+            ),
+            icon: const Icon(Icons.translate, size: 15),
+            label: Text(isPersian ? 'EN' : 'فا',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, fontFamilyFallback: NX.fontFallback)),
+          ),
+        ),
+        const SizedBox(width: 4),
         IconButton(
           tooltip: tr('Settings'),
           onPressed: widget.onOpenSettings,
@@ -174,7 +191,8 @@ class _WelcomePageState extends State<WelcomePage> {
       const SizedBox(height: 12),
       Text(
         tr('Let’s get you online.'),
-        style: NX.display(phone ? 34 : 44, weight: FontWeight.w700).copyWith(height: 1.08, letterSpacing: NX.tracking(phone ? -0.68 : -0.88)),
+        style: NX.display(phone ? 34 : 44, weight: FontWeight.w700)
+            .copyWith(height: isPersian ? 1.28 : 1.08, letterSpacing: NX.tracking(phone ? -0.68 : -0.88)),
       ),
       const SizedBox(height: 12),
       Text(
@@ -203,7 +221,7 @@ class _WelcomePageState extends State<WelcomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 12),
               side: const BorderSide(color: NX.control),
               shape: NX.buttonShape,
-              textStyle: TextStyle(fontFamily: NX.font, fontSize: 14, fontWeight: FontWeight.w400),
+              textStyle: TextStyle(fontFamily: NX.font, fontFamilyFallback: NX.fontFallback, fontSize: 14, fontWeight: FontWeight.w400),
             ),
             onPressed: state.importFromClipboard,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -251,14 +269,22 @@ class _RoobiPanel extends StatelessWidget {
   const _RoobiPanel();
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-        color: const Color(0xFFD5D4D9),
-        child: Image.asset(
-          'assets/brand/roobi.jpg',
-          fit: BoxFit.cover,
-          alignment: const Alignment(0, -0.35),
-          semanticLabel: tr('Roobi, the NoDelay mascot, winking and making a peace sign'),
-          errorBuilder: (context, error, stack) => const Center(child: FoxMark(size: 160)),
+  Widget build(BuildContext context) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: BorderDirectional(
+            end: BorderSide(color: NX.glass ? const Color(0x24FFFFFF) : Colors.transparent),
+          ),
+        ),
+        child: ColoredBox(
+          color: const Color(0xFFD5D4D9),
+          child: Image.asset(
+            'assets/brand/roobi.jpg',
+            fit: BoxFit.cover,
+            alignment: const Alignment(0, -0.35),
+            semanticLabel: tr('Roobi, the NoDelay mascot, winking and making a peace sign'),
+            errorBuilder: (context, error, stack) => const Center(child: FoxMark(size: 160)),
+          ),
         ),
       );
 }

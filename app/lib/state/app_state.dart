@@ -484,7 +484,7 @@ class AppState extends ChangeNotifier {
     final inbound = store.settings.inbound;
     for (final port in [inbound.socksPort, inbound.httpPort]) {
       if (await Net.isPortOpen(port)) {
-        throw NxError(tr('Port {0} is already in use by another app. Change it in Settings › Proxy.', [port]));
+        throw NxError(tr('Port {0} is already in use by another app. Change it in Settings › Local proxy.', [port]));
       }
     }
 
@@ -1320,7 +1320,8 @@ class AppState extends ChangeNotifier {
 
   // MARK: Latency
 
-  Future<void> testLatency(List<Target> targets) async {
+  /// [rounds] > 1 is "spam ping": that many requests per target within a second, showing their median.
+  Future<void> testLatency(List<Target> targets, {int rounds = 1}) async {
     final pending = targets.where((t) => !testing.contains(t.id)).toList();
     if (pending.isEmpty) return;
     if (!isDesktop) {
@@ -1341,6 +1342,7 @@ class AppState extends ChangeNotifier {
       launchThroughHelper: Platform.isMacOS && killSwitchEngaged && helperState.isUsable,
       tun: tunRunning ? _tunContext : null,
       log: (message) => logs.add(message, LogLevel.warning),
+      rounds: rounds,
     );
     latencies.addAll(results);
     testing.removeAll(pending.map((t) => t.id));

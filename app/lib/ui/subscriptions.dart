@@ -17,7 +17,9 @@ class SubscriptionsPage extends StatelessWidget {
     return PageBody(children: [
       PageHeader(
         title: tr('Subscriptions'),
-        subtitle: subs.isEmpty ? tr('Server lists from your provider, kept up to date') : tr('{0} subscriptions', [subs.length]),
+        subtitle: subs.isEmpty
+            ? tr('Server lists from your provider, kept up to date')
+            : (subs.length == 1 ? tr('1 subscription') : tr('{0} subscriptions', [subs.length])),
         actions: [
           OutlinedButton.icon(
             onPressed: subs.isEmpty ? null : state.refreshAllSubscriptions,
@@ -94,7 +96,8 @@ class _SubscriptionCard extends StatelessWidget {
           const SizedBox(height: 12),
           if (used != null && total != null && total > 0) _UsageBar(used: used, total: total),
           if (used != null && (total == null || total == 0))
-            Text(tr('{0} used', [Format.bytes(used)]), style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+            Text(tr('{0} used', ['\u2066${Format.bytes(used)}\u2069']),
+                style: const TextStyle(fontSize: 12.5, color: NX.secondaryText, fontFeatures: NX.tabular)),
           if (sub.expiresAt != null) ...[
             const SizedBox(height: 6),
             Text(
@@ -132,7 +135,10 @@ class _SubscriptionCard extends StatelessWidget {
             style: TextButton.styleFrom(foregroundColor: NX.alert),
             onPressed: () async {
               if (await confirm(context,
-                  title: tr('Delete “{0}”?', [sub.name]), message: tr('Its {0} servers are removed too.', [count]))) {
+                  title: tr('Delete “{0}”?', [sub.name]),
+                  message: count == 0
+                      ? tr('No servers are removed.')
+                      : (count == 1 ? tr('Its server is removed too.') : tr('Its {0} servers are removed too.', [count])))) {
                 state.deleteSubscription(sub.id);
               }
             },
@@ -155,22 +161,28 @@ class _UsageBar extends StatelessWidget {
     final high = fraction > 0.9;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ClipRRect(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(NX.glass ? 999 : 4),
         child: LinearProgressIndicator(
           value: fraction,
           minHeight: 8,
-          backgroundColor: NX.control,
+          backgroundColor: NX.glass ? const Color(0x1AFFFFFF) : NX.control,
           color: high ? NX.directData : NX.proxyData,
         ),
       ),
       const SizedBox(height: 6),
-      Text(tr('{0} of {1} used · {2} left', [Format.bytes(used), Format.bytes(total), Format.bytes(total - used < 0 ? 0 : total - used)]),
-          style: TextStyle(fontSize: 12.5, color: high ? NX.orangeText : NX.secondaryText)),
+      Text(
+          tr('{0} of {1} used · {2} left', [
+            '\u2066${Format.bytes(used)}\u2069',
+            '\u2066${Format.bytes(total)}\u2069',
+            '\u2066${Format.bytes(total - used < 0 ? 0 : total - used)}\u2069',
+          ]),
+          style: TextStyle(
+              fontSize: 12.5, color: high ? NX.orangeText : NX.secondaryText, fontFeatures: NX.tabular)),
     ]);
   }
 }
 
-Future<void> showSubscriptionEditor(BuildContext context, ProxySubscription subscription) => showDialog<void>(
+Future<void> showSubscriptionEditor(BuildContext context, ProxySubscription subscription) => showNxDialog<void>(
       context: context,
       builder: (context) => _SubscriptionEditor(subscription: subscription),
     );
@@ -202,8 +214,8 @@ class _SubscriptionEditorState extends State<_SubscriptionEditor> {
             decoration: InputDecoration(labelText: label, hintText: hint),
           ),
         );
-    return AlertDialog(
-      backgroundColor: NX.dialogBackground,
+    return NxGlassDialog(
+      maxWidth: 540,
       title: Text(isNew ? tr('Add subscription') : tr('Edit subscription'), style: NX.display(19)),
       content: SizedBox(
         width: 520,

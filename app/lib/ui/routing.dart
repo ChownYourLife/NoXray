@@ -18,18 +18,21 @@ class RoutingPage extends StatelessWidget {
       PageHeader(
         title: tr('Routing'),
         subtitle: tr('What goes through the proxy, what goes direct'),
-        primary: PopupMenuButton<RoutingRule Function()>(
-          tooltip: tr('Add rule'),
-          onSelected: (make) => showRuleEditor(context, make()),
-          itemBuilder: (context) => _templates(state),
-          child: IgnorePointer(
-            child: FilledButton(
-                onPressed: _noop,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.add_rounded, size: 16),
-                  const SizedBox(width: 6),
-                  Text(tr('Add rule')),
-                ])),
+        primary: Builder(
+          builder: (buttonContext) => FilledButton.icon(
+            onPressed: () async {
+              final box = buttonContext.findRenderObject() as RenderBox?;
+              if (box == null || !box.hasSize) return;
+              final make = await showNxMenu<RoutingRule Function()>(
+                context: buttonContext,
+                anchor: box.localToGlobal(Offset.zero) & box.size,
+                items: _templates(state),
+                minWidth: 250,
+              );
+              if (make != null && context.mounted) showRuleEditor(context, make());
+            },
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: Text(tr('Add rule')),
           ),
         ),
       ),
@@ -82,7 +85,7 @@ class RoutingPage extends StatelessWidget {
       const SizedBox(height: 18),
       Row(children: [
         Expanded(child: SectionLabel(tr('Your rules (first match wins)'))),
-        Text('${rules.length}', style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+        Text('${rules.length}', style: const TextStyle(fontSize: 11, color: NX.tertiaryText, fontFeatures: NX.tabular)),
       ]),
       const SizedBox(height: 8),
       if (rules.isEmpty)
@@ -94,29 +97,33 @@ class RoutingPage extends StatelessWidget {
     ]);
   }
 
-  static void _noop() {}
-
-  static List<PopupMenuEntry<RoutingRule Function()>> _templates(AppState state) {
-    RoutingRule template(String name, RuleOutbound outbound, {List<String> domains = const [], List<String> ips = const []}) =>
+  static List<NxMenuEntry<RoutingRule Function()>> _templates(AppState state) {
+    RoutingRule template(String name, RuleOutbound outbound,
+            {List<String> domains = const [], List<String> ips = const []}) =>
         RoutingRule()
           ..name = name
           ..outbound = outbound
           ..domains = List.of(domains)
           ..ips = List.of(ips);
-    PopupMenuItem<RoutingRule Function()> item(String title, RoutingRule Function() make) => PopupMenuItem(value: make, child: Text(title));
+    NxMenuEntry<RoutingRule Function()> item(String title, IconData icon, RoutingRule Function() make) =>
+        NxMenuAction(value: make, icon: icon, label: title);
     final firstNode = state.store.nodes.firstOrNull;
     return [
-      item(tr('Empty rule'), () => template(tr('New rule'), RuleOutbound.direct)),
-      const PopupMenuDivider(),
-      item(tr('Send domains through the proxy'), () => template(tr('Always proxy'), RuleOutbound.proxy, domains: ['example.com'])),
-      item(tr('Send domains directly'), () => template(tr('Always direct'), RuleOutbound.direct, domains: ['example.com'])),
-      item(tr('Block domains'), () => template(tr('Block'), RuleOutbound.block, domains: ['example.com'])),
-      const PopupMenuDivider(),
-      item(tr('Telegram through the proxy'),
+      item(tr('Empty rule'), Icons.add_circle_outline_rounded, () => template(tr('New rule'), RuleOutbound.direct)),
+      const NxMenuDivider(),
+      item(tr('Send domains through the proxy'), Icons.shield_outlined,
+          () => template(tr('Always proxy'), RuleOutbound.proxy, domains: ['example.com'])),
+      item(tr('Send domains directly'), Icons.arrow_outward_rounded,
+          () => template(tr('Always direct'), RuleOutbound.direct, domains: ['example.com'])),
+      item(tr('Block domains'), Icons.block_rounded,
+          () => template(tr('Block'), RuleOutbound.block, domains: ['example.com'])),
+      const NxMenuDivider(),
+      item(tr('Telegram through the proxy'), Icons.telegram,
           () => template('Telegram', RuleOutbound.proxy, domains: ['geosite:telegram'], ips: ['geoip:telegram'])),
-      item(tr('BitTorrent directly'), () => template('BitTorrent', RuleOutbound.direct)..protocols = ['bittorrent']),
+      item(tr('BitTorrent directly'), Icons.download_rounded,
+          () => template('BitTorrent', RuleOutbound.direct)..protocols = ['bittorrent']),
       if (firstNode != null)
-        item(tr('Route sites through a specific server…'),
+        item(tr('Route sites through a specific server…'), Icons.dns_outlined,
             () => template(tr('Via server'), RuleOutbound.node(firstNode.id), domains: ['example.com'])),
     ];
   }
@@ -141,20 +148,26 @@ class _RuleRow extends StatelessWidget {
       if (rule.processes.isNotEmpty) rule.processes.length == 1 ? tr('{0} app', [1]) : tr('{0} apps', [rule.processes.length]),
     ];
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: NX.card,
-        borderRadius: BorderRadius.circular(10),
+        color: NX.glass ? const Color(0x9E161F33) : NX.card,
+        borderRadius: BorderRadius.circular(NX.glass ? 14 : 10),
         child: InkWell(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(NX.glass ? 14 : 10),
           onTap: () => showRuleEditor(context, rule.copy()),
           child: Container(
-            padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: NX.line)),
+            padding: const EdgeInsets.fromLTRB(8, 7, 6, 7),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(NX.glass ? 14 : 10),
+              border: Border.all(color: NX.glass ? const Color(0x18FFFFFF) : NX.line),
+            ),
             child: Row(children: [
-              nxSwitch(
-                value: rule.enabled,
-                onChanged: (v) => state.mutate((_) => rule.enabled = v),
+              Transform.scale(
+                scale: 0.88,
+                child: nxSwitch(
+                  value: rule.enabled,
+                  onChanged: (v) => state.mutate((_) => rule.enabled = v),
+                ),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -203,7 +216,7 @@ class _RuleRow extends StatelessWidget {
     };
 
 Future<void> showRuleEditor(BuildContext context, RoutingRule rule) =>
-    showDialog<void>(context: context, builder: (context) => _RuleEditor(rule: rule));
+    showNxDialog<void>(context: context, builder: (context) => _RuleEditor(rule: rule));
 
 class _RuleEditor extends StatefulWidget {
   const _RuleEditor({required this.rule});
@@ -242,8 +255,8 @@ class _RuleEditorState extends State<_RuleEditor> {
           ),
         );
     const protocols = ['http', 'tls', 'quic', 'bittorrent'];
-    return AlertDialog(
-      backgroundColor: NX.dialogBackground,
+    return NxGlassDialog(
+      maxWidth: 600,
       title: Text(isNew ? tr('New rule') : tr('Edit rule'), style: NX.display(19)),
       content: SizedBox(
         width: 560,

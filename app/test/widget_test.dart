@@ -7,8 +7,15 @@ import 'package:noxray/core/models.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/subscription.dart';
 import 'package:noxray/core/util.dart';
+import 'package:noxray/platform/engine.dart';
 
 void main() {
+  test('spam ping shows the median of the answered pings', () {
+    final ok = LatencyResult.success, fail = LatencyResult.failure;
+    expect(LatencyTester.median([ok(90), fail('Timeout'), ok(30), ok(300), ok(50)]).milliseconds, 90);
+    expect(LatencyTester.median([fail('Timeout'), fail('Failed')]).error, 'Timeout');
+  });
+
   group('share links', () {
     test('VLESS REALITY', () {
       final node = ProxyLink.parse(

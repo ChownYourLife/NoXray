@@ -370,7 +370,7 @@ class GlassSurface extends StatelessWidget {
     late Color ink;
     if (tint != null) {
       base = tint!;
-      alpha = 0.8 + 0.15 * env.intensity;
+      alpha = 0.64 + 0.24 * env.intensity;
       sigma = style.blurSigma;
       ink = const Color(0xFFFFFFFF);
     } else if (variant == GlassVariant.clear) {
@@ -421,7 +421,7 @@ class GlassSurface extends StatelessWidget {
           ),
           cornerRadius: _cornerRadius(shape),
           // Lensing fades out under Reduce Transparency, like the system's.
-          depth: env.reduceTransparency ? 0 : (large ? 16.0 : 12.0) * m,
+          depth: env.reduceTransparency ? 0 : (large ? 20.0 : 14.0) * m,
           devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
           child: CustomPaint(
             painter: _GlassPainter(
@@ -493,7 +493,7 @@ class _GlassPainter extends CustomPainter {
         Rect.fromLTWH(0, 0, size.width, sheenHeight),
         Paint()
           ..shader = ui.Gradient.linear(Offset.zero, Offset(0, sheenHeight), <Color>[
-            const Color(0xFFFFFFFF).withValues(alpha: 0.10 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.13 * rim),
             const Color(0x00FFFFFF),
           ]),
       );
@@ -503,7 +503,7 @@ class _GlassPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = large ? 10 : 6
-          ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.035 * rim)
+          ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.055 * rim)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
       );
       canvas.restore();
@@ -517,10 +517,10 @@ class _GlassPainter extends CustomPainter {
           rect.topLeft,
           rect.bottomRight,
           <Color>[
-            const Color(0xFFFFFFFF).withValues(alpha: 0.62 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.16 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.04 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.14 : 0.28) * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.70 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.18 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: 0.05 * rim),
+            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.20 : 0.34) * rim),
           ],
           const <double>[0, 0.32, 0.58, 1],
         );
@@ -817,6 +817,31 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
   Widget build(BuildContext context) {
     final animation = Listenable.merge(
         [_press.controller, _glow.controller, _tx.controller, _ty.controller, _sx.controller, _sy.controller]);
+    final interactive = Listener(
+      onPointerDown: _onDown,
+      onPointerMove: _onMove,
+      onPointerUp: _onUp,
+      onPointerCancel: _onUp,
+      child: GestureDetector(
+        behavior: widget.onTap != null ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+        onTap: widget.enabled ? widget.onTap : null,
+        child: AnimatedBuilder(
+          animation: animation,
+          builder: (context, _) {
+            final s = 1 + _press.value * _growth;
+            return Transform.translate(
+              offset: Offset(_tx.value, _ty.value),
+              child: Transform.scale(
+                scaleX: s * _sx.value,
+                scaleY: s * _sy.value,
+                child: widget.builder(context, _glow.value.clamp(0.0, 1.0), _glowCenter),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    if (widget.onTap == null) return interactive;
     return Semantics(
       button: true,
       enabled: widget.enabled,
@@ -830,30 +855,7 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
             return null;
           }),
         },
-        child: Listener(
-          onPointerDown: _onDown,
-          onPointerMove: _onMove,
-          onPointerUp: _onUp,
-          onPointerCancel: _onUp,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.enabled ? widget.onTap : null,
-            child: AnimatedBuilder(
-              animation: animation,
-              builder: (context, _) {
-                final s = 1 + _press.value * _growth;
-                return Transform.translate(
-                  offset: Offset(_tx.value, _ty.value),
-                  child: Transform.scale(
-                    scaleX: s * _sx.value,
-                    scaleY: s * _sy.value,
-                    child: widget.builder(context, _glow.value.clamp(0.0, 1.0), _glowCenter),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
+        child: interactive,
       ),
     );
   }
@@ -1024,8 +1026,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
     final moveDuration = reduce ? const Duration(milliseconds: 180) : SpringCurve.bouncy.settlingDuration;
     final lift = reduce ? Curves.easeOut : SpringCurve.press;
     final liftDuration = reduce ? const Duration(milliseconds: 180) : SpringCurve.press.settlingDuration;
-    const w = 64.0, h = 28.0;
-    final thumbW = _pressed ? 46.0 : 38.0, thumbH = _pressed ? 38.0 : 24.0;
+    const w = 52.0, h = 28.0;
+    final thumbW = _pressed ? 38.0 : 30.0, thumbH = _pressed ? 34.0 : 24.0;
     final left = widget.value ? w - thumbW - 2 : 2.0;
     final enabled = widget.onChanged != null;
     final active = widget.activeColor ?? const Color(0xFF34C759);
@@ -1034,51 +1036,54 @@ class _GlassSwitchState extends State<GlassSwitch> {
       toggled: widget.value,
       enabled: enabled,
       label: widget.semanticLabel,
-      child: GestureDetector(
-        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-        onTapCancel: () => setState(() => _pressed = false),
-        onTapUp: enabled
-            ? (_) {
-                setState(() => _pressed = false);
-                widget.onChanged!(!widget.value);
-              }
-            : null,
-        child: SizedBox(
-          width: w,
-          height: h,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                decoration: ShapeDecoration(
-                  shape: const StadiumBorder(),
-                  color: widget.value ? active : const Color(0x38787880),
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        child: GestureDetector(
+          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+          onTapCancel: () => setState(() => _pressed = false),
+          onTapUp: enabled
+              ? (_) {
+                  setState(() => _pressed = false);
+                  widget.onChanged!(!widget.value);
+                }
+              : null,
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  decoration: ShapeDecoration(
+                    shape: const StadiumBorder(side: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
+                    color: widget.value ? active : const Color(0x26FFFFFF),
+                  ),
                 ),
-              ),
-              AnimatedPositioned(
-                duration: _pressed ? liftDuration : moveDuration,
-                curve: _pressed ? lift : move,
-                left: left,
-                top: (h - thumbH) / 2,
-                width: thumbW,
-                height: thumbH,
-                child: Stack(fit: StackFit.expand, children: [
-                  GlassSurface(variant: GlassVariant.clear, materialize: _pressed ? 1 : 0),
-                  AnimatedOpacity(
-                    opacity: _pressed ? 0 : 1,
-                    duration: const Duration(milliseconds: 140),
-                    child: const DecoratedBox(
-                      decoration: ShapeDecoration(
-                        shape: StadiumBorder(),
-                        color: Color(0xFFFFFFFF),
-                        shadows: [BoxShadow(color: Color(0x2E000000), blurRadius: 6, offset: Offset(0, 2))],
+                AnimatedPositioned(
+                  duration: _pressed ? liftDuration : moveDuration,
+                  curve: _pressed ? lift : move,
+                  left: left,
+                  top: (h - thumbH) / 2,
+                  width: thumbW,
+                  height: thumbH,
+                  child: Stack(fit: StackFit.expand, children: [
+                    GlassSurface(variant: GlassVariant.clear, materialize: _pressed ? 1 : 0),
+                    AnimatedOpacity(
+                      opacity: _pressed ? 0 : 1,
+                      duration: const Duration(milliseconds: 140),
+                      child: const DecoratedBox(
+                        decoration: ShapeDecoration(
+                          shape: StadiumBorder(),
+                          color: Color(0xFFFFFFFF),
+                          shadows: [BoxShadow(color: Color(0x2E000000), blurRadius: 6, offset: Offset(0, 2))],
+                        ),
                       ),
                     ),
-                  ),
-                ]),
-              ),
-            ],
+                  ]),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1221,8 +1226,20 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
                   child: Stack(fit: StackFit.expand, children: [
                     DecoratedBox(
                       decoration: ShapeDecoration(
-                        shape: const StadiumBorder(),
-                        color: ink.withValues(alpha: 0.08 * (1 - _lift.value.clamp(0.0, 1.0))),
+                        shape: StadiumBorder(
+                          side: BorderSide(
+                            color: ink.withValues(alpha: 0.22 * (1 - _lift.value.clamp(0.0, 1.0))),
+                            width: 0.8,
+                          ),
+                        ),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            ink.withValues(alpha: 0.16 * (1 - _lift.value.clamp(0.0, 1.0))),
+                            ink.withValues(alpha: 0.06 * (1 - _lift.value.clamp(0.0, 1.0))),
+                          ],
+                        ),
                       ),
                     ),
                     if (_lift.value > 0.01)

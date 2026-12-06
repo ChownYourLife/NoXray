@@ -85,7 +85,7 @@ class _ChainCard extends StatelessWidget {
 }
 
 Future<void> showChainEditor(BuildContext context, ProxyChain chain) =>
-    showDialog<void>(context: context, builder: (context) => _ChainEditor(chain: chain));
+    showNxDialog<void>(context: context, builder: (context) => _ChainEditor(chain: chain));
 
 class _ChainEditor extends StatefulWidget {
   const _ChainEditor({required this.chain});
@@ -108,8 +108,8 @@ class _ChainEditorState extends State<_ChainEditor> {
   Widget build(BuildContext context) {
     final state = AppScope.read(context);
     final isNew = state.store.chain(chain.id) == null;
-    return AlertDialog(
-      backgroundColor: NX.dialogBackground,
+    return NxGlassDialog(
+      maxWidth: 560,
       title: Text(isNew ? tr('New chain') : tr('Edit chain'), style: NX.display(19)),
       content: SizedBox(
         width: 520,
@@ -136,7 +136,8 @@ class _ChainEditorState extends State<_ChainEditor> {
                   padding: const EdgeInsetsDirectional.only(start: 12),
                   decoration: BoxDecoration(color: NX.background, borderRadius: BorderRadius.circular(8)),
                   child: Row(children: [
-                    Text('${index + 1}', style: const TextStyle(color: NX.tertiaryText, fontSize: 12)),
+                    Text('${index + 1}',
+                        style: const TextStyle(color: NX.tertiaryText, fontSize: 12, fontFeatures: NX.tabular)),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(state.store.node(id)?.displayName ?? tr('Deleted server'),
@@ -201,8 +202,8 @@ class _ServerPickerState extends State<_ServerPicker> {
         .where((n) => n.proto != ProxyProtocol.custom || n.customJSON.isNotEmpty)
         .where((n) => query.isEmpty || n.displayName.toLowerCase().contains(query))
         .toList();
-    return AlertDialog(
-      backgroundColor: NX.dialogBackground,
+    return NxGlassDialog(
+      maxWidth: 500,
       title: Text(tr('Choose a server'), style: NX.display(18)),
       content: SizedBox(
         width: 460,

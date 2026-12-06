@@ -49,9 +49,9 @@ class MacHelper {
     if (!result.ok) {
       final message = result.output;
       if (message.contains('password is required')) {
-        throw NxError('The NoXray helper isn\'t authorized. Reinstall it in Settings › Kill switch.');
+        throw NxError(tr("The NoXray helper isn't authorized. Reinstall it in Settings › Kill switch."));
       }
-      throw NxError(message.isEmpty ? 'The NoXray helper failed (code ${result.code}).' : message);
+      throw NxError(message.isEmpty ? tr('The NoXray helper failed (code {0}).', [result.code]) : message);
     }
     return result.stdout;
   }

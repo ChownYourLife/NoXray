@@ -2,8 +2,15 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/models.dart';
 import 'package:noxray/l10n/fa.dart';
+import 'package:noxray/l10n/fa_routing.dart';
+import 'package:noxray/l10n/fa_servers.dart';
+import 'package:noxray/l10n/fa_settings.dart';
+import 'package:noxray/l10n/fa_state.dart';
 import 'package:noxray/l10n/l10n.dart';
+import 'package:noxray/state/log_store.dart';
+import 'package:noxray/ui/shell.dart';
 
 String _unescape(String s) => s.replaceAllMapped(RegExp(r'\\(.)'), (m) => switch (m[1]!) {
       'n' => '\n',
@@ -41,5 +48,41 @@ void main() {
     }
     expect(missing, isEmpty, reason: 'Add these to lib/l10n/fa_*.dart');
     expect(mismatched, isEmpty, reason: 'Placeholders differ');
+  });
+
+  test('fa_*.dart files have no duplicate keys', () {
+    final seen = <String, String>{};
+    final duplicates = <String>[];
+    final maps = {
+      'fa_settings.dart': faSettings,
+      'fa_servers.dart': faServers,
+      'fa_routing.dart': faRouting,
+      'fa_state.dart': faState,
+    };
+    for (final entry in maps.entries) {
+      for (final key in entry.value.keys) {
+        final prev = seen[key];
+        if (prev != null) duplicates.add('$key ($prev & ${entry.key})');
+        seen[key] = entry.key;
+      }
+    }
+    expect(duplicates, isEmpty);
+  });
+
+  test('dynamic enum and latency error keys have Persian translations', () {
+    final dynamicKeys = <String>[
+      for (final m in RoutingMode.values) m.title,
+      for (final c in CaptureMode.values) c.title,
+      for (final g in GeoSource.values) g.title,
+      for (final l in LogLevel.values) l.title,
+      for (final s in Section.values) s.name[0].toUpperCase() + s.name.substring(1),
+      'Timeout',
+      'Failed',
+      'No free local ports',
+      'Test core failed to start',
+      "Couldn't start Xray",
+    ];
+    final missing = [for (final k in dynamicKeys) if (!faStrings.containsKey(k)) k];
+    expect(missing, isEmpty);
   });
 }

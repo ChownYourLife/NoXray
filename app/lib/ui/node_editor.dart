@@ -9,17 +9,15 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Opens the editor for [node] (a working copy; nothing changes until Save).
-Future<void> showNodeEditor(BuildContext context, Node node) => showDialog<void>(
+Future<void> showNodeEditor(BuildContext context, Node node) => showNxDialog<void>(
       context: context,
       builder: (context) => isCompact(context)
           ? Dialog.fullscreen(backgroundColor: NX.background, child: NodeEditor(node: node))
-          : Dialog(
-              backgroundColor: NX.dialogBackground,
+          : NxGlassDialog(
               insetPadding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760),
-                child: NodeEditor(node: node),
-              ),
+              maxWidth: 680,
+              maxHeight: 760,
+              child: NodeEditor(node: node),
             ),
     );
 
@@ -131,7 +129,7 @@ class _NodeEditorState extends State<NodeEditor> {
         padding: const EdgeInsets.only(bottom: 6),
         child: Row(children: [
           Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: NX.secondaryText))),
-          Switch(value: value, onChanged: (v) => setState(() => onChanged(v))),
+          nxSwitch(value: value, onChanged: (v) => setState(() => onChanged(v))),
         ]),
       );
 
@@ -140,14 +138,14 @@ class _NodeEditorState extends State<NodeEditor> {
         child: SectionLabel(title),
       );
 
-  List<(String, String)> _plain(List<String> values) => [for (final v in values) (v, v.isEmpty ? 'none' : v)];
+  List<(String, String)> _plain(List<String> values) => [for (final v in values) (v, v.isEmpty ? tr('None') : v)];
 
   List<Widget> _credentials() {
     switch (node.proto) {
       case ProxyProtocol.vless:
         return [
           _text(tr('User ID (UUID)'), node.uuid, (v) => node.uuid = v.trim(), mono: true),
-          _choice('Flow', node.flow, _plain(['', 'xtls-rprx-vision', 'xtls-rprx-vision-udp443']), (v) => node.flow = v),
+          _choice(tr('Flow'), node.flow, _plain(['', 'xtls-rprx-vision', 'xtls-rprx-vision-udp443']), (v) => node.flow = v),
           _text(tr('Encryption'), node.encryption, (v) => node.encryption = v.trim(), hint: 'none'),
         ];
       case ProxyProtocol.vmess:
@@ -180,7 +178,7 @@ class _NodeEditorState extends State<NodeEditor> {
           _text(tr('Password (auth)'), node.password, (v) => node.password = v),
           _text('SNI', node.tls.sni, (v) => node.tls.sni = v.trim()),
           _text('ALPN', node.tls.alpn, (v) => node.tls.alpn = v.trim(), hint: 'h3'),
-          _choice(tr('Obfuscation'), h.obfsType, const [('', 'none'), ('salamander', 'salamander')], (v) => h.obfsType = v),
+          _choice(tr('Obfuscation'), h.obfsType, [('', tr('None')), ('salamander', 'salamander')], (v) => h.obfsType = v),
           if (h.obfsType == 'salamander') _text(tr('Obfuscation password'), h.obfsPassword, (v) => h.obfsPassword = v),
           _text(tr('Port hopping'), h.hopPorts, (v) => h.hopPorts = v.trim(), hint: '20000-50000'),
           _int(tr('Hop interval (s)'), h.hopInterval, (v) => h.hopInterval = v, hint: '30'),
@@ -215,7 +213,7 @@ class _NodeEditorState extends State<NodeEditor> {
           const [('tcp', 'RAW (tcp)'), ('ws', 'WebSocket'), ('grpc', 'gRPC'), ('httpupgrade', 'HTTPUpgrade'), ('xhttp', 'XHTTP'), ('kcp', 'mKCP')],
           (v) => t.network = v),
       if (network == 'tcp')
-        _choice(tr('Header'), t.headerType, const [('none', 'none'), ('http', 'HTTP')], (v) => t.headerType = v),
+        _choice(tr('Header'), t.headerType, [('none', tr('None')), ('http', 'HTTP')], (v) => t.headerType = v),
       if (network == 'kcp')
         _choice(tr('Header'), t.headerType, _plain(['none', 'srtp', 'utp', 'wechat-video', 'dtls', 'wireguard', 'dns']),
             (v) => t.headerType = v),
@@ -229,7 +227,7 @@ class _NodeEditorState extends State<NodeEditor> {
         _switch(tr('Multi mode'), t.grpcMultiMode, (v) => t.grpcMultiMode = v),
       ],
       if (network == 'xhttp') ...[
-        _choice(tr('Mode'), t.xhttpMode, const [('', 'auto'), ('packet-up', 'packet-up'), ('stream-up', 'stream-up'), ('stream-one', 'stream-one')],
+        _choice(tr('Mode'), t.xhttpMode, [('', tr('Auto')), ('packet-up', 'packet-up'), ('stream-up', 'stream-up'), ('stream-one', 'stream-one')],
             (v) => t.xhttpMode = v),
         _text(tr('Extra (JSON)'), t.xhttpExtra, (v) => t.xhttpExtra = v, maxLines: 6, mono: true),
       ],
@@ -246,7 +244,7 @@ class _NodeEditorState extends State<NodeEditor> {
     final fingerprints = _plain(['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized']);
     return [
       _section(tr('Security')),
-      _choice(tr('Security'), s.security, const [('none', 'none'), ('tls', 'TLS'), ('reality', 'REALITY')], (v) => s.security = v),
+      _choice(tr('Security'), s.security, [('none', tr('None')), ('tls', 'TLS'), ('reality', 'REALITY')], (v) => s.security = v),
       if (s.security == 'tls' || s.security == 'reality') ...[
         _text(tr('SNI (server name)'), s.sni, (v) => s.sni = v.trim()),
         _choice(tr('Fingerprint'), s.fingerprint.isEmpty ? 'chrome' : s.fingerprint, fingerprints, (v) => s.fingerprint = v),
@@ -310,7 +308,11 @@ class _NodeEditorState extends State<NodeEditor> {
             ]),
             _section(tr('Server')),
             _text(tr('Name'), node.name, (v) => node.name = v, ltr: false),
-            _choice(tr('Protocol'), node.proto, [for (final p in ProxyProtocol.values) (p, p.displayName)], (v) => node.proto = v),
+            _choice(
+                tr('Protocol'),
+                node.proto,
+                [for (final p in ProxyProtocol.values) (p, p == ProxyProtocol.custom ? tr('Custom') : p.displayName)],
+                (v) => node.proto = v),
             if (node.proto != ProxyProtocol.custom)
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(flex: 3, child: _text(tr('Address'), node.address, (v) => node.address = v.trim())),

@@ -145,7 +145,12 @@ class _StatusBlock extends StatelessWidget {
           if (state.isConnected && state.connectedSince != null)
             _Elapsed(since: state.connectedSince!)
           else if (!state.isOn)
-            Text(target == null ? tr('Add a server to get started') : tr('Click the fox to connect'),
+            Text(
+                target == null
+                    ? tr('Add a server to get started')
+                    : ((Platform.isAndroid || Platform.isIOS)
+                        ? tr('Tap the fox to connect')
+                        : tr('Click the fox to connect')),
                 style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
           if (target != null) ...[
             LatencyBadge(result: state.latencies[target.id], testing: state.testing.contains(target.id)),
@@ -169,8 +174,8 @@ class _Elapsed extends StatelessWidget {
   Widget build(BuildContext context) => StreamBuilder<int>(
         stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
         builder: (context, _) => Text(
-          tr('Connected for {0}', [Format.duration(DateTime.now().difference(since))]),
-          style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: [FontFeature.tabularFigures()]),
+          tr('Connected for {0}', ['\u2066${Format.duration(DateTime.now().difference(since))}\u2069']),
+          style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: NX.tabular),
         ),
       );
 }
@@ -218,7 +223,7 @@ class _RoutingCard extends StatelessWidget {
     };
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr('Routing'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        Text(tr('Routing'), style: NX.cardTitle()),
         const SizedBox(height: 12),
         SegmentedChoice<RoutingMode>(
           value: routing.mode,
@@ -261,7 +266,7 @@ class _KillSwitchCard extends StatelessWidget {
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(tr('Kill switch'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+          Expanded(child: Text(tr('Kill switch'), style: NX.cardTitle())),
           nxSwitch(value: ks.enabled, onChanged: state.supportsKillSwitch ? state.setKillSwitch : null),
         ]),
         const SizedBox(height: 6),
@@ -297,7 +302,7 @@ class _TrafficCard extends StatelessWidget {
           return NxCard(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Text(tr('Traffic'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                Text(tr('Traffic'), style: NX.cardTitle()),
                 _legend(NX.proxyData, tr('Through the proxy')),
                 _legend(NX.directData, tr('Direct')),
               ]),
@@ -312,7 +317,8 @@ class _TrafficCard extends StatelessWidget {
                 IntrinsicHeight(
                   child: Row(children: [
                     for (var i = 0; i < tiles.length; i++) ...[
-                      if (i > 0) const VerticalDivider(width: 33, thickness: 1, color: NX.line),
+                      if (i > 0)
+                        VerticalDivider(width: 33, thickness: 1, color: NX.glass ? const Color(0x16FFFFFF) : NX.line),
                       Expanded(child: tiles[i]),
                     ],
                   ]),
@@ -353,7 +359,11 @@ class StatTile extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: AlignmentDirectional.centerStart,
-          child: Text(value, style: NX.display(20).copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+          child: Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: NX.display(20).copyWith(fontFeatures: NX.tabular),
+          ),
         ),
       ]);
 }
@@ -372,15 +382,35 @@ class ShareBar extends StatelessWidget {
       label: total > 0 ? tr('{0} percent through the proxy', [percent]) : tr('No traffic yet this session'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(NX.glass ? 999 : 4),
           child: SizedBox(
             height: 10,
             child: total == 0
-                ? Container(color: NX.control)
+                ? Container(color: NX.glass ? const Color(0x1AFFFFFF) : NX.control)
                 : Row(children: [
-                    if (proxy > 0) Expanded(flex: proxy, child: Container(color: NX.proxyData)),
+                    if (proxy > 0)
+                      Expanded(
+                        flex: proxy,
+                        child: Container(
+                          decoration: NX.glass
+                              ? const BoxDecoration(
+                                  gradient: LinearGradient(colors: [Color(0xFF2874FF), Color(0xFF5390FF)]),
+                                )
+                              : const BoxDecoration(color: NX.proxyData),
+                        ),
+                      ),
                     if (proxy > 0 && direct > 0) const SizedBox(width: 2),
-                    if (direct > 0) Expanded(flex: direct, child: Container(color: NX.directData)),
+                    if (direct > 0)
+                      Expanded(
+                        flex: direct,
+                        child: Container(
+                          decoration: NX.glass
+                              ? const BoxDecoration(
+                                  gradient: LinearGradient(colors: [Color(0xFFE87A00), Color(0xFFFF9B38)]),
+                                )
+                              : const BoxDecoration(color: NX.directData),
+                        ),
+                      ),
                   ]),
           ),
         ),
@@ -437,7 +467,7 @@ class _LeakTestCard extends StatelessWidget {
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(tr('Leak test'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+          Expanded(child: Text(tr('Leak test'), style: NX.cardTitle())),
           OutlinedButton.icon(
             onPressed: state.leakTesting ? null : state.runLeakTest,
             icon: state.leakTesting
@@ -457,6 +487,7 @@ class _LeakTestCard extends StatelessWidget {
             label: tr('IP'),
             value: [_flag(r.countryCode), r.ip, r.country, r.provider].where((s) => s.isNotEmpty).join(' · '),
             color: r.ipInIran ? NX.alert : null,
+            ltr: true,
           ),
           if (r.ipInIran)
             _LeakRow(label: '', value: tr("This is an Iranian IP: your traffic isn't going through the proxy."), color: NX.alert),
@@ -465,18 +496,20 @@ class _LeakTestCard extends StatelessWidget {
             value: score == null
                 ? tr('Not enough data to score')
                 : [
-                    '$score/100 · ${r.score.grade}',
+                    '\u2066$score/100 · ${r.score.grade}\u2069',
                     if (r.ipType != null && r.ipType!.isNotEmpty) _type(r.ipType!),
                     tr('{0} of {1} sources checked', [r.score.checked, IpScore.sourceCount]),
                   ].join(' · '),
             color: scoreColor,
+            tabular: true,
           ),
           for (final (factor, points) in r.score.factors)
             _LeakRow(
               label: '',
-              value: '${points > 0 ? '+' : ''}$points  ${_factor(factor, r.score, r.countryCode)}',
+              value: '\u2066${points > 0 ? '+' : ''}$points\u2069  ${_factor(factor, r.score, r.countryCode)}',
               color: points > 0 ? NX.blueText : NX.orangeText,
               small: true,
+              tabular: true,
             ),
           _LeakRow(
             label: tr('DNS'),
@@ -484,7 +517,9 @@ class _LeakTestCard extends StatelessWidget {
                 ? tr('No DNS servers answered')
                 : r.dnsLeak
                     ? tr('Leaking: an Iranian DNS server answered')
-                    : tr('No leak: none of the {0} DNS servers is in Iran', [r.dnsServers.length]),
+                    : r.dnsServers.length == 1
+                        ? tr("No leak: your DNS server isn't in Iran")
+                        : tr('No leak: none of the {0} DNS servers are in Iran', [r.dnsServers.length]),
             color: r.dnsServers.isEmpty ? NX.orangeText : (r.dnsLeak ? NX.alert : NX.blueText),
           ),
           for (final dns in r.dnsServers)
@@ -492,6 +527,7 @@ class _LeakTestCard extends StatelessWidget {
               label: '',
               value: [_flag(dns.countryCode), dns.ip, dns.country, dns.asn].where((s) => s.isNotEmpty).join(' · '),
               small: true,
+              ltr: true,
             ),
           const SizedBox(height: 6),
           Row(children: [
@@ -514,11 +550,13 @@ class _LeakTestCard extends StatelessWidget {
 }
 
 class _LeakRow extends StatelessWidget {
-  const _LeakRow({required this.label, required this.value, this.color, this.small = false});
+  const _LeakRow({required this.label, required this.value, this.color, this.small = false, this.ltr = false, this.tabular = false});
   final String label;
   final String value;
   final Color? color;
   final bool small;
+  final bool ltr;
+  final bool tabular;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -527,7 +565,12 @@ class _LeakRow extends StatelessWidget {
           SizedBox(width: 80, child: Text(label, style: const TextStyle(fontSize: 12, color: NX.tertiaryText))),
           Expanded(
             child: SelectableText(value,
-                style: TextStyle(fontSize: small ? 11.5 : 12.5, color: color ?? (small ? NX.tertiaryText : NX.text))),
+                textDirection: ltr ? TextDirection.ltr : null,
+                style: TextStyle(
+                  fontSize: small ? 11.5 : 12.5,
+                  color: color ?? (small ? NX.tertiaryText : NX.text),
+                  fontFeatures: tabular ? NX.tabular : null,
+                )),
           ),
         ]),
       );
@@ -545,7 +588,7 @@ class _EndpointsCard extends StatelessWidget {
         'all_proxy=socks5://127.0.0.1:${inbound.socksPort}';
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr('Local proxy'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+        Text(tr('Local proxy'), style: NX.cardTitle()),
         const SizedBox(height: 8),
         _EndpointRow(title: 'SOCKS5', value: '$host:${inbound.socksPort}'),
         _EndpointRow(title: 'HTTP', value: '$host:${inbound.httpPort}'),
@@ -603,7 +646,7 @@ class _WarningsCard extends StatelessWidget {
         Row(children: [
           const Icon(Icons.warning_amber_rounded, size: 18, color: NX.orangeText),
           const SizedBox(width: 8),
-          Text(tr('Notes from the last start'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: NX.orangeText)),
+          Text(tr('Notes from the last start'), style: NX.cardTitle(color: NX.orangeText)),
         ]),
         const SizedBox(height: 8),
         for (final warning in state.warnings)

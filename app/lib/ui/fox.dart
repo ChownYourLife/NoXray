@@ -1,9 +1,11 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
 import '../state/app_state.dart';
+import 'liquid_glass.dart';
 import 'theme.dart';
 
 /// The NoDelay fox, traced from the logo: polygons normalised to the mark's bounding box
@@ -139,7 +141,44 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
     final connected = widget.status == ConnStatus.connected;
     final on = connected || widget.status == ConnStatus.connecting;
     final label = on ? tr('Disconnect') : tr('Connect');
-    final markTint = connected ? null : NX.text.withValues(alpha: _busy ? 0.7 : (_hover ? 0.5 : 0.3));
+    final markTint = connected ? null : NX.text.withValues(alpha: _busy ? 0.72 : (_hover ? 0.56 : 0.34));
+    final ring = AnimatedBuilder(
+      animation: _spin,
+      builder: (context, child) => CustomPaint(
+        painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover, glass: NX.glass),
+        child: child,
+      ),
+      child: Center(child: FoxMark(size: widget.size * 0.56, tint: markTint)),
+    );
+
+    if (NX.glass) {
+      return Tooltip(
+        message: label,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: GlassInteractive(
+            enabled: !_busy,
+            onTap: widget.onPressed,
+            scale: 0.045,
+            semanticLabel: label,
+            builder: (context, glow, center) => SizedBox.square(
+              dimension: widget.size,
+              child: CustomPaint(
+                painter: _HaloPainter(status: widget.status, hover: _hover),
+                child: GlassSurface(
+                  shape: const CircleBorder(),
+                  glow: glow,
+                  glowCenter: center,
+                  child: ring,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Semantics(
       button: true,
       label: label,
@@ -151,17 +190,7 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
           onExit: (_) => setState(() => _hover = false),
           child: GestureDetector(
             onTap: _busy ? null : widget.onPressed,
-            child: SizedBox.square(
-              dimension: widget.size,
-              child: AnimatedBuilder(
-                animation: _spin,
-                builder: (context, child) => CustomPaint(
-                  painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover),
-                  child: child,
-                ),
-                child: Center(child: FoxMark(size: widget.size * 0.56, tint: markTint)),
-              ),
-            ),
+            child: SizedBox.square(dimension: widget.size, child: ring),
           ),
         ),
       ),
@@ -169,17 +198,55 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
   }
 }
 
+class _HaloPainter extends CustomPainter {
+  _HaloPainter({required this.status, required this.hover});
+  final ConnStatus status;
+  final bool hover;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = (Offset.zero & size).center;
+    final radius = size.shortestSide * 0.72;
+    void halo(Offset c, Color color) {
+      canvas.drawCircle(
+        c,
+        radius,
+        Paint()..shader = ui.Gradient.radial(c, radius, [color, color.withValues(alpha: 0)], const [0, 1]),
+      );
+    }
+
+    switch (status) {
+      case ConnStatus.connected:
+        final dx = size.width * 0.14;
+        halo(center.translate(-dx, 0), NX.signalBlue.withValues(alpha: 0.24));
+        halo(center.translate(dx, 0), NX.blaze.withValues(alpha: 0.20));
+      case ConnStatus.connecting || ConnStatus.disconnecting:
+        halo(center, NX.signalBlue.withValues(alpha: 0.22));
+      case ConnStatus.failed:
+        halo(center, NX.alert.withValues(alpha: 0.20));
+      case ConnStatus.disconnected:
+        if (hover) halo(center, const Color(0x16FFFFFF));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HaloPainter old) => old.status != status || old.hover != hover;
+}
+
 class _RingPainter extends CustomPainter {
-  _RingPainter({required this.status, required this.turn, required this.hover});
+  _RingPainter({required this.status, required this.turn, required this.hover, this.glass = false});
   final ConnStatus status;
   final double turn;
   final bool hover;
+  final bool glass;
 
   @override
   void paint(Canvas canvas, Size size) {
     final width = math.max(3.0, (size.width * 0.04).roundToDouble());
     final rect = (Offset.zero & size).deflate(width / 2);
-    canvas.drawCircle(rect.center, rect.width / 2 + width / 2 - 0.5, Paint()..color = hover ? NX.raised : NX.background);
+    if (!glass) {
+      canvas.drawCircle(rect.center, rect.width / 2 + width / 2 - 0.5, Paint()..color = hover ? NX.raised : NX.background);
+    }
     final ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
@@ -193,7 +260,7 @@ class _RingPainter extends CustomPainter {
         ).createShader(rect);
         canvas.drawOval(rect, ring);
       case ConnStatus.connecting || ConnStatus.disconnecting:
-        canvas.drawOval(rect, ring..color = NX.control);
+        canvas.drawOval(rect, ring..color = glass ? const Color(0x22FFFFFF) : NX.control);
         final arc = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
@@ -203,10 +270,11 @@ class _RingPainter extends CustomPainter {
       case ConnStatus.failed:
         canvas.drawOval(rect, ring..color = NX.alert.withValues(alpha: 0.75));
       case ConnStatus.disconnected:
-        canvas.drawOval(rect, ring..color = hover ? NX.switchOff : NX.control);
+        canvas.drawOval(
+            rect, ring..color = glass ? (hover ? const Color(0x36FFFFFF) : const Color(0x1EFFFFFF)) : (hover ? NX.switchOff : NX.control));
     }
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) => old.status != status || old.turn != turn || old.hover != hover;
+  bool shouldRepaint(_RingPainter old) => old.status != status || old.turn != turn || old.hover != hover || old.glass != glass;
 }

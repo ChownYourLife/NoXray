@@ -303,7 +303,7 @@ class _Sidebar extends StatelessWidget {
               foregroundColor: NX.secondaryText,
               // On glass: a vibrant fill instead of a border.
               backgroundColor: NX.glass ? NX.chromeFill : null,
-              side: BorderSide(color: NX.glass ? Colors.transparent : NX.line),
+              side: BorderSide(color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
             ),
             icon: const Icon(Icons.translate, size: 15),
             // Names the language a tap switches to.
@@ -330,8 +330,14 @@ class _Sidebar extends StatelessWidget {
                     right: 0,
                     child: const DecoratedBox(
                       decoration: BoxDecoration(
-                        color: NX.chromeSelected,
-                        borderRadius: BorderRadius.all(Radius.circular(10)),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x2E6291F5), Color(0x16FFFFFF)],
+                        ),
+                        borderRadius: BorderRadius.all(Radius.circular(12)),
+                        border: Border.fromBorderSide(BorderSide(color: Color(0x2EFFFFFF), width: 0.8)),
+                        boxShadow: [BoxShadow(color: Color(0x20000000), blurRadius: 10, offset: Offset(0, 3))],
                       ),
                     ),
                   ),
@@ -356,7 +362,7 @@ class _Sidebar extends StatelessWidget {
                 minimumSize: const Size(0, 36),
                 foregroundColor: NX.secondaryText,
                 backgroundColor: NX.glass ? NX.chromeFill : null,
-                side: BorderSide(color: NX.glass ? Colors.transparent : NX.line),
+                side: BorderSide(color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
               ),
               icon: const Icon(Icons.telegram, size: 18, color: _telegramBlue),
               label: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 13)),
@@ -392,7 +398,8 @@ class _NavItem extends StatelessWidget {
           color: selected && !NX.glass ? NX.selectedRow : Colors.transparent,
           borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
           child: InkWell(
-            borderRadius: BorderRadius.circular(NX.glass ? 10 : 8),
+            borderRadius: BorderRadius.circular(NX.glass ? 12 : 8),
+            hoverColor: NX.glass ? const Color(0x10FFFFFF) : null,
             onTap: onTap,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: 10, vertical: NX.glass ? 0 : 9),
@@ -408,7 +415,8 @@ class _NavItem extends StatelessWidget {
                       )),
                 ),
                 if (count != null && count! > 0)
-                  Text('$count', style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText)),
+                  Text('$count',
+                      style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText, fontFeatures: NX.tabular)),
               ]),
             ),
           ),
@@ -432,7 +440,11 @@ class _SidebarStatus extends StatelessWidget {
       margin: const EdgeInsets.all(12),
       padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 6, 10),
       decoration: NX.glass
-          ? BoxDecoration(color: NX.chromeFill, borderRadius: BorderRadius.circular(12))
+          ? BoxDecoration(
+              color: NX.chromeFill,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x1AFFFFFF)),
+            )
           : BoxDecoration(color: NX.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: NX.line)),
       child: Row(children: [
         StatusDot(color),

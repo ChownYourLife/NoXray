@@ -95,10 +95,14 @@ class _ServersPageState extends State<ServersPage> {
           hintText: tr('Search servers'),
           prefixIcon: const Icon(Icons.search_rounded, size: 17, color: NX.tertiaryText),
           prefixIconConstraints: const BoxConstraints(minWidth: 38),
-          fillColor: NX.sidebar,
+          fillColor: NX.glass ? const Color(0x5A0A1020) : NX.sidebar,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
           enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9), borderSide: const BorderSide(color: NX.control)),
+              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9),
+              borderSide: BorderSide(color: NX.glass ? const Color(0x1EFFFFFF) : NX.control)),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9),
+              borderSide: BorderSide(color: NX.glass ? NX.blueText.withValues(alpha: 0.75) : NX.accent)),
         ),
       ),
     );
@@ -107,7 +111,7 @@ class _ServersPageState extends State<ServersPage> {
       PageHeader(
         title: tr('Servers'),
         subtitle: [
-          tr('{0} servers', [store.nodes.length]),
+          store.nodes.length == 1 ? tr('1 server') : tr('{0} servers', [store.nodes.length]),
           store.subscriptions.length == 1
               ? tr('1 subscription')
               : tr('{0} subscriptions', [store.subscriptions.length]),
@@ -204,12 +208,19 @@ class _Chips extends StatelessWidget {
               height: 34,
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
-                  backgroundColor: on ? NX.selectedFill : Colors.transparent,
+                  backgroundColor: on
+                      ? (NX.glass ? const Color(0x383567D6) : NX.selectedFill)
+                      : (NX.glass ? NX.chromeFill : Colors.transparent),
                   foregroundColor: on ? NX.selectedText : NX.secondaryText,
-                  side: BorderSide(color: on ? const Color(0xFF3A5285) : NX.control),
+                  side: BorderSide(
+                    color: on
+                        ? (NX.glass ? const Color(0x557EA6F8) : const Color(0xFF3A5285))
+                        : (NX.glass ? const Color(0x1AFFFFFF) : NX.control),
+                  ),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   shape: const StadiumBorder(),
-                  textStyle: TextStyle(fontFamily: NX.font, fontSize: 13, fontWeight: FontWeight.w600),
+                  textStyle: TextStyle(
+                      fontFamily: NX.font, fontFamilyFallback: NX.fontFallback, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 onPressed: () => onSelect(filter),
                 child: Text(label),
@@ -227,28 +238,23 @@ class _GroupCard extends StatelessWidget {
   final String? empty;
 
   @override
-  Widget build(BuildContext context) => Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: NX.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: NX.line),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          header,
-          for (final row in rows)
-            DecoratedBox(
-              decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
-              child: row,
-            ),
-          if (rows.isEmpty && empty != null)
-            Container(
-              decoration: const BoxDecoration(border: Border(top: BorderSide(color: NX.line))),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Text(empty!, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
-            ),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final divider = BoxDecoration(border: Border(top: BorderSide(color: NX.glass ? const Color(0x12FFFFFF) : NX.line)));
+    return NxCard(
+      padding: EdgeInsets.zero,
+      clip: true,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        header,
+        for (final row in rows) DecoratedBox(decoration: divider, child: row),
+        if (rows.isEmpty && empty != null)
+          Container(
+            decoration: divider,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Text(empty!, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
+          ),
+      ]),
+    );
+  }
 }
 
 /// Group header: title and details on the left; the group's buttons on the right.
@@ -280,7 +286,7 @@ class _GroupHeader extends StatelessWidget {
       );
 }
 
-/// Test delay · use fastest · sort by delay (icon buttons) for a list of servers.
+/// Test delay · spam ping · use fastest · sort by delay (icon buttons) for a list of servers.
 List<Widget> _speedButtons(AppState state, List<Node> nodes, {required VoidCallback onSort}) {
   final busy = nodes.any((n) => state.testing.contains(n.id));
   final enabled = nodes.isNotEmpty && !busy;
@@ -289,6 +295,11 @@ List<Widget> _speedButtons(AppState state, List<Node> nodes, {required VoidCallb
       tooltip: tr('Test delay'),
       onPressed: enabled ? () => state.testLatency(nodes.map((n) => Target.node(n.id)).toList()) : null,
       icon: const Icon(Icons.speed_rounded, size: 18),
+    ),
+    IconButton(
+      tooltip: tr('Spam ping'),
+      onPressed: enabled ? () => state.testLatency(nodes.map((n) => Target.node(n.id)).toList(), rounds: 5) : null,
+      icon: const Icon(Icons.repeat_rounded, size: 18),
     ),
     IconButton(
       tooltip: tr('Use fastest'),
@@ -310,7 +321,7 @@ Widget _groupAction(String label, VoidCallback? onPressed, {bool busy = false}) 
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          textStyle: TextStyle(fontFamily: NX.font, fontSize: 13),
+          textStyle: TextStyle(fontFamily: NX.font, fontFamilyFallback: NX.fontFallback, fontSize: 13),
         ),
         onPressed: busy ? null : onPressed,
         child: busy
@@ -348,11 +359,11 @@ class _SubscriptionGroup extends StatelessWidget {
       final left = sub.expiresAt == null ? '' : ' · ${_daysLeft(sub.expiresAt!)}';
       usage = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(NX.glass ? 999 : 3),
           child: LinearProgressIndicator(
             value: fraction,
             minHeight: 6,
-            backgroundColor: NX.control,
+            backgroundColor: NX.glass ? const Color(0x1AFFFFFF) : NX.control,
             color: fraction > 0.9 ? NX.directData : NX.accent,
           ),
         ),
@@ -505,25 +516,36 @@ class NodeRow extends StatelessWidget {
     );
   }
 
-  static List<PopupMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) =>
-      [
-        menuItem(() => state.selectAndConnect(Target.node(node.id)), Icons.power_settings_new_rounded, tr('Connect')),
-        menuItem(() => state.testLatency([Target.node(node.id)]), Icons.speed_rounded, tr('Test delay')),
-        const PopupMenuDivider(),
-        menuItem(() => showNodeEditor(context, node.copy()), Icons.edit_outlined, tr('Edit…')),
-        menuItem(() => state.duplicate(node), Icons.copy_all_outlined, tr('Duplicate')),
+  static List<NxMenuEntry<VoidCallback>> _nodeMenu(BuildContext context, AppState state, Node node, String? link) => [
+        NxMenuAction(
+            value: () => state.selectAndConnect(Target.node(node.id)),
+            icon: Icons.power_settings_new_rounded,
+            label: tr('Connect')),
+        NxMenuAction(
+            value: () => state.testLatency([Target.node(node.id)]), icon: Icons.speed_rounded, label: tr('Test delay')),
+        NxMenuAction(
+            value: () => state.testLatency([Target.node(node.id)], rounds: 5),
+            icon: Icons.repeat_rounded,
+            label: tr('Spam ping')),
+        const NxMenuDivider(),
+        NxMenuAction(
+            value: () => showNodeEditor(context, node.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),
+        NxMenuAction(value: () => state.duplicate(node), icon: Icons.copy_all_outlined, label: tr('Duplicate')),
         if (link != null)
-          menuItem(() => copyText(context, link, tr('Share link copied.')), Icons.link_rounded, tr('Copy share link')),
-        const PopupMenuDivider(),
-        menuItem(
-          () async {
+          NxMenuAction(
+              value: () => copyText(context, link, tr('Share link copied.')),
+              icon: Icons.link_rounded,
+              label: tr('Copy share link')),
+        const NxMenuDivider(),
+        NxMenuAction(
+          value: () async {
             if (await confirm(context,
                 title: tr('Delete “{0}”?', [node.displayName]), message: tr("This can't be undone."))) {
               state.deleteNodes({node.id});
             }
           },
-          Icons.delete_outline_rounded,
-          tr('Delete'),
+          icon: Icons.delete_outline_rounded,
+          label: tr('Delete'),
           destructive: true,
         ),
       ];
@@ -543,10 +565,12 @@ class ChainRow extends StatelessWidget {
       onSelect: () => state.select(target),
       onConnect: () => state.selectAndConnect(target),
       menu: (context) => [
-        menuItem(() => state.selectAndConnect(target), Icons.power_settings_new_rounded, tr('Connect')),
-        menuItem(() => state.testLatency([target]), Icons.speed_rounded, tr('Test delay')),
-        const PopupMenuDivider(),
-        menuItem(() => showChainEditor(context, chain.copy()), Icons.edit_outlined, tr('Edit…')),
+        NxMenuAction(
+            value: () => state.selectAndConnect(target), icon: Icons.power_settings_new_rounded, label: tr('Connect')),
+        NxMenuAction(value: () => state.testLatency([target]), icon: Icons.speed_rounded, label: tr('Test delay')),
+        const NxMenuDivider(),
+        NxMenuAction(
+            value: () => showChainEditor(context, chain.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),
       ],
       leading: const SizedBox(width: 28, child: Icon(Icons.link_rounded, size: 16, color: NX.secondaryText)),
       title: chain.name.isEmpty ? tr('Chain') : chain.name,
@@ -589,7 +613,11 @@ class _Radio extends StatelessWidget {
             child: Container(
               width: 10,
               height: 10,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: selected ? NX.radio : Colors.transparent),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected ? NX.radio : Colors.transparent,
+                boxShadow: NX.glass && selected ? [BoxShadow(color: NX.radio.withValues(alpha: 0.45), blurRadius: 8)] : null,
+              ),
             ),
           ),
         ),
@@ -615,7 +643,7 @@ class _Row extends StatelessWidget {
   final bool selected;
   final VoidCallback onSelect;
   final VoidCallback onConnect;
-  final List<PopupMenuEntry<VoidCallback>> Function(BuildContext) menu;
+  final List<NxMenuEntry<VoidCallback>> Function(BuildContext) menu;
   final Widget leading;
   final String title;
   final String detail;
@@ -625,18 +653,18 @@ class _Row extends StatelessWidget {
   final VoidCallback? qr;
 
   Future<void> _openMenu(BuildContext context, Offset position) async {
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    final action = await showMenu<VoidCallback>(
+    final action = await showNxMenu<VoidCallback>(
       context: context,
-      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      anchor: position & const Size(1, 1),
       items: menu(context),
+      minWidth: 196,
     );
     action?.call();
   }
 
   @override
   Widget build(BuildContext context) => Material(
-        color: selected ? NX.selectedRow : Colors.transparent,
+        color: selected ? (NX.glass ? NX.accent.withValues(alpha: 0.14) : NX.selectedRow) : Colors.transparent,
         child: InkWell(
           onTap: onSelect,
           onDoubleTap: onConnect,
@@ -662,6 +690,7 @@ class _Row extends StatelessWidget {
                   Text(detail,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      textDirection: detailColor == null ? TextDirection.ltr : null,
                       style: TextStyle(fontSize: 12, color: detailColor ?? NX.tertiaryText)),
                 ]),
               ),
@@ -690,10 +719,10 @@ class _Row extends StatelessWidget {
       );
 }
 
-Future<void> _showQr(BuildContext context, String name, String link) => showDialog<void>(
+Future<void> _showQr(BuildContext context, String name, String link) => showNxDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: NX.dialogBackground,
+      builder: (context) => NxGlassDialog(
+        maxWidth: 360,
         title: Text(name, style: NX.display(18), maxLines: 2, overflow: TextOverflow.ellipsis),
         content: SizedBox(
           width: 300,

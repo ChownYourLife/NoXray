@@ -90,6 +90,7 @@ class LatencyTester {
     required bool launchThroughHelper,
     TunContext? tun,
     required void Function(String) log,
+    int rounds = 1,
   }) async {
     final results = <String, LatencyResult>{};
     final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
@@ -134,7 +135,7 @@ class LatencyTester {
           }
           continue;
         }
-        final measured = await Future.wait(testable.map((i) => measure(url, ports[i], timeout)));
+        final measured = await Future.wait(testable.map((i) => burst(url, ports[i], timeout, rounds)));
         for (var k = 0; k < testable.length; k++) {
           results[batch[testable[k]].id] = measured[k];
         }
@@ -165,6 +166,19 @@ class LatencyTester {
       if (!Platform.isWindows) await runCommand('pkill', ['-9', '-f', configPath]);
       process.kill(ProcessSignal.sigkill);
     }
+  }
+
+  /// [rounds] requests started 200 ms apart (five fit in one second), reduced to their median.
+  static Future<LatencyResult> burst(Uri url, int proxyPort, Duration timeout, int rounds) async => median(await Future.wait([
+        for (var i = 0; i < rounds; i++)
+          Future<void>.delayed(Duration(milliseconds: 200 * i)).then((_) => measure(url, proxyPort, timeout)),
+      ]));
+
+  /// Median of the answered requests (the upper one of the middle two for an even count),
+  /// or the first failure when none answered.
+  static LatencyResult median(List<LatencyResult> results) {
+    final ms = [for (final r in results) if (r.milliseconds != null) r.milliseconds!]..sort();
+    return ms.isEmpty ? results.first : LatencyResult.success(ms[ms.length ~/ 2]);
   }
 
   static Future<LatencyResult> measure(Uri url, int proxyPort, Duration timeout) async {

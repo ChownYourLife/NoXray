@@ -1,5 +1,6 @@
 // NoXray's data model. The JSON form matches the Swift app's state.json (Codable), so the
 // Flutter app reads and writes the same file.
+import '../l10n/l10n.dart';
 import 'util.dart';
 
 enum ProxyProtocol {
@@ -346,9 +347,9 @@ class Node {
     if (proto == ProxyProtocol.vless || proto == ProxyProtocol.vmess || proto == ProxyProtocol.trojan) {
       final net = TransportSettings.normalize(transport.network);
       if (const ['h2', 'http', 'h3', 'quic'].contains(net)) {
-        return 'The ${net.toUpperCase()} transport was removed from Xray-core (use XHTTP instead).';
+        return tr('The {0} transport was removed from Xray-core (use XHTTP instead).', [net.toUpperCase()]);
       }
-      if (!TransportSettings.supportedNetworks.contains(net)) return 'Unknown transport “$net”.';
+      if (!TransportSettings.supportedNetworks.contains(net)) return tr('Unknown transport “{0}”.', [net]);
     }
     return null;
   }

@@ -3,48 +3,36 @@ const faState = <String, String>{
   // Enum titles (lib/core/models.dart)
   'Rules': 'قوانین',
   'Global': 'سراسری',
-  'Direct': 'مستقیم',
   'System Proxy': 'پروکسی سیستم',
   'TUN': 'TUN',
-  'Manual': 'دستی',
   'Loyalsoldier (global, enhanced)': 'Loyalsoldier (سراسری، تقویت‌شده)',
   'Chocolate4U (optimized for Iran)': 'Chocolate4U (بهینه‌شده برای ایران)',
   'v2fly (official)': 'v2fly (رسمی)',
 
   // Tray / menu bar
   'Added by you': 'افزوده‌های شما',
-  'Subscription': 'اشتراک',
-  'Connect': 'اتصال',
-  'Disconnect': 'قطع اتصال',
-  'Server': 'سرور',
-  'Routing': 'مسیریابی',
-  'Capture': 'نحوه ارسال ترافیک',
-  'Kill switch': 'کیل‌سوییچ',
-  'Import from clipboard': 'وارد کردن از کلیپ‌بورد',
   'Open NoXray': 'باز کردن NoXray',
   'Quit NoXray': 'خروج از NoXray',
 
   // App state
   'No server selected': 'سروری انتخاب نشده',
-  'Deleted server': 'سرور حذف‌شده',
-  'Deleted chain': 'زنجیره حذف‌شده',
-  'Chain': 'زنجیره',
-  'Every app on this device goes through the VPN.': 'همه برنامه‌های این دستگاه از VPN عبور می‌کنند.',
+  'Deleted chain': 'زنجیرهٔ حذف‌شده',
+  'Every app on this device goes through the VPN.': 'همهٔ برنامه‌های این دستگاه از VPN عبور می‌کنند.',
   'Apps that follow the system proxy go through NoXray. Use TUN for apps that ignore it.':
       'برنامه‌هایی که از پروکسی سیستم پیروی می‌کنند از NoXray عبور می‌کنند. برای برنامه‌هایی که آن را نادیده می‌گیرند از TUN استفاده کنید.',
-  'All IPv4 traffic goes through {0}.': 'همه ترافیک IPv4 از {0} عبور می‌کند.',
+  'All IPv4 traffic goes through {0}.': 'همهٔ ترافیک IPv4 از {0} عبور می‌کند.',
   'the TUN interface': 'رابط TUN',
   'Captures every app, including ones that ignore the proxy settings.':
-      'ترافیک همه برنامه‌ها را می‌گیرد، حتی آن‌هایی که تنظیمات پروکسی را نادیده می‌گیرند.',
+      'ترافیک همهٔ برنامه‌ها را می‌گیرد، حتی آن‌هایی که تنظیمات پروکسی را نادیده می‌گیرند.',
   'Only apps you point at 127.0.0.1:{0} (SOCKS) or :{1} (HTTP).':
       'فقط برنامه‌هایی که خودتان روی 127.0.0.1:{0} (SOCKS) یا 127.0.0.1:{1} (HTTP) تنظیم کنید.',
   "This copy of NoXray was built without NoDelay's Xray core, so it can't connect. Build the app with {0}, or run {1} once while developing.":
       'این نسخه از NoXray بدون هستهٔ Xray ساخت NoDelay ساخته شده و نمی‌تواند وصل شود. برنامه را با {0} بسازید، یا هنگام توسعه یک بار {1} را اجرا کنید.',
   'Choose a server first.': 'ابتدا یک سرور انتخاب کنید.',
   'Select a server first.': 'ابتدا یک سرور انتخاب کنید.',
-  'Xray rejected the configuration:\n{0}': 'Xray پیکربندی را نپذیرفت:\n{0}',
-  'Port {0} is already in use by another app. Change it in Settings › Proxy.':
-      'برنامهٔ دیگری از پورت {0} استفاده می‌کند. آن را در تنظیمات › پروکسی عوض کنید.',
+  'Xray rejected the configuration:\n{0}': 'Xray کانفیگ را نپذیرفت:\n{0}',
+  'Port {0} is already in use by another app. Change it in Settings › Local proxy.':
+      'برنامهٔ دیگری از پورت {0} استفاده می‌کند. آن را در تنظیمات › پروکسی محلی عوض کنید.',
   "Xray didn't start. Open Logs for details.": 'Xray اجرا نشد. برای جزئیات، گزارش‌ها را باز کنید.',
   'NoXray needs permission to set up a VPN.': 'NoXray برای راه‌اندازی VPN به اجازه نیاز دارد.',
   'The VPN stopped.': 'VPN متوقف شد.',
@@ -54,7 +42,7 @@ const faState = <String, String>{
   'Reconnect failed. The kill switch is blocking traffic.':
       'اتصال دوباره ناموفق بود. کیل‌سوییچ ترافیک را مسدود کرده است.',
   'TUN mode needs an active network connection (Wi-Fi or Ethernet).':
-      'حالت TUN به یک اتصال شبکه فعال (Wi-Fi یا اترنت) نیاز دارد.',
+      'حالت TUN به یک اتصال شبکهٔ فعال (Wi-Fi یا اترنت) نیاز دارد.',
   'No free local port for TUN mode.': 'هیچ پورت محلی آزادی برای حالت TUN پیدا نشد.',
   "TUN mode isn't ready. Check your network connection and try again.":
       'حالت TUN آماده نیست. اتصال شبکه را بررسی کنید و دوباره تلاش کنید.',
@@ -66,8 +54,8 @@ const faState = <String, String>{
   'The clipboard is empty.': 'کلیپ‌بورد خالی است.',
   'Added subscription {0}.': 'اشتراک {0} اضافه شد.',
   "Couldn't find a proxy outbound in that JSON.": 'هیچ خروجی پروکسی در این JSON پیدا نشد.',
-  'Imported 1 custom config.': 'یک پیکربندی سفارشی وارد شد.',
-  'Imported {0} custom configs.': '{0} پیکربندی سفارشی وارد شد.',
+  'Imported 1 custom config.': 'یک کانفیگ سفارشی وارد شد.',
+  'Imported {0} custom configs.': '{0} کانفیگ سفارشی وارد شد.',
   'No share links found.': 'هیچ لینک اشتراک‌گذاری پیدا نشد.',
   "Couldn't import: {0}": 'وارد کردن ممکن نشد: {0}',
   'Imported 1 server.': 'یک سرور وارد شد.',
@@ -82,29 +70,43 @@ const faState = <String, String>{
   'On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.':
       'در گوشی‌ها از تنظیم سیستمی «VPN همیشه روشن» همراه با «مسدود کردن اتصال‌های بدون VPN» استفاده کنید.',
   "The kill switch isn't available on this platform yet.":
-      'کیل‌سوییچ هنوز در این پلتفرم نیامده است.',
-  "TUN mode isn't available on this platform yet.": 'حالت TUN هنوز در این پلتفرم نیامده است.',
+      'کیل‌سوییچ هنوز در این پلتفرم در دسترس نیست.',
+  "TUN mode isn't available on this platform yet.": 'حالت TUN هنوز در این پلتفرم در دسترس نیست.',
   "The helper was installed but sudo doesn't accept it ({0}).":
       'ابزار کمکی نصب شد، اما sudo آن را نمی‌پذیرد ({0}).',
   'The protected Xray copy for TUN mode is missing. Reinstall the helper.':
-      'نسخه محافظت‌شده Xray برای حالت TUN پیدا نشد. ابزار کمکی را دوباره نصب کنید.',
-  'TUN core updated ({0}).': 'هسته TUN به‌روزرسانی شد ({0}).',
-  'unknown version': 'نسخه نامشخص',
+      'نسخهٔ محافظت‌شدهٔ Xray برای حالت TUN پیدا نشد. ابزار کمکی را دوباره نصب کنید.',
+  'TUN core updated ({0}).': 'هستهٔ TUN به‌روزرسانی شد ({0}).',
+  'unknown version': 'نسخهٔ نامشخص',
   'Helper installed.': 'ابزار کمکی نصب شد.',
   'Helper removed.': 'ابزار کمکی حذف شد.',
   "Couldn't change the login item: {0}": 'تغییر اجرای خودکار هنگام ورود ممکن نشد: {0}',
   'Updating geo files…': 'در حال به‌روزرسانی فایل‌های Geo…',
   'Geo files updated.': 'فایل‌های Geo به‌روزرسانی شدند.',
   'Also through Xray: {0}.': 'این برنامه‌ها هم از Xray عبور می‌کنند: {0}.',
-  "Windows didn't give NoXray administrator rights for TUN.": 'ویندوز به NoXray اجازه مدیر سیستم برای TUN را نداد.',
+  "Windows didn't give NoXray administrator rights for TUN.":
+      'ویندوز به NoXray اجازهٔ مدیر سیستم برای TUN را نداد.',
   "Xray couldn't create the TUN adapter.": 'Xray نتوانست آداپتور TUN را بسازد.',
-  'wintun.dll is missing next to the Xray core. Reinstall NoXray.': 'فایل wintun.dll کنار هسته Xray نیست. NoXray را دوباره نصب کنید.',
+  'wintun.dll is missing next to the Xray core. Reinstall NoXray.':
+      'فایل wintun.dll کنار هستهٔ Xray نیست. NoXray را دوباره نصب کنید.',
+  "The NoXray helper isn't authorized. Reinstall it in Settings › Kill switch.":
+      'ابزار کمکی NoXray مجوز ندارد. آن را در تنظیمات › کیل‌سوییچ دوباره نصب کنید.',
+  'The NoXray helper failed (code {0}).': 'ابزار کمکی NoXray با خطا روبه‌رو شد (کد {0}).',
+  'The {0} transport was removed from Xray-core (use XHTTP instead).':
+      'انتقال {0} از هستهٔ Xray حذف شده است (به‌جای آن از XHTTP استفاده کنید).',
+  'Unknown transport “{0}”.': 'انتقال ناشناخته: «{0}».',
+
+  // Latency errors (engine.dart)
+  'Timeout': 'اتمام مهلت',
+  'No free local ports': 'پورت محلی آزاد نیست',
+  'Test core failed to start': 'هستهٔ تست اجرا نشد',
+  "Couldn't start Xray": 'اجرای Xray ممکن نشد',
 
   // Helper status (mac_helper.dart)
   'Checking…': 'در حال بررسی…',
   'Not installed': 'نصب نشده',
-  'Installed (v{0})': 'نصب‌شده (نسخه {0})',
-  'Update needed (installed v{0})': 'نیاز به به‌روزرسانی (نسخه نصب‌شده {0})',
+  'Installed (v{0})': 'نصب‌شده (نسخهٔ {0})',
+  'Update needed (installed v{0})': 'نیاز به به‌روزرسانی (نسخهٔ نصب‌شده {0})',
   'Installed, but not authorized': 'نصب‌شده، اما مجوز ندارد',
 
   // Relative times (format.dart); 'expired' is in fa_servers.dart
@@ -117,6 +119,8 @@ const faState = <String, String>{
   'in {0} days': '{0} روز دیگر',
   'in {0} h': '{0} ساعت دیگر',
   'in {0} min': '{0} دقیقه دیگر',
+
+  // Leak test
   'Leak test': 'تست نشت',
   'Not enough data to score': 'داده برای امتیازدهی کافی نیست',
   '{0} of {1} sources checked': '{0} از {1} منبع بررسی شد',
@@ -134,18 +138,21 @@ const faState = <String, String>{
   'Full report on cleanip.io': 'گزارش کامل در cleanip.io',
   'Run test': 'اجرای تست',
   'Run again': 'اجرای دوباره',
-  'Shows the IP and DNS servers websites see, and how clean that IP looks to them.': 'نشان می‌دهد سایت‌ها کدام آی‌پی و سرورهای DNS را می‌بینند و آن آی‌پی از نگاهشان چقدر تمیز است.',
-  'IP': 'آی‌پی',
-  'IP score': 'امتیاز آی‌پی',
+  'Shows the IP and DNS servers websites see, and how clean that IP looks to them.':
+      'نشان می‌دهد سایت‌ها کدام IP و سرورهای DNS را می‌بینند و آن IP از نگاهشان چقدر تمیز است.',
+  'IP': 'IP',
+  'IP score': 'امتیاز IP',
   'DNS': 'DNS',
   'Unavailable': 'در دسترس نیست',
   'Residential': 'خانگی',
   'Business': 'تجاری',
   'Hosting': 'دیتاسنتر',
   'Mobile': 'اینترنت همراه',
-  "This is an Iranian IP: your traffic isn't going through the proxy.": 'این آی‌پی ایرانی است: ترافیک شما از پروکسی عبور نمی‌کند.',
+  "This is an Iranian IP: your traffic isn't going through the proxy.":
+      'این یک IP ایرانی است: ترافیک شما از پروکسی عبور نمی‌کند.',
   'Leaking: an Iranian DNS server answered': 'نشت: یک سرور DNS ایرانی پاسخ داد',
-  'No leak: none of the {0} DNS servers is in Iran': 'بدون نشت: هیچ‌کدام از {0} سرور DNS در ایران نیست',
+  "No leak: your DNS server isn't in Iran": 'بدون نشت: سرور DNS شما در ایران نیست',
+  'No leak: none of the {0} DNS servers are in Iran': 'بدون نشت: هیچ‌کدام از {0} سرور DNS در ایران نیست',
   'No DNS servers answered': 'هیچ سرور DNS پاسخ نداد',
   'Tested through NoXray': 'از طریق NoXray آزمایش شد',
   'Tested without NoXray: not connected': 'بدون NoXray آزمایش شد: متصل نیستید',

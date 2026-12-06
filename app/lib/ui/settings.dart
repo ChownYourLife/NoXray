@@ -48,7 +48,7 @@ class SettingsPage extends StatelessWidget {
       _Section(title: tr('About'), children: [
         SettingRow(
           title: 'NoXray $appVersion',
-          subtitle: tr('by NoDelay · Flutter build for {0}', [Platform.operatingSystem]),
+          subtitle: tr('by NoDelay · Flutter build for {0}', [_platformName()]),
         ),
         SettingRow(
           title: tr('Data folder'),
@@ -111,6 +111,15 @@ int? _port(String text) {
   final value = int.tryParse(text.trim());
   return value != null && value >= 1 && value <= 65535 ? value : null;
 }
+
+String _platformName() => switch (Platform.operatingSystem) {
+      'macos' => 'macOS',
+      'windows' => 'Windows',
+      'linux' => 'Linux',
+      'android' => 'Android',
+      'ios' => 'iOS',
+      final other => other,
+    };
 
 class _ProxySection extends StatelessWidget {
   const _ProxySection();
@@ -482,20 +491,11 @@ class _CoreSection extends StatelessWidget {
     final busy = state.activity != null;
     return _Section(
       title: tr('Xray core'),
-      note: tr(
-          "NoXray uses NoDelay's own build of the Xray core. It comes inside the app and updates with it."),
       children: [
         SettingRow(
-          title: core == null ? tr('Missing from this build') : 'NoDelay Xray ${core.version ?? ''}'.trim(),
-          subtitle: core == null ? AppState.missingCoreMessage : core.build ?? tr("Couldn't read the version."),
-          trailing: OutlinedButton(onPressed: state.refreshCoreInfo, child: Text(tr('Check again'))),
-          below: core == null
-              ? null
-              : SelectableText(
-                  core.path,
-                  textDirection: TextDirection.ltr,
-                  style: NX.mono.copyWith(fontSize: 11.5, color: NX.tertiaryText),
-                ),
+          title: core == null ? tr('Missing from this build') : tr("NoDelay's custom-tuned Xray"),
+          subtitle: core == null ? AppState.missingCoreMessage : tr('Included and updated with NoXray.'),
+          trailing: core == null ? OutlinedButton(onPressed: state.refreshCoreInfo, child: Text(tr('Check again'))) : null,
         ),
         if (state.activity != null)
           Padding(
