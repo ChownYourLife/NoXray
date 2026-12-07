@@ -614,7 +614,8 @@ class PageBody extends StatelessWidget {
           ),
         );
     if (NX.glass && !compact && children.isNotEmpty && children.first is PageHeader) {
-      return _PinnedHeaderPage(header: limit([children.first]), body: limit(children.sublist(1)), padding: padding);
+      return _PinnedHeaderPage(
+          header: limit([children.first]), body: [for (final child in children.skip(1)) limit([child])], padding: padding);
     }
     // One list item per child: only what's on screen is built and laid out.
     return ListView(padding: padding, children: [for (final child in children) limit([child])]);
@@ -626,7 +627,7 @@ class PageBody extends StatelessWidget {
 class _PinnedHeaderPage extends StatefulWidget {
   const _PinnedHeaderPage({required this.header, required this.body, required this.padding});
   final Widget header;
-  final Widget body;
+  final List<Widget> body;
   final EdgeInsets padding;
 
   @override
@@ -668,7 +669,8 @@ class _PinnedHeaderPageState extends State<_PinnedHeaderPage> {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(p.left, 0, p.right, p.bottom),
-          sliver: SliverToBoxAdapter(child: widget.body),
+          // Lazy, like the ListView in PageBody: only what's on screen is built and laid out.
+          sliver: SliverList.list(children: widget.body),
         ),
       ]),
     );

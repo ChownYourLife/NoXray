@@ -457,11 +457,29 @@ class AppState extends ChangeNotifier {
   Future<void>? _transition;
 
   Future<void> _tracked(Future<void> Function() body) {
+    final cancel = _cancel = Completer<void>();
     final future = body();
     _transition = future;
     return future.whenComplete(() {
       if (identical(_transition, future)) _transition = null;
+      if (identical(_cancel, cancel)) _cancel = null;
     });
+  }
+
+  /// Completed by [disconnect] to cancel the connect or restart in flight.
+  Completer<void>? _cancel;
+
+  bool get _cancelled => _cancel?.isCompleted ?? false;
+
+  /// Ends [work]'s wait early when the user cancels. Only for waits whose work the teardown undoes.
+  Future<T> _orCancel<T>(Future<T> work) {
+    final cancel = _cancel;
+    if (cancel == null) return work;
+    return Future.any([work, cancel.future.then<T>((_) => throw const _Cancelled())]);
+  }
+
+  void _checkCancelled() {
+    if (_cancelled) throw const _Cancelled();
   }
 
   Future<void> _connectTo(Target target) async {
@@ -473,11 +491,16 @@ class AppState extends ChangeNotifier {
         await _startVpn(target);
       } else {
         await _startCore(target);
+        _checkCancelled();
         await _applyProtection();
       }
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Connected — ${nameOf(target)}.');
+    } on _Cancelled {
+      logs.add('Connect cancelled.');
+      // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Connect failed: $message', LogLevel.error);
@@ -487,9 +510,16 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// While connecting, this cancels: the connect stops at its next step, then everything it set up is torn down.
   Future<void> disconnect() async {
+    final cancel = _cancel;
+    final cancelling = status == ConnStatus.connecting && cancel != null && !cancel.isCompleted;
+    if (cancelling) {
+      cancel.complete();
+      _set(ConnStatus.disconnecting);
+    }
     await _transition;
-    if (status == ConnStatus.disconnected || status == ConnStatus.disconnecting) return;
+    if (!cancelling && (status == ConnStatus.disconnected || status == ConnStatus.disconnecting)) return;
     _set(ConnStatus.disconnecting);
     final ks = store.settings.killSwitch;
     await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
@@ -531,8 +561,8 @@ class AppState extends ChangeNotifier {
     final text = _buildConfig(target);
     await Paths.writePrivate(Paths.mainConfig, text);
 
-    final check = await runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
-        environment: _xrayEnvironment, timeout: const Duration(seconds: 30));
+    final check = await _orCancel(runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
+        environment: _xrayEnvironment, timeout: const Duration(seconds: 30)));
     if (!check.ok) {
       final lines = check.output.split('\n').where((l) => l.trim().isNotEmpty).toList();
       final detail = lines.sublist(lines.length > 4 ? lines.length - 4 : 0).join('\n');
@@ -560,7 +590,7 @@ class AppState extends ChangeNotifier {
     final pid = _core.pid;
     if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
 
-    final ready = await Net.waitForPort(inbound.socksPort, const Duration(seconds: 8));
+    final ready = await _orCancel(Net.waitForPort(inbound.socksPort, const Duration(seconds: 8)));
     if (!ready || !_core.isRunning) {
       await _stopCore();
       throw NxError(tr('Xray didn\'t start. Open Logs for details.'));
@@ -602,8 +632,8 @@ class AppState extends ChangeNotifier {
       appMode: vpnAppMode.name,
       apps: settings.vpnApps,
     );
-    final event = await outcome.timeout(const Duration(seconds: 30),
-        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.')));
+    final event = await _orCancel(outcome.timeout(const Duration(seconds: 30),
+        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.'))));
     killSwitchEngaged = event['state'] == 'blocking';
     if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
     _runningTarget = target;
@@ -615,8 +645,9 @@ class AppState extends ChangeNotifier {
 
   void _mobileEvent(Map<Object?, Object?> event) {
     final state = event['state'];
-    // While connecting, _startVpn takes the outcome.
+    // While connecting, _startVpn takes the outcome; a cancelled start may still report "connected".
     if (status == ConnStatus.connecting || state == 'connecting') return;
+    if (status == ConnStatus.disconnecting && state == 'connected') return;
     final message = event['message'] is String ? event['message'] as String : null;
     killSwitchEngaged = state == 'blocking';
     if (state == 'connected') {
@@ -770,7 +801,7 @@ class AppState extends ChangeNotifier {
     if (store.settings.autoReconnect && _restartAttempts < 3) {
       _restartAttempts++;
       _set(ConnStatus.connecting);
-      Timer(Duration(seconds: 2 * _restartAttempts), _recoverFromCrash);
+      Timer(Duration(seconds: 2 * _restartAttempts), () => _tracked(_recoverFromCrash));
       return;
     }
     if (killSwitchEngaged) {
@@ -788,10 +819,14 @@ class AppState extends ChangeNotifier {
     if (status != ConnStatus.connecting || target == null) return;
     try {
       await _startCore(target);
+      _checkCancelled();
       await _applyProtection();
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Reconnected.');
+    } on _Cancelled {
+      // disconnect() tears down.
     } on Object catch (e) {
       logs.add('Reconnect failed: ${_message(e)}', LogLevel.error);
       if (killSwitchEngaged) {
@@ -1054,11 +1089,15 @@ class AppState extends ChangeNotifier {
       } else {
         await _stopCore();
         await _startCore(target);
+        _checkCancelled();
         await _applyProtection();
       }
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Applied changes — ${nameOf(target)}.');
+    } on _Cancelled {
+      // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Restart failed: $message', LogLevel.error);
@@ -1810,4 +1849,9 @@ class AppState extends ChangeNotifier {
     logs.dispose();
     super.dispose();
   }
+}
+
+/// Thrown inside a connect or restart that [AppState.disconnect] cancelled.
+class _Cancelled implements Exception {
+  const _Cancelled();
 }

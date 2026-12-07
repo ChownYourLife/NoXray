@@ -4,6 +4,7 @@ const faServers = <String, String>{
   'Manual {0}': 'دستی {0}',
   'Chains {0}': 'زنجیره‌ها {0}',
   'Search servers': 'جستجوی سرورها',
+  'Show {0} more': 'نمایش {0} سرور دیگر',
   '1 server': 'یک سرور',
   '{0} servers': '{0} سرور',
   '1 subscription': 'یک اشتراک',

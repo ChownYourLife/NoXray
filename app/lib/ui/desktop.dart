@@ -177,7 +177,10 @@ class DesktopIntegration with TrayListener, WindowListener {
     ];
     return Menu(items: [
       MenuItem(key: 'status', label: '$title · ${s.nameOf(s.activeTarget)}', disabled: true),
-      MenuItem(key: 'toggle', label: s.isOn ? tr('Disconnect') : tr('Connect'), disabled: s.isTransitioning),
+      MenuItem(
+          key: 'toggle',
+          label: s.status == ConnStatus.connecting ? tr('Cancel') : (s.isOn ? tr('Disconnect') : tr('Connect')),
+          disabled: s.status == ConnStatus.disconnecting),
       MenuItem.separator(),
       if (serverItems.isNotEmpty) MenuItem.submenu(key: 'servers', label: tr('Server'), submenu: Menu(items: serverItems)),
       MenuItem.submenu(
