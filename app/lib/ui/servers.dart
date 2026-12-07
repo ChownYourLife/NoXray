@@ -231,26 +231,49 @@ class _Chips extends StatelessWidget {
 }
 
 /// A rounded card: a header, then rows separated by hairlines.
-class _GroupCard extends StatelessWidget {
+///
+/// Shows [pageSize] rows at first: every state change rebuilds the visible rows, and a
+/// 1000-server subscription would otherwise build and lay out all of them each time.
+class _GroupCard extends StatefulWidget {
   const _GroupCard({required this.header, required this.rows, this.empty});
   final Widget header;
   final List<Widget> rows;
   final String? empty;
 
+  static const pageSize = 100;
+
+  @override
+  State<_GroupCard> createState() => _GroupCardState();
+}
+
+class _GroupCardState extends State<_GroupCard> {
+  int _shown = _GroupCard.pageSize;
+
   @override
   Widget build(BuildContext context) {
+    final rows = widget.rows;
+    final empty = widget.empty;
+    final hidden = rows.length - _shown;
     final divider = BoxDecoration(border: Border(top: BorderSide(color: NX.glass ? const Color(0x12FFFFFF) : NX.line)));
     return NxCard(
       padding: EdgeInsets.zero,
       clip: true,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        header,
-        for (final row in rows) DecoratedBox(decoration: divider, child: row),
+        widget.header,
+        for (final row in rows.take(_shown)) DecoratedBox(decoration: divider, child: row),
+        if (hidden > 0)
+          DecoratedBox(
+            decoration: divider,
+            child: TextButton(
+              onPressed: () => setState(() => _shown += _GroupCard.pageSize),
+              child: Text(tr('Show {0} more', [hidden > _GroupCard.pageSize ? _GroupCard.pageSize : hidden])),
+            ),
+          ),
         if (rows.isEmpty && empty != null)
           Container(
             decoration: divider,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Text(empty!, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
+            child: Text(empty, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
           ),
       ]),
     );

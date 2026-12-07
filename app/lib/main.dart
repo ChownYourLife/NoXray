@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui show AppExitResponse, Image;
 
 import 'package:flutter/material.dart';
@@ -21,6 +22,8 @@ Future<void> main(List<String> arguments) async {
   if (NX.glass) await GlassRefraction.load();
   final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
   if (isDesktop) await DesktopIntegration.instance.init(state, startHidden: hidden);
+  // Log-out and shutdown send SIGTERM on Linux, which would otherwise kill Dart before cleanup.
+  if (Platform.isLinux) ProcessSignal.sigterm.watch().listen((_) => DesktopIntegration.instance.quit());
   runApp(NoXrayApp(state: state));
   await state.start(launchedAtLogin: hidden);
 }

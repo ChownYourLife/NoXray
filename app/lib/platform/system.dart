@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/util.dart' show localProxyPassword;
+
 bool get isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 bool get isMobile => Platform.isAndroid || Platform.isIOS;
 
@@ -174,7 +176,9 @@ Future<HttpResult> httpGet(
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 20)
     ..userAgent = 'NoXray'
-    ..findProxy = (_) => proxyPort == null ? 'DIRECT' : 'PROXY 127.0.0.1:$proxyPort';
+    ..findProxy = (_) => proxyPort == null
+        ? 'DIRECT'
+        : 'PROXY ${Platform.isAndroid ? 'noxray:$localProxyPassword@' : ''}127.0.0.1:$proxyPort';
   try {
     final request = await client.getUrl(url).timeout(timeout);
     headers.forEach(request.headers.set);

@@ -228,6 +228,16 @@ class AppState extends ChangeNotifier {
       launchAtLogin = await LaunchAtLogin.isEnabled();
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
+      if (Platform.isAndroid) {
+        // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
+        final file = p.join(Paths.runDir, 'proxy-password');
+        final saved = File(file).existsSync() ? File(file).readAsStringSync().trim() : '';
+        if (saved.isEmpty) {
+          await Paths.writePrivate(file, localProxyPassword);
+        } else {
+          localProxyPassword = saved;
+        }
+      }
       // The VPN outlives the app's window: pick it up again.
       final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
       killSwitchEngaged = vpn == 'blocking';
@@ -400,8 +410,13 @@ class AppState extends ChangeNotifier {
     if (isConnected) {
       _applyTimer?.cancel();
       _applyTimer = Timer(const Duration(milliseconds: 700), _applyChangesIfNeeded);
+    } else if (status == ConnStatus.connecting) {
+      // Applied once the connect or restart in flight finishes (see _set).
+      _applyPending = true;
     }
   }
+
+  bool _applyPending = false;
 
   // MARK: Connect / disconnect
 
@@ -417,6 +432,13 @@ class AppState extends ChangeNotifier {
     status = value;
     failureMessage = failure;
     connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
+    if (value != ConnStatus.connecting && _applyPending) {
+      _applyPending = false;
+      if (value == ConnStatus.connected) {
+        _applyTimer?.cancel();
+        _applyTimer = Timer(const Duration(milliseconds: 700), _applyChangesIfNeeded);
+      }
+    }
     notifyListeners();
   }
 
@@ -427,6 +449,40 @@ class AppState extends ChangeNotifier {
       show(tr('Choose a server first.'), error: true);
       return;
     }
+    await _tracked(() => _connectTo(target));
+  }
+
+  /// The connect or restart in flight. Disconnect and quit wait for it: tearing down before it
+  /// finishes would skip the proxy and kill switch it is about to apply, leaving the user offline.
+  Future<void>? _transition;
+
+  Future<void> _tracked(Future<void> Function() body) {
+    final cancel = _cancel = Completer<void>();
+    final future = body();
+    _transition = future;
+    return future.whenComplete(() {
+      if (identical(_transition, future)) _transition = null;
+      if (identical(_cancel, cancel)) _cancel = null;
+    });
+  }
+
+  /// Completed by [disconnect] to cancel the connect or restart in flight.
+  Completer<void>? _cancel;
+
+  bool get _cancelled => _cancel?.isCompleted ?? false;
+
+  /// Ends [work]'s wait early when the user cancels. Only for waits whose work the teardown undoes.
+  Future<T> _orCancel<T>(Future<T> work) {
+    final cancel = _cancel;
+    if (cancel == null) return work;
+    return Future.any([work, cancel.future.then<T>((_) => throw const _Cancelled())]);
+  }
+
+  void _checkCancelled() {
+    if (_cancelled) throw const _Cancelled();
+  }
+
+  Future<void> _connectTo(Target target) async {
     _set(ConnStatus.connecting);
     _restartAttempts = 0;
     _tunRestartAttempts = 0;
@@ -435,11 +491,16 @@ class AppState extends ChangeNotifier {
         await _startVpn(target);
       } else {
         await _startCore(target);
+        _checkCancelled();
         await _applyProtection();
       }
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Connected — ${nameOf(target)}.');
+    } on _Cancelled {
+      logs.add('Connect cancelled.');
+      // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Connect failed: $message', LogLevel.error);
@@ -449,8 +510,16 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// While connecting, this cancels: the connect stops at its next step, then everything it set up is torn down.
   Future<void> disconnect() async {
-    if (status == ConnStatus.disconnected || status == ConnStatus.disconnecting) return;
+    final cancel = _cancel;
+    final cancelling = status == ConnStatus.connecting && cancel != null && !cancel.isCompleted;
+    if (cancelling) {
+      cancel.complete();
+      _set(ConnStatus.disconnecting);
+    }
+    await _transition;
+    if (!cancelling && (status == ConnStatus.disconnected || status == ConnStatus.disconnecting)) return;
     _set(ConnStatus.disconnecting);
     final ks = store.settings.killSwitch;
     await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
@@ -492,8 +561,8 @@ class AppState extends ChangeNotifier {
     final text = _buildConfig(target);
     await Paths.writePrivate(Paths.mainConfig, text);
 
-    final check = await runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
-        environment: _xrayEnvironment, timeout: const Duration(seconds: 30));
+    final check = await _orCancel(runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
+        environment: _xrayEnvironment, timeout: const Duration(seconds: 30)));
     if (!check.ok) {
       final lines = check.output.split('\n').where((l) => l.trim().isNotEmpty).toList();
       final detail = lines.sublist(lines.length > 4 ? lines.length - 4 : 0).join('\n');
@@ -521,7 +590,7 @@ class AppState extends ChangeNotifier {
     final pid = _core.pid;
     if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
 
-    final ready = await Net.waitForPort(inbound.socksPort, const Duration(seconds: 8));
+    final ready = await _orCancel(Net.waitForPort(inbound.socksPort, const Duration(seconds: 8)));
     if (!ready || !_core.isRunning) {
       await _stopCore();
       throw NxError(tr('Xray didn\'t start. Open Logs for details.'));
@@ -563,8 +632,8 @@ class AppState extends ChangeNotifier {
       appMode: vpnAppMode.name,
       apps: settings.vpnApps,
     );
-    final event = await outcome.timeout(const Duration(seconds: 30),
-        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.')));
+    final event = await _orCancel(outcome.timeout(const Duration(seconds: 30),
+        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.'))));
     killSwitchEngaged = event['state'] == 'blocking';
     if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
     _runningTarget = target;
@@ -576,8 +645,9 @@ class AppState extends ChangeNotifier {
 
   void _mobileEvent(Map<Object?, Object?> event) {
     final state = event['state'];
-    // While connecting, _startVpn takes the outcome.
+    // While connecting, _startVpn takes the outcome; a cancelled start may still report "connected".
     if (status == ConnStatus.connecting || state == 'connecting') return;
+    if (status == ConnStatus.disconnecting && state == 'connected') return;
     final message = event['message'] is String ? event['message'] as String : null;
     killSwitchEngaged = state == 'blocking';
     if (state == 'connected') {
@@ -653,13 +723,14 @@ class AppState extends ChangeNotifier {
     final proxy = _proxy;
     if (proxy == null) return;
     final s = store.settings;
+    // Marked first: if apply fails halfway, the services it already set still get cleared.
+    _markProxy(true);
     await proxy.apply(
       httpPort: s.inbound.httpPort,
       socksPort: s.systemProxy.setSOCKS ? s.inbound.socksPort : null,
       bypass: s.systemProxy.bypass.splitList(',\n '),
       helperAvailable: helperState.isUsable,
     );
-    _markProxy(true);
     _appliedProxySignature = _proxySignature();
     _lastServices = await proxy.networkSignature();
   }
@@ -730,7 +801,7 @@ class AppState extends ChangeNotifier {
     if (store.settings.autoReconnect && _restartAttempts < 3) {
       _restartAttempts++;
       _set(ConnStatus.connecting);
-      Timer(Duration(seconds: 2 * _restartAttempts), _recoverFromCrash);
+      Timer(Duration(seconds: 2 * _restartAttempts), () => _tracked(_recoverFromCrash));
       return;
     }
     if (killSwitchEngaged) {
@@ -748,10 +819,14 @@ class AppState extends ChangeNotifier {
     if (status != ConnStatus.connecting || target == null) return;
     try {
       await _startCore(target);
+      _checkCancelled();
       await _applyProtection();
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Reconnected.');
+    } on _Cancelled {
+      // disconnect() tears down.
     } on Object catch (e) {
       logs.add('Reconnect failed: ${_message(e)}', LogLevel.error);
       if (killSwitchEngaged) {
@@ -1002,7 +1077,9 @@ class AppState extends ChangeNotifier {
     await _restart(target);
   }
 
-  Future<void> _restart(Target target) async {
+  Future<void> _restart(Target target) => _tracked(() => _restartTo(target));
+
+  Future<void> _restartTo(Target target) async {
     _set(ConnStatus.connecting);
     traffic.stop();
     try {
@@ -1012,11 +1089,15 @@ class AppState extends ChangeNotifier {
       } else {
         await _stopCore();
         await _startCore(target);
+        _checkCancelled();
         await _applyProtection();
       }
+      _checkCancelled();
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Applied changes — ${nameOf(target)}.');
+    } on _Cancelled {
+      // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Restart failed: $message', LogLevel.error);
@@ -1100,7 +1181,16 @@ class AppState extends ChangeNotifier {
 
   /// After servers are added: a spam ping that ends within 3 seconds, then the fastest of them
   /// becomes the selected server. It never connects.
-  Future<void> pickFastest(List<Node> nodes) => useFastest(nodes, 5, pickFastestTimeout);
+  /// Never switches a live connection or a choice made while the test ran, and stays quiet if
+  /// nothing answered (the user didn't ask for this test).
+  Future<void> pickFastest(List<Node> nodes) async {
+    if (isOn || Platform.isIOS) return;
+    final before = store.selected;
+    final (best, ms) = await _testForFastest(nodes, 5, pickFastestTimeout);
+    if (best == null || isOn || store.selected != before) return;
+    select(Target.node(best.id));
+    show(tr('Fastest: {0} ({1} ms).', [best.displayName, ms]), error: false);
+  }
 
   /// 5 requests start within 0.8 s; starting and stopping the test core takes about 0.2 s more.
   static const pickFastestTimeout = Duration(milliseconds: 1700);
@@ -1369,7 +1459,8 @@ class AppState extends ChangeNotifier {
       // With TUN the app's own traffic is captured like everything else, so it goes direct. Android's
       // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
       leakReport = await LeakReport.run(
-        proxyPort: isConnected && !tunRunning && (isDesktop || Platform.isAndroid) ? store.settings.inbound.httpPort : null,
+        // Per-app TUN captures only the picked apps, not NoXray: then it takes the HTTP inbound too.
+        proxyPort: isConnected && (!tunRunning || perApps.isNotEmpty) && (isDesktop || Platform.isAndroid) ? store.settings.inbound.httpPort : null,
         viaNoXray: isConnected,
       );
     } on Object catch (e) {
@@ -1400,19 +1491,25 @@ class AppState extends ChangeNotifier {
     }
     testing.addAll(pending.map((t) => t.id));
     notifyListeners();
-    final results = await LatencyTester.realDelay(
-      store: store,
-      targets: pending,
-      xrayPath: xray,
-      launchThroughHelper: Platform.isMacOS && killSwitchEngaged && helperState.isUsable,
-      tun: tunRunning ? _tunContext : null,
-      log: (message) => logs.add(message, LogLevel.warning),
-      rounds: rounds,
-      timeout: timeout,
-    );
-    latencies.addAll(results);
-    testing.removeAll(pending.map((t) => t.id));
-    notifyListeners();
+    try {
+      final results = await LatencyTester.realDelay(
+        store: store,
+        targets: pending,
+        xrayPath: xray,
+        launchThroughHelper: Platform.isMacOS && killSwitchEngaged && helperState.isUsable,
+        tun: tunRunning ? _tunContext : null,
+        log: (message) => logs.add(message, LogLevel.warning),
+        rounds: rounds,
+        timeout: timeout,
+      );
+      latencies.addAll(results);
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    } finally {
+      // Otherwise these rows would spin forever and never be tested again.
+      testing.removeAll(pending.map((t) => t.id));
+      notifyListeners();
+    }
   }
 
   Future<void> testAll() => testLatency([
@@ -1427,9 +1524,21 @@ class AppState extends ChangeNotifier {
   Future<void> selectFastest(String? subscriptionId) => useFastest(nodesIn(subscriptionId));
 
   /// Tests [among] (every server by default) and switches to the fastest.
-  Future<void> useFastest([List<Node>? among, int rounds = 1, Duration? timeout]) async {
+  Future<void> useFastest([List<Node>? among]) async {
     final group = (among ?? store.nodes).where((n) => n.unsupportedReason == null).toList();
     if (group.isEmpty) return;
+    final (best, bestMs) = await _testForFastest(group, 1, null);
+    if (best == null) {
+      show(tr('None of these servers responded.'), error: true);
+    } else {
+      select(Target.node(best.id));
+      show(tr('Fastest: {0} ({1} ms).', [best.displayName, bestMs]), error: false);
+    }
+  }
+
+  Future<(Node?, int)> _testForFastest(List<Node> among, int rounds, Duration? timeout) async {
+    final group = among.where((n) => n.unsupportedReason == null).toList();
+    if (group.isEmpty) return (null, 0);
     await testLatency(group.map((n) => Target.node(n.id)).toList(), rounds: rounds, timeout: timeout);
     Node? best;
     var bestMs = 1 << 30;
@@ -1442,12 +1551,7 @@ class AppState extends ChangeNotifier {
         bestMs = ms;
       }
     }
-    if (best == null) {
-      show(tr('None of these servers responded.'), error: true);
-    } else {
-      select(Target.node(best.id));
-      show(tr('Fastest: {0} ({1} ms).', [best.displayName, bestMs]), error: false);
-    }
+    return (best, bestMs);
   }
 
   Future<String> fetchCertificatePin(Node node) {
@@ -1712,6 +1816,12 @@ class AppState extends ChangeNotifier {
   /// all go. Never throws and never hangs, so ⌘Q, the tray's Quit and log-out always exit.
   Future<void> prepareForQuit() async {
     try {
+      // Bounded: quitting must never hang on a stuck connect.
+      await _transition?.timeout(const Duration(seconds: 10));
+    } on Object {
+      // Tear down anyway.
+    }
+    try {
       await _teardown(keepKillSwitch: false).timeout(const Duration(seconds: 12));
     } on Object catch (e) {
       logs.add('Cleanup before quitting didn\'t finish: ${_message(e)}', LogLevel.error);
@@ -1739,4 +1849,9 @@ class AppState extends ChangeNotifier {
     logs.dispose();
     super.dispose();
   }
+}
+
+/// Thrown inside a connect or restart that [AppState.disconnect] cancelled.
+class _Cancelled implements Exception {
+  const _Cancelled();
 }

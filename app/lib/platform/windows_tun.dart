@@ -15,6 +15,7 @@ import '../core/util.dart';
 import '../l10n/l10n.dart';
 import 'core_manager.dart';
 import 'system.dart';
+import 'system_proxy.dart' show WindowsProcesses;
 
 class WindowsTun {
   static const interfaceName = 'NoXray';
@@ -120,8 +121,9 @@ try {
   static Future<bool> isRunning() async {
     final pid = _pid();
     if (pid == null) return false;
-    final result = await runCommand('tasklist', ['/FI', 'PID eq $pid', '/NH'], timeout: const Duration(seconds: 10));
-    return result.stdout.contains(' $pid ');
+    // FFI, not tasklist: polled every few seconds, and a console program flashes a window each time.
+    // Checking the image also guards against the pid being reused.
+    return WindowsProcesses.imagePath(pid)?.toLowerCase().endsWith('xray.exe') ?? false;
   }
 
   /// Writes the config and the watchdog, then starts them elevated (UAC prompt) and waits for the adapter.
@@ -130,7 +132,8 @@ try {
     await stop();
     final exe = CoreManager.runnable(xray);
     await Paths.writePrivate(_config, jsonEncode(config(socksPort: socksPort, mtu: mtu, logLevel: logLevel, apps: apps)));
-    await Paths.writePrivate(_script, _watchdog(exe));
+    // BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page, garbling non-ASCII paths.
+    await Paths.writePrivate(_script, '\uFEFF${_watchdog(exe)}');
     final launch = await runCommand('powershell', [
       '-NoProfile', '-NonInteractive', '-Command', //
       "Start-Process -FilePath powershell -Verb RunAs -WindowStyle Hidden -ArgumentList "

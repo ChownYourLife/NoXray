@@ -51,7 +51,9 @@ class SubscriptionDecoder {
     if (text.contains('://')) {
       result.format = 'Share links';
     } else {
-      final decoded = B64.decodeString(text)?.trim();
+      // Lenient UTF-8: one cut-off emoji in a remark shouldn't reject every server.
+      final bytes = B64.decode(text);
+      final decoded = bytes == null ? null : utf8.decode(bytes, allowMalformed: true).trim();
       if (decoded == null) {
         result.failures.add('Unrecognized subscription format.');
         return result;
@@ -97,7 +99,9 @@ class SubscriptionDecoder {
           usage.total = number;
         case 'expire':
           if (number != null && number > 0) {
-            usage.expire = DateTime.fromMillisecondsSinceEpoch(number * 1000, isUtc: true);
+            // Some panels send milliseconds; anything still past year 275760 would throw a RangeError.
+            final ms = number > 100000000000 ? number : number * 1000;
+            if (ms <= 8640000000000000) usage.expire = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
           }
       }
     }

@@ -140,7 +140,9 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
   Widget build(BuildContext context) {
     final connected = widget.status == ConnStatus.connected;
     final on = connected || widget.status == ConnStatus.connecting;
-    final label = on ? tr('Disconnect') : tr('Connect');
+    final label = widget.status == ConnStatus.connecting ? tr('Cancel') : (on ? tr('Disconnect') : tr('Connect'));
+    // Pressing it while connecting cancels; only a disconnect in progress can't be interrupted.
+    final locked = widget.status == ConnStatus.disconnecting;
     final markTint = connected ? null : NX.text.withValues(alpha: _busy ? 0.72 : (_hover ? 0.56 : 0.34));
     final ring = AnimatedBuilder(
       animation: _spin,
@@ -158,7 +160,7 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
           child: GlassInteractive(
-            enabled: !_busy,
+            enabled: !locked,
             onTap: widget.onPressed,
             scale: 0.045,
             semanticLabel: label,
@@ -185,11 +187,11 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
       child: Tooltip(
         message: label,
         child: MouseRegion(
-          cursor: _busy ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          cursor: locked ? SystemMouseCursors.basic : SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
           child: GestureDetector(
-            onTap: _busy ? null : widget.onPressed,
+            onTap: locked ? null : widget.onPressed,
             child: SizedBox.square(dimension: widget.size, child: ring),
           ),
         ),

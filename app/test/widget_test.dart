@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
+import 'package:noxray/core/custom_config.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/subscription.dart';
@@ -65,6 +66,25 @@ void main() {
       expect(again.name, 'T');
     });
 
+    test('export keeps Hysteria2, WireGuard and VMess extras', () {
+      final hy = ProxyLink.parse('hy2://s@h.example:443?hopinterval=10&upmbps=50&downmbps=100#hy');
+      final hyAgain = ProxyLink.parse(ProxyLink.export(hy)!);
+      expect([hyAgain.hysteria.hopInterval, hyAgain.hysteria.upMbps, hyAgain.hysteria.downMbps], [10, 50, 100]);
+
+      final wg = ProxyLink.parse('wireguard://key@w.example:51820?publickey=PUB&keepalive=25#wg');
+      expect(ProxyLink.parse(ProxyLink.export(wg)!).wireguard.keepAlive, 25);
+
+      final json = jsonEncode({'v': '2', 'add': 'v.example', 'port': 443, 'id': 'abc', 'net': 'grpc', 'path': 'svc', 'host': 'auth.example'});
+      final grpc = ProxyLink.parse('vmess://${base64.encode(utf8.encode(json))}');
+      expect(grpc.transport.authority, 'auth.example');
+      expect(ProxyLink.parse(ProxyLink.export(grpc)!).transport.authority, 'auth.example');
+    });
+
+    test('VMess with a bad UTF-8 byte in its name still parses', () {
+      final bytes = [...utf8.encode('{"add":"v.example","port":443,"id":"abc","ps":"DE '), 0xF0, 0x9F, ...utf8.encode('"}')];
+      expect(ProxyLink.parse('vmess://${base64.encode(bytes)}').address, 'v.example');
+    });
+
     test('canExport says which nodes export gives a link for', () {
       for (final proto in ProxyProtocol.values) {
         final node = Node()..proto = proto;
@@ -86,6 +106,14 @@ void main() {
       expect(usage.upload, 10);
       expect(usage.total, 100);
       expect(usage.expire!.year, 2023);
+      // Milliseconds, and values that would overflow DateTime.
+      expect(SubscriptionDecoder.parseUserInfo('expire=1700000000000').expire!.year, 2023);
+      expect(SubscriptionDecoder.parseUserInfo('expire=99999999999999999').expire, isNull);
+    });
+
+    test('one bad UTF-8 byte in a base64 list keeps the other servers', () {
+      final bytes = [...utf8.encode('trojan://a@b.example:443#DE '), 0xF0, 0x9F, ...utf8.encode('\nvless://u@c.example:443#two\n')];
+      expect(SubscriptionDecoder.decode(utf8.encode(base64.encode(bytes))).nodes.length, 2);
     });
   });
 
@@ -158,6 +186,14 @@ void main() {
       expect(at(config, ['routing', 'rules', 0]), containsPair('outboundTag', 'dns-out'));
     });
 
+    test('Android VPN has no open SOCKS port and a password on HTTP', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final inbounds = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), vpn: true)['inbounds'] as List;
+      expect(inbounds.any((i) => i['protocol'] == 'socks'), isFalse);
+      final http = inbounds.firstWhere((i) => i['protocol'] == 'http');
+      expect(at(http, ['settings', 'accounts', 0, 'pass']), localProxyPassword);
+    });
+
     test('Hysteria2 port hopping comes before salamander', () {
       final h = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
       final config = XrayConfigBuilder(storeWith([h])).buildMain(Target.node(h.id));
@@ -174,6 +210,11 @@ void main() {
       final config = XrayConfigBuilder(store).buildMain(Target.node(a.id));
       expect(jsonEncode(config).contains('allowInsecure'), isFalse);
     });
+  });
+
+  test('sing-box outbounds without "protocol" are never picked as the proxy', () {
+    expect(CustomConfig.mainOutboundIndex([{'type': 'selector', 'tag': 'proxy'}, {'type': 'vless'}]), isNull);
+    expect(CustomConfig.mainOutboundIndex([{'protocol': 'freedom', 'tag': 'proxy'}, {'protocol': 'vless'}]), 1);
   });
 
   test('subscriptions update directly unless switched to the proxy', () {

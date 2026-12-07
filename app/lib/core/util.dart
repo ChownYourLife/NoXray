@@ -65,6 +65,11 @@ extension NxStrings on String {
   String preview([int max = 48]) => length > max ? '${substring(0, max)}…' : this;
 }
 
+/// Android's VPN shares loopback with every app on the phone, so there Xray's HTTP inbound needs this
+/// password (user "noxray"); otherwise apps left out of the per-app VPN could use it anyway.
+/// AppState replaces it with one saved on disk, so a VPN that outlives the app keeps working with it.
+String localProxyPassword = newId();
+
 /// A random UUID in the upper-case form Swift's UUID uses (state.json stays compatible).
 String newId() {
   final random = Random.secure();
