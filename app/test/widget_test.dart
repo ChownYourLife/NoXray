@@ -64,6 +64,13 @@ void main() {
       expect(again.transport.path, '/x');
       expect(again.name, 'T');
     });
+
+    test('canExport says which nodes export gives a link for', () {
+      for (final proto in ProxyProtocol.values) {
+        final node = Node()..proto = proto;
+        expect(ProxyLink.canExport(node), ProxyLink.export(node) != null, reason: proto.name);
+      }
+    });
   });
 
   group('subscriptions', () {
@@ -138,6 +145,19 @@ void main() {
       expect(first['outboundTag'], 'dns-out');
     });
 
+    test('Android VPN reads packets through a tun inbound and answers its DNS', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), vpn: true);
+      final tun = (config['inbounds'] as List).firstWhere((i) => i['tag'] == 'tun-in');
+      expect(tun['protocol'], 'tun');
+      // Without a name Xray lists the system's interfaces, which Android doesn't allow.
+      expect(at(tun, ['settings', 'name']), isNotEmpty);
+      expect((config['outbounds'] as List).any((o) => o['tag'] == 'dns-out'), isTrue);
+      final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
+      expect(at(proxy, ['streamSettings', 'sockopt', 'interface']), isNull);
+      expect(at(config, ['routing', 'rules', 0]), containsPair('outboundTag', 'dns-out'));
+    });
+
     test('Hysteria2 port hopping comes before salamander', () {
       final h = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
       final config = XrayConfigBuilder(storeWith([h])).buildMain(Target.node(h.id));
@@ -176,5 +196,13 @@ void main() {
     final again = AppStore.fromJson(jsonDecode(jsonEncode(json)) as Map<String, dynamic>);
     expect(again.selected, const Target.node('ABC'));
     expect(again.routing.rules.first.outbound, RuleOutbound.proxy);
+    // Android's per-app VPN; a state.json without the keys reads as every app.
+    expect(again.settings.vpnAppMode, VpnAppMode.all);
+    store.settings
+      ..vpnAppMode = VpnAppMode.bypass
+      ..vpnApps = ['org.telegram.messenger'];
+    final apps = AppStore.fromJson(jsonDecode(jsonEncode(store.toJson())) as Map<String, dynamic>).settings;
+    expect(apps.vpnAppMode, VpnAppMode.bypass);
+    expect(apps.vpnApps, ['org.telegram.messenger']);
   });
 }

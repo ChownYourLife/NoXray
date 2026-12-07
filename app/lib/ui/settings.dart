@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/mac_helper.dart';
+import '../platform/mobile_vpn.dart';
 import '../platform/system.dart';
 import '../state/app_state.dart';
 import 'theme.dart';
@@ -291,6 +292,27 @@ class _KillSwitchSection extends StatelessWidget {
     final state = AppScope.of(context);
     final ks = state.store.settings.killSwitch;
     final helper = state.helperState;
+    final keep = SettingSwitch(
+      title: tr('Keep blocking after I disconnect'),
+      subtitle: tr('Lockdown: nothing goes out until you reconnect or turn the kill switch off.'),
+      value: ks.keepOnDisconnect,
+      onChanged: (v) => state.mutate((s) => s.settings.killSwitch.keepOnDisconnect = v),
+    );
+    if (state.usesVpn) {
+      return _Section(
+        title: tr('Kill switch'),
+        note: tr("Keeps the VPN closed while NoXray restarts it or after a reconnect fails, so apps can't reach the internet outside it."),
+        children: [
+          SettingSwitch(title: tr('Kill switch'), value: ks.enabled, onChanged: state.setKillSwitch),
+          keep,
+          SettingRow(
+            title: tr('Always-on VPN'),
+            subtitle: tr('To stay protected while NoXray is closed, turn on “Always-on VPN” and “Block connections without VPN”.'),
+            trailing: OutlinedButton(onPressed: MobileVpn.openVpnSettings, child: Text(tr('VPN settings'))),
+          ),
+        ],
+      );
+    }
     return _Section(
       title: tr('Kill switch'),
       note: tr(
@@ -309,12 +331,7 @@ class _KillSwitchSection extends StatelessWidget {
           value: ks.allowDNS,
           onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowDNS = v),
         ),
-        SettingSwitch(
-          title: tr('Keep blocking after I disconnect'),
-          subtitle: tr('Lockdown: nothing goes out until you reconnect or turn the kill switch off.'),
-          value: ks.keepOnDisconnect,
-          onChanged: (v) => state.mutate((s) => s.settings.killSwitch.keepOnDisconnect = v),
-        ),
+        keep,
         SettingRow(
           title: tr('Helper'),
           subtitle: helper.title,

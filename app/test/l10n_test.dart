@@ -74,6 +74,7 @@ void main() {
       for (final m in RoutingMode.values) m.title,
       for (final c in CaptureMode.values) c.title,
       for (final g in GeoSource.values) g.title,
+      for (final m in VpnAppMode.values) m.title,
       for (final l in LogLevel.values) l.title,
       for (final s in Section.values) s.name[0].toUpperCase() + s.name.substring(1),
       'Timeout',

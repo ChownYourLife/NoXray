@@ -489,13 +489,14 @@ class NodeRow extends StatelessWidget {
     final state = AppScope.of(context);
     final target = Target.node(node.id);
     final selected = state.store.selected == target;
-    final link = ProxyLink.export(node);
+    // Made when it's used, not on every rebuild of every row.
+    final shareable = ProxyLink.canExport(node);
     final unsupported = node.unsupportedReason;
     return _Row(
       selected: selected,
       onSelect: () => state.select(target),
       onConnect: () => state.selectAndConnect(target),
-      menu: (context) => _nodeMenu(context, state, node, link),
+      menu: (context) => _nodeMenu(context, state, node, ProxyLink.export(node)),
       leading: SizedBox(
         width: 28,
         child: Text(_flag(node.name) ?? '',
@@ -512,7 +513,7 @@ class NodeRow extends StatelessWidget {
           Tag(tr('Needs cert pin'), background: NX.orangeTint, foreground: NX.orangeText),
       ],
       latency: LatencyBadge(result: state.latencies[node.id], testing: state.testing.contains(node.id)),
-      qr: link == null ? null : () => _showQr(context, node.displayName, link),
+      qr: shareable ? () => _showQr(context, node.displayName, ProxyLink.export(node)!) : null,
     );
   }
 

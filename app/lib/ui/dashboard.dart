@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../platform/leak_test.dart';
+import '../platform/mobile_vpn.dart';
 import '../state/app_state.dart';
 import 'fox.dart';
 import 'shell.dart';
@@ -166,17 +168,34 @@ class _StatusBlock extends StatelessWidget {
   }
 }
 
-class _Elapsed extends StatelessWidget {
+class _Elapsed extends StatefulWidget {
   const _Elapsed({required this.since});
   final DateTime since;
 
   @override
-  Widget build(BuildContext context) => StreamBuilder<int>(
-        stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
-        builder: (context, _) => Text(
-          tr('Connected for {0}', ['\u2066${Format.duration(DateTime.now().difference(since))}\u2069']),
-          style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: NX.tabular),
-        ),
+  State<_Elapsed> createState() => _ElapsedState();
+}
+
+/// One timer for the widget's life: a stream made in build started over on every rebuild.
+class _ElapsedState extends State<_Elapsed> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(
+        tr('Connected for {0}', ['\u2066${Format.duration(DateTime.now().difference(widget.since))}\u2069']),
+        style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: NX.tabular),
       );
 }
 
@@ -254,10 +273,14 @@ class _KillSwitchCard extends StatelessWidget {
     final state = AppScope.of(context);
     final ks = state.store.settings.killSwitch;
     final String text;
-    if (state.usesVpn) {
-      text = tr('Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.');
-    } else if (!state.supportsKillSwitch) {
-      text = tr("The kill switch isn't available on this platform yet.");
+    if (!state.supportsKillSwitch) {
+      text = state.usesVpn
+          ? tr('Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.')
+          : tr("The kill switch isn't available on this platform yet.");
+    } else if (state.usesVpn) {
+      text = state.killSwitchEngaged
+          ? tr('Blocking: no app reaches the internet until you reconnect or turn the kill switch off.')
+          : tr("Apps can't reach the internet outside the VPN while NoXray restarts it or after a reconnect fails.");
     } else if (state.killSwitchEngaged) {
       text = tr('On: only Xray can reach the internet, so nothing leaks past the proxy, even if Xray crashes.');
     } else {
@@ -271,10 +294,17 @@ class _KillSwitchCard extends StatelessWidget {
         ]),
         const SizedBox(height: 6),
         Text(text, style: TextStyle(fontSize: 12, height: 1.35, color: state.killSwitchEngaged ? NX.blueText : NX.secondaryText)),
-        if (state.supportsKillSwitch) ...[
+        if (Platform.isMacOS) ...[
           const SizedBox(height: 8),
           Text(tr('macOS packet filter · helper: {0}', [state.helperState.title]),
               style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+        ],
+        if (state.usesVpn && state.supportsKillSwitch) ...[
+          const SizedBox(height: 8),
+          Text(tr('To stay protected while NoXray is closed, turn on “Always-on VPN” and “Block connections without VPN”.'),
+              style: const TextStyle(fontSize: 11, color: NX.tertiaryText, height: 1.35)),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: MobileVpn.openVpnSettings, child: Text(tr('VPN settings'))),
         ],
       ]),
     );

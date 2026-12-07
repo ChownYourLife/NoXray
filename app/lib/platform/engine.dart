@@ -13,6 +13,7 @@ import '../core/models.dart';
 import '../core/subscription.dart';
 import '../core/util.dart';
 import 'core_manager.dart';
+import 'mobile_vpn.dart';
 import 'system.dart';
 
 /// Owns the long-running Xray process and streams its output line by line.
@@ -82,7 +83,9 @@ class LatencyResult {
 class LatencyTester {
   /// "Real delay": a temporary Xray with one HTTP inbound per server, and a timed request
   /// through each of them. This measures the full path (handshake, TLS, upstream), like v2rayN.
-  /// [tun]: set while TUN mode runs, so the test connects around the TUN.
+  /// [tun]: set while TUN mode runs, so the test connects around the TUN. On Android the test core
+  /// runs inside the app (MobileVpn.startTest) and [xrayPath] is unused. [timeout] overrides the
+  /// per-request timeout from the settings.
   static Future<Map<String, LatencyResult>> realDelay({
     required AppStore store,
     required List<Target> targets,
@@ -91,27 +94,53 @@ class LatencyTester {
     TunContext? tun,
     required void Function(String) log,
     int rounds = 1,
+    Duration? timeout,
   }) async {
     final results = <String, LatencyResult>{};
     final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
-    final timeout = Duration(seconds: store.settings.latencyTimeout < 2 ? 2 : store.settings.latencyTimeout);
-    const batchSize = 32;
-    for (var start = 0; start < targets.length; start += batchSize) {
-      final batch = targets.sublist(start, start + batchSize > targets.length ? targets.length : start + batchSize);
-      final ports = await Net.freePorts(batch.length);
-      if (ports.length != batch.length) {
-        for (final t in batch) {
-          results[t.id] = LatencyResult.failure('No free local ports');
-        }
-        continue;
+    final wait = timeout ?? Duration(seconds: store.settings.latencyTimeout < 2 ? 2 : store.settings.latencyTimeout);
+    // All ports at once, so batches running side by side never get the same one.
+    final allPorts = await Net.freePorts(targets.length);
+    if (allPorts.length != targets.length) {
+      for (final t in targets) {
+        results[t.id] = LatencyResult.failure('No free local ports');
       }
+      return results;
+    }
+    // Batches run side by side, so a test takes about one timeout however many servers there are.
+    const batchSize = 32;
+    Future<void> runBatch(int start) async {
+      final end = start + batchSize > targets.length ? targets.length : start + batchSize;
+      final batch = targets.sublist(start, end);
+      final ports = allPorts.sublist(start, end);
       final built = XrayConfigBuilder(store).buildLatencyTest(
         [for (var i = 0; i < batch.length; i++) (batch[i], ports[i])],
         tun: tun,
       );
       built.failures.forEach((index, message) => results[batch[index].id] = LatencyResult.failure(message));
       final testable = [for (var i = 0; i < batch.length; i++) if (!built.failures.containsKey(i)) i];
-      if (testable.isEmpty) continue;
+      if (testable.isEmpty) return;
+
+      if (Platform.isAndroid) {
+        final id = newId();
+        try {
+          final error = await MobileVpn.startTest(id: id, config: jsonEncode(built.config), assets: Paths.assetsDir);
+          if (error != null) {
+            log('Latency test: Xray didn\'t start. $error');
+            for (final i in testable) {
+              results[batch[i].id] = LatencyResult.failure('Test core failed to start');
+            }
+            return;
+          }
+          final measured = await Future.wait(testable.map((i) => burst(url, ports[i], wait, rounds)));
+          for (var k = 0; k < testable.length; k++) {
+            results[batch[testable[k]].id] = measured[k];
+          }
+        } finally {
+          await MobileVpn.stopTest(id);
+        }
+        return;
+      }
 
       final configPath = p.join(Paths.runDir, 'test-${newId()}.json');
       await Paths.writePrivate(configPath, jsonEncode(built.config));
@@ -133,9 +162,9 @@ class LatencyTester {
           for (final i in testable) {
             results[batch[i].id] = LatencyResult.failure('Test core failed to start');
           }
-          continue;
+          return;
         }
-        final measured = await Future.wait(testable.map((i) => burst(url, ports[i], timeout, rounds)));
+        final measured = await Future.wait(testable.map((i) => burst(url, ports[i], wait, rounds)));
         for (var k = 0; k < testable.length; k++) {
           results[batch[testable[k]].id] = measured[k];
         }
@@ -152,6 +181,8 @@ class LatencyTester {
         }
       }
     }
+
+    await Future.wait([for (var start = 0; start < targets.length; start += batchSize) runBatch(start)]);
     return results;
   }
 
@@ -187,11 +218,15 @@ class LatencyTester {
       ..findProxy = ((_) => 'PROXY 127.0.0.1:$proxyPort');
     final stopwatch = Stopwatch()..start();
     try {
-      final request = await client.getUrl(url).timeout(timeout);
-      request.followRedirects = false;
-      final response = await request.close().timeout(timeout);
-      await response.drain<void>().timeout(timeout);
-      final code = response.statusCode;
+      // One deadline for the whole request.
+      final code = await () async {
+        final request = await client.getUrl(url);
+        request.followRedirects = false;
+        final response = await request.close();
+        await response.drain<void>();
+        return response.statusCode;
+      }()
+          .timeout(timeout);
       return code >= 200 && code < 400
           ? LatencyResult.success(stopwatch.elapsedMilliseconds)
           : LatencyResult.failure('HTTP $code');

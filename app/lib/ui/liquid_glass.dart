@@ -1195,7 +1195,9 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
       },
       onHorizontalDragUpdate: (d) {
         if (slot <= 0) return;
-        _x.to((_x.value + d.delta.dx / slot).clamp(0.0, n - 1.0), GlassSprings.resolve(context, GlassSprings.drag));
+        // Slots follow the reading direction: in RTL the first tab is on the right.
+        final dx = Directionality.of(context) == TextDirection.rtl ? -d.delta.dx : d.delta.dx;
+        _x.to((_x.value + dx / slot).clamp(0.0, n - 1.0), GlassSprings.resolve(context, GlassSprings.drag));
       },
       onHorizontalDragEnd: (_) {
         _dragging = false;
@@ -1215,8 +1217,8 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
               final stretch = reduce ? 1.0 : 1 + math.min(speed / 3000, 0.25);
               final lift = 1 + 0.14 * _lift.value;
               final ink = IconTheme.of(context).color ?? const Color(0xFF000000);
-              return Positioned(
-                left: _x.value * slot,
+              return PositionedDirectional(
+                start: _x.value * slot,
                 top: 0,
                 bottom: 0,
                 width: slot,

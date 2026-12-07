@@ -4,14 +4,16 @@
 #
 # Usage: bash tool/build_core.sh [--force] [target ...]
 #   targets: macos (universal arm64 + x86_64, needs a Mac), windows-x64, windows-arm64,
-#            linux-x64, linux-arm64, or the groups windows, linux, all.
+#            linux-x64, linux-arm64, android (libxray.so for arm64-v8a, armeabi-v7a and
+#            x86_64; needs the Android NDK), or the groups windows, linux, all.
 #            Default: this computer's platform.
 #   --force  rebuild even when the output already matches the pinned commit, and download the
 #            geo files again.
 #
 # Output: build/core/<target>/ with xray (xray.exe and wxray.exe on Windows), geoip.dat,
 # geosite.dat, LICENSE and SOURCE.txt. tool/build_macos.sh and tool/build_linux.sh put that folder
-# inside the app; `flutter run` finds it there by itself.
+# inside the app; `flutter run` finds it there by itself. Android: build/core/android/jniLibs/<abi>/
+# libxray.so (the core with android/xray/bridge.go) and build/core/android/assets/core/ (the rest), which the Gradle build packs into the APK.
 #
 # Environment:
 #   XRAY_SRC=/path/to/Xray-core  build that checkout as it is (core development) instead of
@@ -19,6 +21,7 @@
 #   XRAY_REPO, XRAY_COMMIT       override tool/xray_core.env
 #   GOTOOLCHAIN=go1.27.3         compile with exactly the Go version the servers use
 #   GOPROXY                      if Go can't download modules from where you are
+#   ANDROID_NDK_HOME             the Android NDK (otherwise the newest in $ANDROID_HOME/ndk/)
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,11 +34,11 @@ fail() { echo "build_core: $*" >&2; exit 1; }
 for arg in "$@"; do
   case "$arg" in
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    macos|windows-x64|windows-arm64|linux-x64|linux-arm64) TARGETS+=("$arg") ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    macos|windows-x64|windows-arm64|linux-x64|linux-arm64|android) TARGETS+=("$arg") ;;
     windows) TARGETS+=(windows-x64 windows-arm64) ;;
     linux) TARGETS+=(linux-x64 linux-arm64) ;;
-    all) TARGETS+=(macos windows-x64 windows-arm64 linux-x64 linux-arm64) ;;
+    all) TARGETS+=(macos windows-x64 windows-arm64 linux-x64 linux-arm64 android) ;;
     *) fail "unknown target '$arg' (see --help)" ;;
   esac
 done
@@ -112,11 +115,11 @@ MODULE="$(cd "$SRC" && go list -m)" || { download_hint; fail "Go couldn't prepar
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"
 [[ -n "${XRAY_SRC:-}" ]] || STAMP="$REPO@$COMMIT $GO_VERSION"
 
-go_build() { # output goos goarch [extra linker flags]
-  local out="$1" goos="$2" goarch="$3" extra="${4:-}"
+go_build() { # output goos goarch [extra linker flags] [package] [extra go build flags...]
+  local out="$1" goos="$2" goarch="$3" extra="${4:-}" pkg="${5:-./main}"
   echo "  $goos/$goarch → ${out#"$APP_DIR"/}"
-  (cd "$SRC" && GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false \
-    -ldflags="-s -w -buildid= $extra -X $MODULE/core.build=$BUILD" -o "$out" ./main) || {
+  (cd "$SRC" && GOOS="$goos" GOARCH="$goarch" go build -trimpath -buildvcs=false "${@:6}" \
+    -ldflags="-s -w -buildid= $extra -X $MODULE/core.build=$BUILD" -o "$out" "$pkg") || {
     download_hint
     fail "the build for $goos/$goarch failed."
   }
@@ -175,10 +178,25 @@ up_to_date() { # folder executable
   [[ $FORCE == 0 && -n "$STAMP" && -x "$1/$2" && -f "$1/.stamp" && "$(cat "$1/.stamp")" == "$STAMP" ]]
 }
 
+android_ndk() {
+  local ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}}"
+  if [[ -z "$ndk" ]]; then
+    local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+    ndk="$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -1)"
+    [[ -n "$ndk" ]] || ndk=/opt/homebrew/share/android-ndk
+  fi
+  local bin
+  bin="$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1)"
+  [[ -n "$bin" ]] || fail "the Android NDK wasn't found. Install it (Android Studio › SDK Manager › NDK, or brew install --cask android-ndk) or set ANDROID_NDK_HOME."
+  echo "$bin"
+}
+
 fetch_geo
 
+BASE_STAMP="$STAMP"
 for target in "${TARGETS[@]}"; do
   dir="$OUT_ROOT/$target"
+  STAMP="$BASE_STAMP"
   case "$target" in
     macos)
       if up_to_date "$dir" xray; then echo "› $target: already built from ${COMMIT:0:7}"; package "$dir"; continue; fi
@@ -207,6 +225,38 @@ for target in "${TARGETS[@]}"; do
       mkdir -p "$dir"
       go_build "$dir/xray" linux "$goarch"
       chmod 755 "$dir/xray"
+      ;;
+    android)
+      # The bridge is part of what's built, so its contents go into the stamp.
+      bridge="$APP_DIR/android/xray/bridge.go"
+      [[ -z "$STAMP" ]] || STAMP="$STAMP bridge:$(sha256_of "$bridge")"
+      libs="$dir/jniLibs"
+      if [[ $FORCE == 0 && -n "$STAMP" && -f "$dir/assets/core/.stamp" && "$(cat "$dir/assets/core/.stamp")" == "$STAMP" ]]; then
+        echo "› $target: already built from ${COMMIT:0:7}"; package "$dir/assets/core"; continue
+      fi
+      ndk_bin="$(android_ndk)"
+      echo "› Building the core for ${target}…"
+      rm -rf "$libs"
+      # cgo won't build from an -overlay folder, so the bridge sits in the checkout while it builds.
+      mkdir -p "$SRC/noxray_android"
+      cp "$bridge" "$SRC/noxray_android/"
+      trap 'rm -rf "$SRC/noxray_android"' EXIT
+      for abi in arm64-v8a armeabi-v7a x86_64; do
+        case "$abi" in
+          arm64-v8a) goarch=arm64 cc=aarch64-linux-android21-clang ;;
+          armeabi-v7a) goarch=arm cc=armv7a-linux-androideabi21-clang ;;
+          x86_64) goarch=amd64 cc=x86_64-linux-android21-clang ;;
+        esac
+        mkdir -p "$libs/$abi"
+        # 16 KB pages: Android 15 devices and Google Play need the library aligned for them.
+        # -checklinkname=0: wlynxg/anet (interface lookups on Android) links to net internals.
+        CGO_ENABLED=1 GOARM=7 CC="$ndk_bin/$cc" go_build "$libs/$abi/libxray.so" android "$goarch" \
+          "-checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" ./noxray_android -buildmode=c-shared
+        rm -f "$libs/$abi/libxray.h"
+      done
+      rm -rf "$SRC/noxray_android"
+      dir="$dir/assets/core"
+      mkdir -p "$dir"
       ;;
   esac
   package "$dir"

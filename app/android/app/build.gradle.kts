@@ -29,6 +29,14 @@ android {
         versionName = flutter.versionName
     }
 
+    // NoDelay's Xray core (libxray.so) and its geo files, from `tool/build_core.sh android`.
+    sourceSets.getByName("main") {
+        jniLibs.srcDir("../../build/core/android/jniLibs")
+        assets.srcDir("../../build/core/android/assets")
+    }
+    // Compressed in the APK (about a third of the size) and unpacked on install: the APK is downloaded, often on slow links.
+    packaging.jniLibs.useLegacyPackaging = true
+
     // Releases are signed with NoXray's own key, so a new version installs over the old one. CI passes
     // it in from repository secrets; without these variables, release builds use the debug key.
     val keystore = System.getenv("NOXRAY_KEYSTORE")

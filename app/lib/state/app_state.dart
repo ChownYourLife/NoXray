@@ -118,11 +118,17 @@ class AppState extends ChangeNotifier {
 
   bool get supportsSystemProxy => isDesktop;
   bool get supportsTun => Platform.isMacOS;
-  bool get supportsKillSwitch => Platform.isMacOS;
+  bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid;
   bool get usesVpn => isMobile;
 
   /// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
   bool get supportsPerApp => Platform.isMacOS || Platform.isWindows;
+
+  /// Android's VPN takes all apps, only the picked ones, or all but the picked ones.
+  bool get supportsVpnApps => Platform.isAndroid;
+
+  /// The per-app VPN mode in effect: with no apps picked, every app goes through.
+  VpnAppMode get vpnAppMode => store.settings.vpnApps.isEmpty ? VpnAppMode.all : store.settings.vpnAppMode;
 
   /// The picked apps that need the per-app TUN (none in full TUN mode, which already takes every app).
   List<String> get perApps =>
@@ -173,7 +179,13 @@ class AppState extends ChangeNotifier {
   }
 
   String get _captureSummary {
-    if (usesVpn) return tr('Every app on this device goes through the VPN.');
+    if (usesVpn) {
+      return switch (vpnAppMode) {
+        VpnAppMode.all => tr('Every app on this device goes through the VPN.'),
+        VpnAppMode.only => tr('Only the apps you picked go through the VPN.'),
+        VpnAppMode.bypass => tr('Every app goes through the VPN, except the ones you picked.'),
+      };
+    }
     final inbound = store.settings.inbound;
     switch (captureMode) {
       case CaptureMode.systemProxy:
@@ -216,6 +228,13 @@ class AppState extends ChangeNotifier {
       launchAtLogin = await LaunchAtLogin.isEnabled();
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
+      // The VPN outlives the app's window: pick it up again.
+      final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
+      killSwitchEngaged = vpn == 'blocking';
+      if (vpn == 'connected') {
+        _runningTarget = store.selected;
+        _set(ConnStatus.connected);
+      }
     }
     final first = store.nodes.firstOrNull;
     if (store.selected == null && first != null) store.selected = Target.node(first.id);
@@ -525,30 +544,54 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _startVpn(Target target) async {
+    // Before the build: on first use it puts the geo files in place, which the routing rules read.
+    if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    _metricsPort = (await Net.freePorts(1)).firstOrNull;
     final builder = XrayConfigBuilder(store, assets: _assets());
-    final config = builder.buildMain(target);
+    final config = builder.buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid);
     warnings = List.of(builder.warnings);
-    if (!await MobileVpn.prepare()) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    for (final warning in builder.warnings) {
+      logs.add('⚠️ $warning', LogLevel.warning);
+    }
+    final settings = store.settings;
+    final outcome = MobileVpn.events.firstWhere((e) => const {'connected', 'failed', 'blocking'}.contains(e['state']));
     await MobileVpn.start(
       config: jsonEncode(config),
       name: nameOf(target),
       assets: Paths.assetsDir,
-      killSwitch: store.settings.killSwitch.enabled,
+      killSwitch: settings.killSwitch.enabled,
+      appMode: vpnAppMode.name,
+      apps: settings.vpnApps,
     );
+    final event = await outcome.timeout(const Duration(seconds: 30),
+        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.')));
+    killSwitchEngaged = event['state'] == 'blocking';
+    if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
     _runningTarget = target;
+    _runningConfigText = _vpnSignature(config);
   }
+
+  /// What a running VPN was started from: a change means a restart.
+  String _vpnSignature(Json config) => jsonEncode([config, vpnAppMode.name, store.settings.vpnApps]);
 
   void _mobileEvent(Map<Object?, Object?> event) {
     final state = event['state'];
+    // While connecting, _startVpn takes the outcome.
+    if (status == ConnStatus.connecting || state == 'connecting') return;
     final message = event['message'] is String ? event['message'] as String : null;
-    if (state == 'connected' && status != ConnStatus.connected) {
-      _set(ConnStatus.connected);
-    } else if (state == 'disconnected' && status == ConnStatus.connected) {
-      _set(ConnStatus.disconnected);
-      logs.add('The VPN was turned off.');
-    } else if (state == 'failed') {
+    killSwitchEngaged = state == 'blocking';
+    if (state == 'connected') {
+      // The always-on VPN, started by Android.
+      _runningTarget ??= store.selected;
+      if (status != ConnStatus.connected) _set(ConnStatus.connected);
+    } else if (state == 'failed' || message != null) {
       _set(ConnStatus.failed, failure: message ?? tr('The VPN stopped.'));
       if (message != null) logs.add(message, LogLevel.error);
+    } else if (status == ConnStatus.connected) {
+      _set(ConnStatus.disconnected);
+      logs.add('The VPN was turned off.');
+    } else {
+      notifyListeners();
     }
   }
 
@@ -649,11 +692,15 @@ class AppState extends ChangeNotifier {
     traffic.stop();
     if (usesVpn) {
       try {
-        await MobileVpn.stop();
+        await MobileVpn.stop(block: keepKillSwitch);
       } on Object {
         // Nothing to stop.
       }
+      if (keepKillSwitch != killSwitchEngaged) logs.add(keepKillSwitch ? 'Kill switch engaged.' : 'Kill switch released.');
+      killSwitchEngaged = keepKillSwitch;
       _runningTarget = null;
+      _runningConfigText = null;
+      notifyListeners();
       return;
     }
     if (systemProxyApplied) await _clearProxyQuietly();
@@ -920,7 +967,15 @@ class AppState extends ChangeNotifier {
     final target = store.selected ?? _runningTarget;
     if (!isConnected || target == null) return;
     if (usesVpn) {
-      if (target != _runningTarget) await _restart(target);
+      final String signature;
+      try {
+        signature = _vpnSignature(XrayConfigBuilder(store, assets: _assets())
+            .buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid));
+      } on Object catch (e) {
+        show(_message(e), error: true);
+        return;
+      }
+      if (signature != _runningConfigText || target != _runningTarget) await _restart(target);
       return;
     }
     String text;
@@ -952,11 +1007,7 @@ class AppState extends ChangeNotifier {
     traffic.stop();
     try {
       if (usesVpn) {
-        try {
-          await MobileVpn.stop();
-        } on Object {
-          // ignore
-        }
+        // The service swaps Xray behind the same VPN interface, so nothing slips out meanwhile.
         await _startVpn(target);
       } else {
         await _stopCore();
@@ -969,7 +1020,9 @@ class AppState extends ChangeNotifier {
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Restart failed: $message', LogLevel.error);
-      if (killSwitchEngaged) {
+      if (usesVpn) {
+        await _teardown(keepKillSwitch: store.settings.killSwitch.enabled);
+      } else if (killSwitchEngaged) {
         await _stopTun();
       } else {
         await _teardown(keepKillSwitch: false);
@@ -1042,7 +1095,16 @@ class AppState extends ChangeNotifier {
       s.nodes.addAll(nodes);
       s.selected ??= Target.node(nodes.first.id);
     });
+    pickFastest(nodes);
   }
+
+  /// After servers are added: a spam ping that ends within 3 seconds, then the fastest of them
+  /// becomes the selected server. It never connects.
+  Future<void> pickFastest(List<Node> nodes) => useFastest(nodes, 5, pickFastestTimeout);
+
+  /// 5 requests start within 0.8 s; starting and stopping the test core takes about 0.2 s more.
+  static const pickFastestTimeout = Duration(milliseconds: 1700);
+
 
   void saveNode(Node node) {
     final index = store.nodes.indexWhere((n) => n.id == node.id);
@@ -1122,7 +1184,7 @@ class AppState extends ChangeNotifier {
           ..url = text
           ..name = uri.host;
         mutate((s) => s.subscriptions.add(subscription));
-        refreshSubscription(subscription.id);
+        refreshSubscription(subscription.id).then((_) => pickFastest(nodesIn(subscription.id)));
         return tr('Added subscription {0}.', [subscription.name]);
       }
     }
@@ -1190,7 +1252,7 @@ class AppState extends ChangeNotifier {
     final index = store.subscriptions.indexWhere((s) => s.id == subscription.id);
     if (index < 0) {
       mutate((s) => s.subscriptions.add(subscription));
-      refreshSubscription(subscription.id);
+      refreshSubscription(subscription.id).then((_) => pickFastest(nodesIn(subscription.id)));
     } else {
       mutate((s) => s.subscriptions[index] = subscription);
     }
@@ -1304,9 +1366,10 @@ class AppState extends ChangeNotifier {
     leakError = null;
     notifyListeners();
     try {
-      // With TUN the app's own traffic is captured like everything else, so it goes direct.
+      // With TUN the app's own traffic is captured like everything else, so it goes direct. Android's
+      // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
       leakReport = await LeakReport.run(
-        proxyPort: isDesktop && isConnected && !tunRunning ? store.settings.inbound.httpPort : null,
+        proxyPort: isConnected && !tunRunning && (isDesktop || Platform.isAndroid) ? store.settings.inbound.httpPort : null,
         viaNoXray: isConnected,
       );
     } on Object catch (e) {
@@ -1321,14 +1384,16 @@ class AppState extends ChangeNotifier {
   // MARK: Latency
 
   /// [rounds] > 1 is "spam ping": that many requests per target within a second, showing their median.
-  Future<void> testLatency(List<Target> targets, {int rounds = 1}) async {
+  /// [timeout] overrides the per-request timeout from the settings.
+  Future<void> testLatency(List<Target> targets, {int rounds = 1, Duration? timeout}) async {
     final pending = targets.where((t) => !testing.contains(t.id)).toList();
     if (pending.isEmpty) return;
-    if (!isDesktop) {
+    if (Platform.isIOS) {
       show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
       return;
     }
-    final xray = CoreManager.locate();
+    // Android runs the test core inside the app (MobileVpn.startTest).
+    final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) {
       show(missingCoreMessage, error: true);
       return;
@@ -1343,6 +1408,7 @@ class AppState extends ChangeNotifier {
       tun: tunRunning ? _tunContext : null,
       log: (message) => logs.add(message, LogLevel.warning),
       rounds: rounds,
+      timeout: timeout,
     );
     latencies.addAll(results);
     testing.removeAll(pending.map((t) => t.id));
@@ -1361,13 +1427,15 @@ class AppState extends ChangeNotifier {
   Future<void> selectFastest(String? subscriptionId) => useFastest(nodesIn(subscriptionId));
 
   /// Tests [among] (every server by default) and switches to the fastest.
-  Future<void> useFastest([List<Node>? among]) async {
+  Future<void> useFastest([List<Node>? among, int rounds = 1, Duration? timeout]) async {
     final group = (among ?? store.nodes).where((n) => n.unsupportedReason == null).toList();
     if (group.isEmpty) return;
-    await testLatency(group.map((n) => Target.node(n.id)).toList());
+    await testLatency(group.map((n) => Target.node(n.id)).toList(), rounds: rounds, timeout: timeout);
     Node? best;
     var bestMs = 1 << 30;
     for (final node in group) {
+      // Deleted while the test ran.
+      if (store.node(node.id) == null) continue;
       final ms = latencies[node.id]?.milliseconds;
       if (ms != null && ms < bestMs) {
         best = node;
@@ -1404,7 +1472,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     mutate((s) => s.settings.killSwitch.enabled = enabled);
-    if (!isOn && !enabled && killSwitchEngaged) {
+    if (!isOn && !enabled && killSwitchEngaged && usesVpn) {
+      await _teardown(keepKillSwitch: false);
+    } else if (!isOn && !enabled && killSwitchEngaged) {
       try {
         await KillSwitch.disable();
       } on Object {

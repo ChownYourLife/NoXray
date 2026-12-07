@@ -150,4 +150,35 @@ void main() {
 
     expect(result, 'delete');
   });
+
+  for (final direction in TextDirection.values) {
+    testWidgets('GlassTabBar bubble sits under the selected tab (${direction.name})', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Directionality(
+          textDirection: direction,
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                width: 300,
+                child: GlassTabBar(
+                  items: const [
+                    GlassTabItem(icon: Icon(Icons.home), label: 'A'),
+                    GlassTabItem(icon: Icon(Icons.list), label: 'B'),
+                    GlassTabItem(icon: Icon(Icons.more_horiz), label: 'C'),
+                  ],
+                  selectedIndex: 0,
+                  onSelected: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final bubble = find.byWidgetPredicate((w) => w is PositionedDirectional);
+      expect(tester.getCenter(bubble).dx, closeTo(tester.getCenter(find.text('A')).dx, 1));
+    });
+  }
 }

@@ -200,4 +200,6 @@ const faSettings = <String, String>{
   'Clear': 'پاک کردن',
   'Filter': 'فیلتر',
   'Nothing here yet.': 'هنوز چیزی اینجا نیست.',
+  "Keeps the VPN closed while NoXray restarts it or after a reconnect fails, so apps can't reach the internet outside it.": 'وقتی NoXray اتصال را از نو راه می‌اندازد یا اتصال دوباره ناموفق می‌شود، VPN را بسته نگه می‌دارد تا برنامه‌ها بیرون از آن به اینترنت دسترسی نداشته باشند.',
+  'Always-on VPN': 'VPN همیشه روشن',
 };

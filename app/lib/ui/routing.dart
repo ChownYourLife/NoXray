@@ -4,6 +4,7 @@ import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'theme.dart';
+import 'vpn_apps.dart';
 import 'widgets.dart';
 
 class RoutingPage extends StatelessWidget {
@@ -82,6 +83,7 @@ class RoutingPage extends StatelessWidget {
           ),
         ]),
       ),
+      if (state.supportsVpnApps) ...[const SizedBox(height: 18), const VpnAppsCard()],
       const SizedBox(height: 18),
       Row(children: [
         Expanded(child: SectionLabel(tr('Your rules (first match wins)'))),

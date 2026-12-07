@@ -157,4 +157,6 @@ const faState = <String, String>{
   'Tested through NoXray': 'از طریق NoXray آزمایش شد',
   'Tested without NoXray: not connected': 'بدون NoXray آزمایش شد: متصل نیستید',
   'The leak test could not finish: {0}': 'تست نشت کامل نشد: {0}',
+  'Only the apps you picked go through the VPN.': 'فقط برنامه‌هایی که انتخاب کرده‌اید از VPN عبور می‌کنند.',
+  'Every app goes through the VPN, except the ones you picked.': 'همهٔ برنامه‌ها به‌جز آن‌هایی که انتخاب کرده‌اید از VPN عبور می‌کنند.',
 };
