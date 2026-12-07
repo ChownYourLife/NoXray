@@ -28,6 +28,8 @@ import (
 var (
 	lock     sync.Mutex
 	instance *core.Instance
+	// Short-lived instances for delay tests, by the id the app gave them.
+	tests = map[string]*core.Instance{}
 )
 
 func goString(env *C.JNIEnv, s C.jstring) string {
@@ -72,6 +74,33 @@ func Java_io_github_chownyourlife_noxray_Xray_stop(env *C.JNIEnv, class C.jclass
 	lock.Lock()
 	defer lock.Unlock()
 	stop()
+}
+
+// Xray.startTest(id, config, assets): runs a delay-test config next to the VPN's instance. Null, or why it couldn't start.
+//
+//export Java_io_github_chownyourlife_noxray_Xray_startTest
+func Java_io_github_chownyourlife_noxray_Xray_startTest(env *C.JNIEnv, class C.jclass, id, config, assets C.jstring) C.jstring {
+	lock.Lock()
+	defer lock.Unlock()
+	os.Setenv("XRAY_LOCATION_ASSET", goString(env, assets))
+	server, err := core.StartInstance("json", []byte(goString(env, config)))
+	if err != nil {
+		return javaString(env, err.Error())
+	}
+	tests[goString(env, id)] = server
+	return 0
+}
+
+//export Java_io_github_chownyourlife_noxray_Xray_stopTest
+func Java_io_github_chownyourlife_noxray_Xray_stopTest(env *C.JNIEnv, class C.jclass, id C.jstring) {
+	key := goString(env, id)
+	lock.Lock()
+	server := tests[key]
+	delete(tests, key)
+	lock.Unlock()
+	if server != nil {
+		server.Close()
+	}
 }
 
 func main() {}

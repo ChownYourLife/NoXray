@@ -14,4 +14,9 @@ object Xray {
     @JvmStatic external fun start(config: String, assets: String, fd: Int): String?
 
     @JvmStatic external fun stop()
+
+    /** Runs a delay-test config (local HTTP inbounds) as its own instance, beside the VPN's. Returns null, or why it couldn't start. */
+    @JvmStatic external fun startTest(id: String, config: String, assets: String): String?
+
+    @JvmStatic external fun stopTest(id: String)
 }

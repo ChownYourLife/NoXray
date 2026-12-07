@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 /// * `start` {config: Xray JSON, name: String, assets: geo-file folder, mtu: int, killSwitch: bool}.
 ///   Returns at once; an event then says 'connected' or 'failed'.
 /// * `stop`, `status` → 'disconnected' | 'connecting' | 'connected' | 'disconnecting'.
+/// * `startTest` {id, config: Xray JSON, assets} → String? (null, or why it failed): a delay-test
+///   instance beside the VPN's. `stopTest` {id} ends it. Android only.
 /// * events: {state: same values or 'failed', message: String?}.
 class MobileVpn {
   static const _channel = MethodChannel('noxray/vpn');
@@ -38,6 +40,11 @@ class MobileVpn {
       });
 
   static Future<void> stop() => _channel.invokeMethod<void>('stop');
+
+  static Future<String?> startTest({required String id, required String config, required String assets}) =>
+      _channel.invokeMethod<String>('startTest', {'id': id, 'config': config, 'assets': assets});
+
+  static Future<void> stopTest(String id) => _channel.invokeMethod<void>('stopTest', {'id': id});
 
   static Future<String> status() async => await _channel.invokeMethod<String>('status') ?? 'disconnected';
 

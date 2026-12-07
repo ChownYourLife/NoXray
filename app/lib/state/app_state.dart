@@ -1058,7 +1058,16 @@ class AppState extends ChangeNotifier {
       s.nodes.addAll(nodes);
       s.selected ??= Target.node(nodes.first.id);
     });
+    pickFastest(nodes);
   }
+
+  /// After servers are added: a spam ping that ends within 3 seconds, then the fastest of them
+  /// becomes the selected server. It never connects.
+  Future<void> pickFastest(List<Node> nodes) => useFastest(nodes, 5, pickFastestTimeout);
+
+  /// 5 requests start within 0.8 s; starting and stopping the test core takes about 0.2 s more.
+  static const pickFastestTimeout = Duration(milliseconds: 1700);
+
 
   void saveNode(Node node) {
     final index = store.nodes.indexWhere((n) => n.id == node.id);
@@ -1138,7 +1147,7 @@ class AppState extends ChangeNotifier {
           ..url = text
           ..name = uri.host;
         mutate((s) => s.subscriptions.add(subscription));
-        refreshSubscription(subscription.id);
+        refreshSubscription(subscription.id).then((_) => pickFastest(nodesIn(subscription.id)));
         return tr('Added subscription {0}.', [subscription.name]);
       }
     }
@@ -1206,7 +1215,7 @@ class AppState extends ChangeNotifier {
     final index = store.subscriptions.indexWhere((s) => s.id == subscription.id);
     if (index < 0) {
       mutate((s) => s.subscriptions.add(subscription));
-      refreshSubscription(subscription.id);
+      refreshSubscription(subscription.id).then((_) => pickFastest(nodesIn(subscription.id)));
     } else {
       mutate((s) => s.subscriptions[index] = subscription);
     }
@@ -1337,14 +1346,16 @@ class AppState extends ChangeNotifier {
   // MARK: Latency
 
   /// [rounds] > 1 is "spam ping": that many requests per target within a second, showing their median.
-  Future<void> testLatency(List<Target> targets, {int rounds = 1}) async {
+  /// [timeout] overrides the per-request timeout from the settings.
+  Future<void> testLatency(List<Target> targets, {int rounds = 1, Duration? timeout}) async {
     final pending = targets.where((t) => !testing.contains(t.id)).toList();
     if (pending.isEmpty) return;
-    if (!isDesktop) {
+    if (Platform.isIOS) {
       show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
       return;
     }
-    final xray = CoreManager.locate();
+    // Android runs the test core inside the app (MobileVpn.startTest).
+    final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) {
       show(missingCoreMessage, error: true);
       return;
@@ -1359,6 +1370,7 @@ class AppState extends ChangeNotifier {
       tun: tunRunning ? _tunContext : null,
       log: (message) => logs.add(message, LogLevel.warning),
       rounds: rounds,
+      timeout: timeout,
     );
     latencies.addAll(results);
     testing.removeAll(pending.map((t) => t.id));
@@ -1377,13 +1389,15 @@ class AppState extends ChangeNotifier {
   Future<void> selectFastest(String? subscriptionId) => useFastest(nodesIn(subscriptionId));
 
   /// Tests [among] (every server by default) and switches to the fastest.
-  Future<void> useFastest([List<Node>? among]) async {
+  Future<void> useFastest([List<Node>? among, int rounds = 1, Duration? timeout]) async {
     final group = (among ?? store.nodes).where((n) => n.unsupportedReason == null).toList();
     if (group.isEmpty) return;
-    await testLatency(group.map((n) => Target.node(n.id)).toList());
+    await testLatency(group.map((n) => Target.node(n.id)).toList(), rounds: rounds, timeout: timeout);
     Node? best;
     var bestMs = 1 << 30;
     for (final node in group) {
+      // Deleted while the test ran.
+      if (store.node(node.id) == null) continue;
       final ms = latencies[node.id]?.milliseconds;
       if (ms != null && ms < bestMs) {
         best = node;

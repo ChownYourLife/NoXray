@@ -42,6 +42,17 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "status" -> result.success(NoXrayVpnService.state)
+                // Delay tests: Xray loads the config off the main thread.
+                "startTest" -> Thread {
+                    val error = Xray.missing ?: Xray.startTest(
+                        call.argument<String>("id")!!, call.argument<String>("config")!!, call.argument<String>("assets")!!,
+                    )
+                    runOnUiThread { result.success(error) }
+                }.start()
+                "stopTest" -> Thread {
+                    if (Xray.missing == null) Xray.stopTest(call.argument<String>("id")!!)
+                    runOnUiThread { result.success(null) }
+                }.start()
                 else -> result.notImplemented()
             }
         }
