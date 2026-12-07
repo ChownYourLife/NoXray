@@ -16,7 +16,7 @@ compiled from source and shipped inside the app. It never downloads another core
 | macOS | System proxy, TUN mode, kill switch (through the helper), menu bar, open at login | — |
 | Windows | System proxy, manual mode, tray, open at login | TUN (wintun) and kill switch |
 | Linux | System proxy (GNOME, KDE), manual mode, tray, open at login | TUN and kill switch |
-| Android | The whole interface | Xray inside `VpnService` |
+| Android | VPN for every app (Xray runs inside `VpnService`), traffic counters | Delay tests, per-app VPN |
 | iOS | The whole interface | Xray inside a Network Extension (needs a paid Apple developer account) |
 
 Everything else is shared: servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
@@ -76,6 +76,22 @@ bash tool/build_linux.sh     # core + app, into build/linux/x64/release/bundle/
 
 For `flutter run -d windows` or `-d linux`, build the core once with `tool/build_core.ps1` or
 `tool/build_core.sh`; the app finds it in `build/core/`.
+
+## Build for Android
+
+You need Go, the Android SDK and the Android NDK (Android Studio › SDK Manager › NDK, or
+`brew install --cask android-ndk`; set `ANDROID_NDK_HOME` if the script can't find it). In `app`:
+
+```sh
+bash tool/build_core.sh android
+flutter build apk --release
+```
+
+The first command compiles the core, with `android/xray/bridge.go`, into `libxray.so` for
+arm64-v8a, armeabi-v7a and x86_64, and puts the geo files, `LICENSE` and `SOURCE.txt` next to it
+in `build/core/android/`. Gradle packs all of it into the APK. The app runs Xray inside its own
+process and hands it the VPN's file descriptor through Xray's tun inbound. NoXray itself is left
+out of the VPN, so the core's own connections go straight to the network.
 
 ## NoDelay's Xray core
 

@@ -4,8 +4,10 @@ import 'package:flutter/services.dart';
 /// talks to native code over these channels.
 ///
 /// Contract (the native side implements it):
-/// * `prepare` → bool. Android: asks for VPN permission. iOS: saves the tunnel configuration.
+/// * `prepare` {assets: geo-file folder} → bool. Android: asks for VPN permission and puts the geo
+///   files shipped in the APK into `assets`. iOS: saves the tunnel configuration.
 /// * `start` {config: Xray JSON, name: String, assets: geo-file folder, mtu: int, killSwitch: bool}.
+///   Returns at once; an event then says 'connected' or 'failed'.
 /// * `stop`, `status` → 'disconnected' | 'connecting' | 'connected' | 'disconnecting'.
 /// * events: {state: same values or 'failed', message: String?}.
 class MobileVpn {
@@ -17,7 +19,8 @@ class MobileVpn {
   static Stream<Map<Object?, Object?>> get events => _stream ??=
       _events.receiveBroadcastStream().map((event) => event is Map ? event : const <Object?, Object?>{});
 
-  static Future<bool> prepare() async => await _channel.invokeMethod<bool>('prepare') ?? false;
+  static Future<bool> prepare({required String assets}) async =>
+      await _channel.invokeMethod<bool>('prepare', {'assets': assets}) ?? false;
 
   static Future<void> start({
     required String config,

@@ -60,6 +60,7 @@ class XrayConfigBuilder {
   final Map<String, Node> _nodes = {};
   final Map<String, ProxyChain> _chains = {};
   TunContext? _tun;
+  bool _vpn = false;
 
   AppSettings get _settings => store.settings;
   RoutingSettings get _routing => store.routing;
@@ -76,10 +77,12 @@ class XrayConfigBuilder {
 
   // MARK: Entry points
 
-  /// The config used while connected. Pass [tun] while TUN mode is on.
-  Json buildMain(Target target, {int? metricsPort, TunContext? tun}) {
+  /// The config used while connected. Pass [tun] while TUN mode is on. [vpn]: Android's VPN, whose
+  /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
+  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false}) {
     warnings.clear();
     _tun = tun;
+    _vpn = vpn;
     try {
       final inbound = _settings.inbound;
       if (inbound.socksPort == inbound.httpPort) {
@@ -132,10 +135,8 @@ class XrayConfigBuilder {
       }
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
-      if (tun != null) {
-        outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
-        if (tun.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
-      }
+      if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
+      if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
 
       return {
         'log': _logObject(),
@@ -156,6 +157,7 @@ class XrayConfigBuilder {
       };
     } finally {
       _tun = null;
+      _vpn = false;
     }
   }
 
@@ -676,6 +678,20 @@ class XrayConfigBuilder {
         'sniffing': sniffing(),
       },
     ];
+    if (_vpn) {
+      // Xray takes the VPN's file descriptor from XRAY_TUN_FD (set by android/xray/bridge.go). The
+      // packets carry only IP addresses, so sniffing is always on, as below.
+      result.add({
+        'tag': tunInboundTag,
+        'protocol': 'tun',
+        'settings': <String, dynamic>{},
+        'sniffing': {
+          'enabled': true,
+          'destOverride': ['http', 'tls', 'quic'],
+          'routeOnly': true,
+        },
+      });
+    }
     final tun = _tun;
     if (tun != null) {
       // Where the TUN frontend delivers captured traffic. TUN traffic carries only IP addresses,
@@ -811,8 +827,9 @@ class XrayConfigBuilder {
     if (hosts.isNotEmpty) dns['hosts'] = hosts;
     dns['servers'] = servers;
     final strategy = _settings.dns.queryStrategy.trim();
-    // The TUN captures IPv4 only; IPv6 answers would send apps around it.
-    dns['queryStrategy'] = _tun != null ? 'UseIPv4' : (strategy.isEmpty ? 'UseIP' : strategy);
+    // The TUN captures IPv4 only; IPv6 answers would send apps around it. (Android's VPN takes IPv6
+    // too, but the proxy servers may not reach IPv6 sites.)
+    dns['queryStrategy'] = _tun != null || _vpn ? 'UseIPv4' : (strategy.isEmpty ? 'UseIP' : strategy);
     return dns;
   }
 
@@ -862,7 +879,7 @@ class XrayConfigBuilder {
     final rules = <Json>[];
     void add(Json rule) => rules.add({'type': 'field', ...rule});
 
-    if (_tun != null) {
+    if (_tun != null || _vpn) {
       // Every DNS query captured by the TUN (the system resolver points at 198.18.0.2, and apps
       // with their own resolvers use port 53 too) is answered by Xray's DNS.
       add({

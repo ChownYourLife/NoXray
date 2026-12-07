@@ -138,6 +138,17 @@ void main() {
       expect(first['outboundTag'], 'dns-out');
     });
 
+    test('Android VPN reads packets through a tun inbound and answers its DNS', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), vpn: true);
+      final tun = (config['inbounds'] as List).firstWhere((i) => i['tag'] == 'tun-in');
+      expect(tun['protocol'], 'tun');
+      expect((config['outbounds'] as List).any((o) => o['tag'] == 'dns-out'), isTrue);
+      final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
+      expect(at(proxy, ['streamSettings', 'sockopt', 'interface']), isNull);
+      expect(at(config, ['routing', 'rules', 0]), containsPair('outboundTag', 'dns-out'));
+    });
+
     test('Hysteria2 port hopping comes before salamander', () {
       final h = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
       final config = XrayConfigBuilder(storeWith([h])).buildMain(Target.node(h.id));

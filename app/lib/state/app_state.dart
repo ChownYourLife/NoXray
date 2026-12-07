@@ -216,6 +216,11 @@ class AppState extends ChangeNotifier {
       launchAtLogin = await LaunchAtLogin.isEnabled();
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
+      // The VPN outlives the app's window: pick it up again.
+      if (await MobileVpn.status().catchError((Object _) => 'disconnected') == 'connected') {
+        _runningTarget = store.selected;
+        _set(ConnStatus.connected);
+      }
     }
     final first = store.nodes.firstOrNull;
     if (store.selected == null && first != null) store.selected = Target.node(first.id);
@@ -525,20 +530,31 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _startVpn(Target target) async {
+    // Before the build: on first use it puts the geo files in place, which the routing rules read.
+    if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    _metricsPort = (await Net.freePorts(1)).firstOrNull;
     final builder = XrayConfigBuilder(store, assets: _assets());
-    final config = builder.buildMain(target);
+    final config = builder.buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid);
     warnings = List.of(builder.warnings);
-    if (!await MobileVpn.prepare()) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    for (final warning in builder.warnings) {
+      logs.add('⚠️ $warning', LogLevel.warning);
+    }
+    final outcome = MobileVpn.events.firstWhere((e) => e['state'] == 'connected' || e['state'] == 'failed');
     await MobileVpn.start(
       config: jsonEncode(config),
       name: nameOf(target),
       assets: Paths.assetsDir,
       killSwitch: store.settings.killSwitch.enabled,
     );
+    final event = await outcome.timeout(const Duration(seconds: 30),
+        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.')));
+    if (event['state'] == 'failed') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
     _runningTarget = target;
   }
 
   void _mobileEvent(Map<Object?, Object?> event) {
+    // While connecting, _startVpn takes the outcome.
+    if (status == ConnStatus.connecting) return;
     final state = event['state'];
     final message = event['message'] is String ? event['message'] as String : null;
     if (state == 'connected' && status != ConnStatus.connected) {
