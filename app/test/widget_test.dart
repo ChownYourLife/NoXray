@@ -143,6 +143,8 @@ void main() {
       final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), vpn: true);
       final tun = (config['inbounds'] as List).firstWhere((i) => i['tag'] == 'tun-in');
       expect(tun['protocol'], 'tun');
+      // Without a name Xray lists the system's interfaces, which Android doesn't allow.
+      expect(at(tun, ['settings', 'name']), isNotEmpty);
       expect((config['outbounds'] as List).any((o) => o['tag'] == 'dns-out'), isTrue);
       final proxy = (config['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
       expect(at(proxy, ['streamSettings', 'sockopt', 'interface']), isNull);

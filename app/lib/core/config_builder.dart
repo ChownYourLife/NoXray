@@ -680,11 +680,13 @@ class XrayConfigBuilder {
     ];
     if (_vpn) {
       // Xray takes the VPN's file descriptor from XRAY_TUN_FD (set by android/xray/bridge.go). The
-      // packets carry only IP addresses, so sniffing is always on, as below.
+      // packets carry only IP addresses, so sniffing is always on, as below. The name is unused on
+      // Android, but without one Xray lists the interfaces to pick one, which Android 11+ forbids
+      // ("netlinkrib: permission denied").
       result.add({
         'tag': tunInboundTag,
         'protocol': 'tun',
-        'settings': <String, dynamic>{},
+        'settings': {'name': 'xray0'},
         'sniffing': {
           'enabled': true,
           'destOverride': ['http', 'tls', 'quic'],
