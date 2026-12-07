@@ -64,6 +64,13 @@ void main() {
       expect(again.transport.path, '/x');
       expect(again.name, 'T');
     });
+
+    test('canExport says which nodes export gives a link for', () {
+      for (final proto in ProxyProtocol.values) {
+        final node = Node()..proto = proto;
+        expect(ProxyLink.canExport(node), ProxyLink.export(node) != null, reason: proto.name);
+      }
+    });
   });
 
   group('subscriptions', () {
@@ -189,5 +196,13 @@ void main() {
     final again = AppStore.fromJson(jsonDecode(jsonEncode(json)) as Map<String, dynamic>);
     expect(again.selected, const Target.node('ABC'));
     expect(again.routing.rules.first.outbound, RuleOutbound.proxy);
+    // Android's per-app VPN; a state.json without the keys reads as every app.
+    expect(again.settings.vpnAppMode, VpnAppMode.all);
+    store.settings
+      ..vpnAppMode = VpnAppMode.bypass
+      ..vpnApps = ['org.telegram.messenger'];
+    final apps = AppStore.fromJson(jsonDecode(jsonEncode(store.toJson())) as Map<String, dynamic>).settings;
+    expect(apps.vpnAppMode, VpnAppMode.bypass);
+    expect(apps.vpnApps, ['org.telegram.messenger']);
   });
 }

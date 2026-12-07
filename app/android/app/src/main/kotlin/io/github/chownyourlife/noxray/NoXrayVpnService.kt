@@ -6,93 +6,138 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import io.flutter.plugin.common.EventChannel
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
 
-/** The VPN: every app's traffic enters Xray through its tun inbound. NoXray itself stays outside, so Xray's own connections don't loop. */
+/**
+ * The VPN: every app's traffic (or the picked apps') enters Xray through its tun inbound. NoXray itself
+ * stays outside, so Xray's own connections don't loop.
+ */
 class NoXrayVpnService : VpnService() {
-    private var tun: ParcelFileDescriptor? = null
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val config = intent?.getStringExtra(EXTRA_CONFIG)
-        if (intent?.action == ACTION_STOP || config == null) {
-            // A stop, or Android starting the service by itself (always-on VPN), when there's no config to run.
-            shutdown()
+        current = this
+        val start = intent?.getStringExtra(EXTRA_START)
+        if (start == null && lastStart() == null) {
+            // Android started the service by itself (always-on VPN) before NoXray ever connected.
+            stop(block = false)
             return START_NOT_STICKY
         }
-        current = this
         emit("connecting")
-        val assets = intent.getStringExtra(EXTRA_ASSETS) ?: ""
-        val name = intent.getStringExtra(EXTRA_NAME) ?: "NoXray"
-        val mtu = intent.getIntExtra(EXTRA_MTU, 1500)
-        // Xray takes a moment to load the config and geo files: not on the main thread.
-        Thread { connect(config, assets, name, mtu) }.start()
+        worker.execute {
+            if (start != null) File(noBackupFilesDir, LAST_START).writeText(start)
+            // A start without settings is the always-on VPN: it runs the last ones.
+            connect(JSONObject(start ?: lastStart()!!))
+        }
         return START_NOT_STICKY
     }
 
-    @Synchronized
-    private fun connect(config: String, assets: String, name: String, mtu: Int) {
+    private fun lastStart(): String? = File(noBackupFilesDir, LAST_START).takeIf { it.exists() }?.readText()
+
+    /** Runs on [worker]. Restarting with the same VPN settings keeps the interface, so nothing slips out meanwhile. */
+    private fun connect(start: JSONObject) {
         try {
             Xray.missing?.let { throw IllegalStateException(it) }
+            val key = listOf("name", "mtu", "appMode", "apps").joinToString("|") { start.opt(it).toString() }
+            // A new interface takes over from the old one at once, so the old one can go right after.
+            val fd = tun.takeIf { key == tunKey } ?: builder(start).establish()
+                ?: throw IllegalStateException("Android didn't allow NoXray's VPN. Open NoXray and connect again.")
             Xray.stop()
-            tun?.close()
-            tun = null
-            val fd = Builder()
-                .setSession(name)
-                .setMtu(mtu)
-                // The DNS address is XrayConfigBuilder.tunDNSAddress: Xray answers queries sent there.
-                .addAddress("198.18.0.1", 30)
-                .addDnsServer("198.18.0.2")
-                .addRoute("0.0.0.0", 0)
-                // IPv6 is captured too, so it can't go around the proxy.
-                .addAddress("fd00:198:18::1", 126)
-                .addRoute("::", 0)
-                .addDisallowedApplication(packageName)
-                .establish() ?: throw IllegalStateException("Android didn't allow NoXray's VPN. Open NoXray and connect again.")
-            Xray.start(config, assets, fd.fd)?.let {
-                fd.close()
+            if (fd !== tun) {
+                tun?.close()
+                tun = fd
+                tunKey = key
+            }
+            Xray.start(start.getString("config"), start.optString("assets"), fd.fd)?.let {
                 throw IllegalStateException("Xray didn't start: $it")
             }
-            tun = fd
             emit("connected")
         } catch (e: Exception) {
-            stopVpn()
-            emit("failed", e.message)
+            if (Xray.missing == null) Xray.stop()
+            if (start.optBoolean("killSwitch") && tun != null) {
+                emit("blocking", e.message)
+            } else {
+                release()
+                emit("failed", e.message)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun builder(start: JSONObject): Builder {
+        val builder = Builder()
+            .setSession(start.optString("name", "NoXray"))
+            .setMtu(start.optInt("mtu", 1500))
+            // The DNS address is XrayConfigBuilder.tunDNSAddress: Xray answers queries sent there.
+            .addAddress("198.18.0.1", 30)
+            .addDnsServer("198.18.0.2")
+            .addRoute("0.0.0.0", 0)
+            // IPv6 is captured too, so it can't go around the proxy.
+            .addAddress("fd00:198:18::1", 126)
+            .addRoute("::", 0)
+        val list = start.optJSONArray("apps")
+        val apps = (0 until (list?.length() ?: 0)).map { list!!.getString(it) }.filter { it != packageName }
+        // Apps uninstalled since they were picked are skipped.
+        when (start.optString("appMode")) {
+            "only" -> if (apps.count { runCatching { builder.addAllowedApplication(it) }.isSuccess } == 0) {
+                // With no app allowed, Android would send every app through, NoXray included.
+                builder.addDisallowedApplication(packageName)
+            }
+            "bypass" -> (apps + packageName).forEach { runCatching { builder.addDisallowedApplication(it) } }
+            else -> builder.addDisallowedApplication(packageName)
+        }
+        return builder
+    }
+
+    /** Stops Xray. With [block] the VPN stays up with nothing behind it, so no app reaches the internet (the kill switch). */
+    fun stop(block: Boolean) = worker.execute {
+        if (Xray.missing == null) Xray.stop()
+        if (block && tun != null) {
+            emit("blocking")
+        } else {
+            release()
+            emit("disconnected")
             stopSelf()
         }
     }
 
-    @Synchronized
-    private fun stopVpn() {
-        if (Xray.missing == null) Xray.stop()
-        tun?.close()
-        tun = null
-    }
-
-    fun shutdown() {
-        stopVpn()
-        emit("disconnected")
-        stopSelf()
-    }
-
     /** Another VPN took over, or the user turned NoXray off in the system settings. */
-    override fun onRevoke() = shutdown()
+    override fun onRevoke() = stop(block = false)
 
     override fun onDestroy() {
-        stopVpn()
-        if (current === this) current = null
+        if (current === this) {
+            current = null
+            // NoXray stops the VPN before the service ends: when something else ends it, Xray mustn't run on unseen.
+            worker.execute {
+                if (current == null && tun != null) {
+                    Xray.stop()
+                    release()
+                    emit("disconnected")
+                }
+            }
+        }
         super.onDestroy()
     }
 
     companion object {
-        const val ACTION_STOP = "io.github.chownyourlife.noxray.STOP"
-        const val EXTRA_CONFIG = "config"
-        const val EXTRA_ASSETS = "assets"
-        const val EXTRA_NAME = "name"
-        const val EXTRA_MTU = "mtu"
+        const val EXTRA_START = "start"
+        private const val LAST_START = "last-start.json"
 
         var current: NoXrayVpnService? = null
             private set
 
-        /** 'disconnected', 'connecting' or 'connected', for the `status` call. */
+        /** Starts and stops in the order they were asked for, off the main thread. */
+        private val worker = Executors.newSingleThreadExecutor()
+        private var tun: ParcelFileDescriptor? = null
+        private var tunKey: String? = null
+
+        private fun release() {
+            tun?.close()
+            tun = null
+            tunKey = null
+        }
+
+        /** 'disconnected', 'connecting', 'connected' or 'blocking', for the `status` call. */
         @Volatile var state = "disconnected"
             private set
 

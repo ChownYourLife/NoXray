@@ -523,6 +523,9 @@ class ProxyLink {
 
   // MARK: Export
 
+  /// Whether [export] gives a link for this node, without making it.
+  static bool canExport(Node node) => node.proto != ProxyProtocol.http && node.proto != ProxyProtocol.custom;
+
   /// Builds a share link for a node (null for protocols without a standard link format).
   static String? export(Node node) {
     final host = node.address.contains(':') ? '[${node.address}]' : node.address;

@@ -624,10 +624,13 @@ class XrayConfigBuilder {
 
   // MARK: Fixed outbounds, inbounds, log
 
+  bool get _strictKillSwitch => !_vpn && _settings.killSwitch.enabled && !_settings.killSwitch.allowDNS;
+
   Json _directOutbound() {
     final direct = <String, dynamic>{'tag': directTag, 'protocol': 'freedom', 'settings': <String, dynamic>{}};
     // With a strict kill switch (no system DNS), direct traffic must resolve through Xray's own DNS.
-    if (_settings.killSwitch.enabled && !_settings.killSwitch.allowDNS) {
+    // Android's kill switch keeps only apps in the VPN: Xray itself still has the system DNS.
+    if (_strictKillSwitch) {
       direct['streamSettings'] = {
         'sockopt': {'domainStrategy': 'UseIP'}
       };
@@ -801,7 +804,7 @@ class XrayConfigBuilder {
     final configured = _settings.dns.directServer.trim();
     final direct = configured.isEmpty ? 'localhost' : configured;
     if (_tun != null) return _tunSafeDns(direct, 'Direct');
-    if (direct.toLowerCase() == 'localhost' && _settings.killSwitch.enabled && !_settings.killSwitch.allowDNS) {
+    if (direct.toLowerCase() == 'localhost' && _strictKillSwitch) {
       _warn('The kill switch blocks system DNS, so direct DNS uses 1.1.1.1 instead of “localhost”.');
       return '1.1.1.1';
     }

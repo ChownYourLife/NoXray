@@ -66,18 +66,25 @@ class NxCard extends StatelessWidget {
     return SizedBox(
       width: double.infinity,
       child: DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: shape,
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xB81B253A), Color(0xA8131B2C)],
-          ),
-          shadows: const [BoxShadow(color: Color(0x28000000), blurRadius: 20, offset: Offset(0, 8))],
+        // Under the blur a rounded rect looks like the superellipse, and it's drawn in one cheap pass
+        // where a path's blur needs an offscreen pass every frame.
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(r),
+          boxShadow: const [BoxShadow(color: Color(0x28000000), blurRadius: 20, offset: Offset(0, 8))],
         ),
-        child: CustomPaint(
-          painter: _SmokedGlassRimPainter(shape: shape, textDirection: textDirection),
-          child: inner,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: shape,
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xB81B253A), Color(0xA8131B2C)],
+            ),
+          ),
+          child: CustomPaint(
+            painter: _SmokedGlassRimPainter(shape: shape, textDirection: textDirection),
+            child: inner,
+          ),
         ),
       ),
     );
@@ -596,16 +603,21 @@ class PageBody extends StatelessWidget {
     // Bottom inset: room for the floating tab bar in the Liquid Glass build.
     final padding = EdgeInsets.fromLTRB(
         compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom);
+    // Full width up to maxWidth, so a narrow child still lines up at the start rather than centered.
     Widget limit(List<Widget> column) => Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: column),
+            child: SizedBox(
+              width: double.infinity,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: column),
+            ),
           ),
         );
     if (NX.glass && !compact && children.isNotEmpty && children.first is PageHeader) {
       return _PinnedHeaderPage(header: limit([children.first]), body: limit(children.sublist(1)), padding: padding);
     }
-    return ListView(padding: padding, children: [limit(children)]);
+    // One list item per child: only what's on screen is built and laid out.
+    return ListView(padding: padding, children: [for (final child in children) limit([child])]);
   }
 }
 

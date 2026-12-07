@@ -857,6 +857,18 @@ enum CaptureMode {
   final String title;
 }
 
+/// Android: which apps the VPN takes. NoXray itself always stays outside.
+enum VpnAppMode {
+  all('All apps'),
+  only('Only picked'),
+  bypass('Bypass picked');
+
+  const VpnAppMode(this.title);
+  final String title;
+
+  static VpnAppMode parse(Object? value) => values.firstWhere((m) => m.name == value, orElse: () => VpnAppMode.all);
+}
+
 enum GeoSource {
   loyalsoldier('Loyalsoldier (global, enhanced)'),
   chocolate4u('Chocolate4U (optimized for Iran)'),
@@ -890,6 +902,10 @@ class AppSettings {
 
   /// Interface language: 'en' or 'fa' (Persian, right-to-left).
   String language = 'en';
+
+  /// Android per-app VPN: the mode and the package names it applies to.
+  VpnAppMode vpnAppMode = VpnAppMode.all;
+  List<String> vpnApps = [];
 
   /// No longer used: NoXray only runs the core it ships with. Kept so state.json written by
   /// earlier builds still reads and round-trips unchanged.
@@ -931,6 +947,8 @@ class AppSettings {
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
     ..language = jStr(j, 'language', 'en') == 'fa' ? 'fa' : 'en'
+    ..vpnAppMode = VpnAppMode.parse(j['vpnAppMode'])
+    ..vpnApps = jStrList(j, 'vpnApps')
     ..xrayPath = jStr(j, 'xrayPath')
     ..geoSource = GeoSource.parse(j['geoSource'])
     ..includePrereleaseCores = jBool(j, 'includePrereleaseCores', false)
@@ -952,6 +970,8 @@ class AppSettings {
         'autoConnectOnLaunch': autoConnectOnLaunch,
         'autoReconnect': autoReconnect,
         'language': language,
+        'vpnAppMode': vpnAppMode.name,
+        'vpnApps': vpnApps,
         'xrayPath': xrayPath,
         'geoSource': geoSource.name,
         'includePrereleaseCores': includePrereleaseCores,

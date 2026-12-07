@@ -1,24 +1,43 @@
 package io.github.chownyourlife.noxray
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.VpnService
+import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.Executors
 
 /** The `noxray/vpn` channels (contract in lib/platform/mobile_vpn.dart). */
 class MainActivity : FlutterActivity() {
     private var pendingPrepare: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Many phones keep an app at 60 Hz unless it asks for more: take the fastest mode at this resolution.
+        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
+        val now = display.mode
+        display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?.let { best -> window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId } }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "noxray/vpn").setMethodCallHandler { call, result ->
             when (call.method) {
-                "prepare" -> {
-                    call.argument<String>("assets")?.let(::copyGeoFiles)
+                // The geo files are 28 MB: copied off the main thread.
+                "prepare" -> background({ call.argument<String>("assets")?.let(::copyGeoFiles) }) {
                     val consent = VpnService.prepare(this)
                     if (consent == null) {
                         result.success(true)
@@ -29,30 +48,32 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "start" -> {
-                    val intent = Intent(this, NoXrayVpnService::class.java)
-                        .putExtra(NoXrayVpnService.EXTRA_CONFIG, call.argument<String>("config"))
-                        .putExtra(NoXrayVpnService.EXTRA_ASSETS, call.argument<String>("assets"))
-                        .putExtra(NoXrayVpnService.EXTRA_NAME, call.argument<String>("name"))
-                        .putExtra(NoXrayVpnService.EXTRA_MTU, call.argument<Int>("mtu") ?: 1500)
-                    startService(intent)
+                    val start = JSONObject(call.arguments as Map<*, *>).toString()
+                    startService(Intent(this, NoXrayVpnService::class.java).putExtra(NoXrayVpnService.EXTRA_START, start))
                     result.success(null)
                 }
                 "stop" -> {
-                    NoXrayVpnService.current?.shutdown() ?: NoXrayVpnService.emit("disconnected")
+                    val block = call.argument<Boolean>("block") == true
+                    NoXrayVpnService.current?.stop(block) ?: NoXrayVpnService.emit("disconnected")
                     result.success(null)
                 }
                 "status" -> result.success(NoXrayVpnService.state)
                 // Delay tests: Xray loads the config off the main thread.
-                "startTest" -> Thread {
-                    val error = Xray.missing ?: Xray.startTest(
+                "startTest" -> background({
+                    Xray.missing ?: Xray.startTest(
                         call.argument<String>("id")!!, call.argument<String>("config")!!, call.argument<String>("assets")!!,
                     )
-                    runOnUiThread { result.success(error) }
-                }.start()
-                "stopTest" -> Thread {
+                }) { result.success(it) }
+                "stopTest" -> background({
                     if (Xray.missing == null) Xray.stopTest(call.argument<String>("id")!!)
-                    runOnUiThread { result.success(null) }
-                }.start()
+                    null
+                }) { result.success(it) }
+                "apps" -> background(::installedApps) { result.success(it) }
+                "appIcon" -> background({ appIcon(call.argument<String>("package")!!) }) { result.success(it) }
+                "openVpnSettings" -> {
+                    startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -65,6 +86,12 @@ class MainActivity : FlutterActivity() {
                 NoXrayVpnService.events = null
             }
         })
+    }
+
+    /** Runs [work] on a background thread, then [done] with its result on the main thread. */
+    private fun <T> background(work: () -> T, done: (T) -> Unit) = pool.execute {
+        val value = work()
+        runOnUiThread { done(value) }
     }
 
     @Deprecated("FlutterActivity is a plain Activity: this is how it gets results.")
@@ -90,7 +117,34 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Every installed app but NoXray: package, label, and whether it's a system app without a launcher icon. */
+    private fun installedApps(): List<Map<String, Any>> {
+        val pm = packageManager
+        val launchable = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName }
+            .toSet()
+        return pm.getInstalledApplications(0).filter { it.packageName != packageName }.map {
+            mapOf(
+                "package" to it.packageName,
+                "label" to pm.getApplicationLabel(it).toString(),
+                "system" to (it.flags and ApplicationInfo.FLAG_SYSTEM != 0 && it.packageName !in launchable),
+            )
+        }
+    }
+
+    /** The app's icon as a 96 px PNG, or null. */
+    private fun appIcon(pkg: String): ByteArray? = try {
+        val icon = packageManager.getApplicationIcon(pkg)
+        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, 96, 96)
+        icon.draw(Canvas(bitmap))
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    } catch (e: Exception) {
+        null
+    }
+
     companion object {
         private const val VPN_CONSENT = 0x4e58
+        private val pool = Executors.newCachedThreadPool()
     }
 }

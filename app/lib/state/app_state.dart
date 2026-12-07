@@ -118,11 +118,17 @@ class AppState extends ChangeNotifier {
 
   bool get supportsSystemProxy => isDesktop;
   bool get supportsTun => Platform.isMacOS;
-  bool get supportsKillSwitch => Platform.isMacOS;
+  bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid;
   bool get usesVpn => isMobile;
 
   /// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
   bool get supportsPerApp => Platform.isMacOS || Platform.isWindows;
+
+  /// Android's VPN takes all apps, only the picked ones, or all but the picked ones.
+  bool get supportsVpnApps => Platform.isAndroid;
+
+  /// The per-app VPN mode in effect: with no apps picked, every app goes through.
+  VpnAppMode get vpnAppMode => store.settings.vpnApps.isEmpty ? VpnAppMode.all : store.settings.vpnAppMode;
 
   /// The picked apps that need the per-app TUN (none in full TUN mode, which already takes every app).
   List<String> get perApps =>
@@ -173,7 +179,13 @@ class AppState extends ChangeNotifier {
   }
 
   String get _captureSummary {
-    if (usesVpn) return tr('Every app on this device goes through the VPN.');
+    if (usesVpn) {
+      return switch (vpnAppMode) {
+        VpnAppMode.all => tr('Every app on this device goes through the VPN.'),
+        VpnAppMode.only => tr('Only the apps you picked go through the VPN.'),
+        VpnAppMode.bypass => tr('Every app goes through the VPN, except the ones you picked.'),
+      };
+    }
     final inbound = store.settings.inbound;
     switch (captureMode) {
       case CaptureMode.systemProxy:
@@ -217,7 +229,9 @@ class AppState extends ChangeNotifier {
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
       // The VPN outlives the app's window: pick it up again.
-      if (await MobileVpn.status().catchError((Object _) => 'disconnected') == 'connected') {
+      final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
+      killSwitchEngaged = vpn == 'blocking';
+      if (vpn == 'connected') {
         _runningTarget = store.selected;
         _set(ConnStatus.connected);
       }
@@ -539,32 +553,45 @@ class AppState extends ChangeNotifier {
     for (final warning in builder.warnings) {
       logs.add('⚠️ $warning', LogLevel.warning);
     }
-    final outcome = MobileVpn.events.firstWhere((e) => e['state'] == 'connected' || e['state'] == 'failed');
+    final settings = store.settings;
+    final outcome = MobileVpn.events.firstWhere((e) => const {'connected', 'failed', 'blocking'}.contains(e['state']));
     await MobileVpn.start(
       config: jsonEncode(config),
       name: nameOf(target),
       assets: Paths.assetsDir,
-      killSwitch: store.settings.killSwitch.enabled,
+      killSwitch: settings.killSwitch.enabled,
+      appMode: vpnAppMode.name,
+      apps: settings.vpnApps,
     );
     final event = await outcome.timeout(const Duration(seconds: 30),
         onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.')));
-    if (event['state'] == 'failed') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
+    killSwitchEngaged = event['state'] == 'blocking';
+    if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
     _runningTarget = target;
+    _runningConfigText = _vpnSignature(config);
   }
 
+  /// What a running VPN was started from: a change means a restart.
+  String _vpnSignature(Json config) => jsonEncode([config, vpnAppMode.name, store.settings.vpnApps]);
+
   void _mobileEvent(Map<Object?, Object?> event) {
-    // While connecting, _startVpn takes the outcome.
-    if (status == ConnStatus.connecting) return;
     final state = event['state'];
+    // While connecting, _startVpn takes the outcome.
+    if (status == ConnStatus.connecting || state == 'connecting') return;
     final message = event['message'] is String ? event['message'] as String : null;
-    if (state == 'connected' && status != ConnStatus.connected) {
-      _set(ConnStatus.connected);
-    } else if (state == 'disconnected' && status == ConnStatus.connected) {
-      _set(ConnStatus.disconnected);
-      logs.add('The VPN was turned off.');
-    } else if (state == 'failed') {
+    killSwitchEngaged = state == 'blocking';
+    if (state == 'connected') {
+      // The always-on VPN, started by Android.
+      _runningTarget ??= store.selected;
+      if (status != ConnStatus.connected) _set(ConnStatus.connected);
+    } else if (state == 'failed' || message != null) {
       _set(ConnStatus.failed, failure: message ?? tr('The VPN stopped.'));
       if (message != null) logs.add(message, LogLevel.error);
+    } else if (status == ConnStatus.connected) {
+      _set(ConnStatus.disconnected);
+      logs.add('The VPN was turned off.');
+    } else {
+      notifyListeners();
     }
   }
 
@@ -665,11 +692,15 @@ class AppState extends ChangeNotifier {
     traffic.stop();
     if (usesVpn) {
       try {
-        await MobileVpn.stop();
+        await MobileVpn.stop(block: keepKillSwitch);
       } on Object {
         // Nothing to stop.
       }
+      if (keepKillSwitch != killSwitchEngaged) logs.add(keepKillSwitch ? 'Kill switch engaged.' : 'Kill switch released.');
+      killSwitchEngaged = keepKillSwitch;
       _runningTarget = null;
+      _runningConfigText = null;
+      notifyListeners();
       return;
     }
     if (systemProxyApplied) await _clearProxyQuietly();
@@ -936,7 +967,15 @@ class AppState extends ChangeNotifier {
     final target = store.selected ?? _runningTarget;
     if (!isConnected || target == null) return;
     if (usesVpn) {
-      if (target != _runningTarget) await _restart(target);
+      final String signature;
+      try {
+        signature = _vpnSignature(XrayConfigBuilder(store, assets: _assets())
+            .buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid));
+      } on Object catch (e) {
+        show(_message(e), error: true);
+        return;
+      }
+      if (signature != _runningConfigText || target != _runningTarget) await _restart(target);
       return;
     }
     String text;
@@ -968,11 +1007,7 @@ class AppState extends ChangeNotifier {
     traffic.stop();
     try {
       if (usesVpn) {
-        try {
-          await MobileVpn.stop();
-        } on Object {
-          // ignore
-        }
+        // The service swaps Xray behind the same VPN interface, so nothing slips out meanwhile.
         await _startVpn(target);
       } else {
         await _stopCore();
@@ -985,7 +1020,9 @@ class AppState extends ChangeNotifier {
     } on Object catch (e) {
       final message = _message(e);
       logs.add('Restart failed: $message', LogLevel.error);
-      if (killSwitchEngaged) {
+      if (usesVpn) {
+        await _teardown(keepKillSwitch: store.settings.killSwitch.enabled);
+      } else if (killSwitchEngaged) {
         await _stopTun();
       } else {
         await _teardown(keepKillSwitch: false);
@@ -1329,9 +1366,10 @@ class AppState extends ChangeNotifier {
     leakError = null;
     notifyListeners();
     try {
-      // With TUN the app's own traffic is captured like everything else, so it goes direct.
+      // With TUN the app's own traffic is captured like everything else, so it goes direct. Android's
+      // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
       leakReport = await LeakReport.run(
-        proxyPort: isDesktop && isConnected && !tunRunning ? store.settings.inbound.httpPort : null,
+        proxyPort: isConnected && !tunRunning && (isDesktop || Platform.isAndroid) ? store.settings.inbound.httpPort : null,
         viaNoXray: isConnected,
       );
     } on Object catch (e) {
@@ -1434,7 +1472,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     mutate((s) => s.settings.killSwitch.enabled = enabled);
-    if (!isOn && !enabled && killSwitchEngaged) {
+    if (!isOn && !enabled && killSwitchEngaged && usesVpn) {
+      await _teardown(keepKillSwitch: false);
+    } else if (!isOn && !enabled && killSwitchEngaged) {
       try {
         await KillSwitch.disable();
       } on Object {
