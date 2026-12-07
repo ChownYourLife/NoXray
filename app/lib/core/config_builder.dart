@@ -664,7 +664,8 @@ class XrayConfigBuilder {
           'routeOnly': true,
         };
     final result = <Json>[
-      {
+      // Not on Android: SOCKS has no password here, and any app could use it (see localProxyPassword).
+      if (!_vpn) {
         'tag': socksInboundTag,
         'listen': listen,
         'port': inbound.socksPort,
@@ -677,7 +678,9 @@ class XrayConfigBuilder {
         'listen': listen,
         'port': inbound.httpPort,
         'protocol': 'http',
-        'settings': <String, dynamic>{},
+        'settings': <String, dynamic>{
+          if (_vpn) 'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
+        },
         'sniffing': sniffing(),
       },
     ];

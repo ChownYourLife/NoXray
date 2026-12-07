@@ -459,7 +459,10 @@ class _SidebarStatus extends StatelessWidget {
         ),
         Transform.scale(
           scale: 0.8,
-          child: nxSwitch(value: state.isOn, onChanged: state.isTransitioning ? null : (_) => state.toggleConnection()),
+          child: Semantics(
+            label: title,
+            child: nxSwitch(value: state.isOn, onChanged: state.isTransitioning ? null : (_) => state.toggleConnection()),
+          ),
         ),
       ]),
     );

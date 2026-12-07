@@ -87,9 +87,14 @@ class CustomConfig {
 
   /// Index of the outbound that carries proxied traffic: tag "proxy", else the first non-direct one.
   static int? mainOutboundIndex(List<Json> list) {
-    final tagged = list.indexWhere((o) => o['tag'] == 'proxy');
+    // Without a protocol (e.g. sing-box's "type") Xray would refuse the outbound.
+    bool proxies(Json o) {
+      final protocol = o['protocol'];
+      return protocol is String && protocol.isNotEmpty && !nonProxyProtocols.contains(protocol.toLowerCase());
+    }
+    final tagged = list.indexWhere((o) => o['tag'] == 'proxy' && proxies(o));
     if (tagged >= 0) return tagged;
-    final first = list.indexWhere((o) => !nonProxyProtocols.contains('${o['protocol'] ?? ''}'.toLowerCase()));
+    final first = list.indexWhere(proxies);
     return first >= 0 ? first : null;
   }
 

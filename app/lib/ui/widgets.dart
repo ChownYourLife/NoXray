@@ -704,7 +704,9 @@ class Tag extends StatelessWidget {
           borderRadius: BorderRadius.circular(NX.glass ? 20 : 6),
           border: NX.glass ? Border.all(color: foreground.withValues(alpha: 0.22)) : null,
         ),
-        child: Text(text, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: foreground)),
+        child: Text(text,
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: foreground)),
       );
 }
 
@@ -1096,8 +1098,11 @@ class BannerView extends StatelessWidget {
       duration: const Duration(milliseconds: 200),
       child: banner == null
           ? const SizedBox.shrink()
-          : Padding(
+          // liveRegion: screen readers announce errors before the banner fades out.
+          : Semantics(
               key: ValueKey(banner.id),
+              liveRegion: true,
+              child: Padding(
               padding: const EdgeInsets.all(16),
               child: NX.glass
                   ? GlassSurface(
@@ -1153,6 +1158,7 @@ class BannerView extends StatelessWidget {
                         ),
                       ),
                     ),
+            ),
             ),
     );
   }

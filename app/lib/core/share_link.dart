@@ -256,7 +256,8 @@ class ProxyLink {
       payload = payload.substring(0, question);
     }
 
-    final decoded = B64.decodeString(Pct.decode(payload));
+    final bytes = B64.decode(Pct.decode(payload));
+    final decoded = bytes == null ? null : utf8.decode(bytes, allowMalformed: true);
     // 1) v2rayN style: base64(JSON)
     if (decoded != null && decoded.trim().startsWith('{')) {
       final json = tryParseJson(decoded.trim());
@@ -355,7 +356,9 @@ class ProxyLink {
         t.serviceName = t.path;
         t.path = '';
         t.grpcMultiMode = type.toLowerCase() == 'multi';
-        t.authority = str('authority');
+        // v2rayN (and NoXray's own export) put the gRPC authority in "host".
+        t.authority = str('authority').isEmpty ? t.host : str('authority');
+        t.host = '';
       case 'kcp':
         t.headerType = type.isEmpty ? 'none' : type;
         t.kcpSeed = t.path;
@@ -555,7 +558,11 @@ class ProxyLink {
         }
         if (node.tls.pinnedPeerCertSha256.isNotEmpty) q.add(('pinSHA256', node.tls.pinnedPeerCertSha256));
         if (node.tls.allowInsecure) q.add(('insecure', '1'));
+        if (node.tls.verifyPeerCertByName.isNotEmpty) q.add(('vcn', node.tls.verifyPeerCertByName));
         if (node.hysteria.hopPorts.isNotEmpty) q.add(('mport', node.hysteria.hopPorts));
+        if (node.hysteria.hopInterval > 0) q.add(('hopinterval', '${node.hysteria.hopInterval}'));
+        if (node.hysteria.upMbps > 0) q.add(('upmbps', '${node.hysteria.upMbps}'));
+        if (node.hysteria.downMbps > 0) q.add(('downmbps', '${node.hysteria.downMbps}'));
         if (node.tls.echConfigList.isNotEmpty) q.add(('ech', node.tls.echConfigList));
         if (node.finalmaskJSON.isNotEmpty) q.add(('fm', node.finalmaskJSON));
         final query = q.isEmpty ? '' : '?${_queryString(q)}';
@@ -567,6 +574,7 @@ class ProxyLink {
         if (w.reserved.isNotEmpty) q.add(('reserved', w.reserved.replaceAll(' ', '')));
         if (w.preSharedKey.isNotEmpty) q.add(('presharedkey', w.preSharedKey));
         q.add(('mtu', '${w.mtu}'));
+        if (w.keepAlive > 0) q.add(('keepalive', '${w.keepAlive}'));
         return 'wireguard://${Pct.encode(w.secretKey)}@$host:${node.port}?${_queryString(q)}#$name';
       case ProxyProtocol.http || ProxyProtocol.custom:
         return null;
@@ -657,6 +665,7 @@ class ProxyLink {
         o['type'] = t.xhttpMode.isEmpty ? 'auto' : t.xhttpMode;
         o['host'] = t.host;
         o['path'] = t.path;
+        if (t.xhttpExtra.isNotEmpty) o['extra'] = t.xhttpExtra;
       default:
         o['type'] = t.headerType.isEmpty ? 'none' : t.headerType;
         o['host'] = t.host;
@@ -667,6 +676,8 @@ class ProxyLink {
     o['alpn'] = node.tls.alpn;
     o['fp'] = node.tls.fingerprint;
     if (node.tls.pinnedPeerCertSha256.isNotEmpty) o['pcs'] = node.tls.pinnedPeerCertSha256;
+    if (node.tls.allowInsecure) o['allowInsecure'] = '1';
+    if (node.tls.echConfigList.isNotEmpty) o['ech'] = node.tls.echConfigList;
     if (node.tls.security == 'reality') {
       o['pbk'] = node.tls.realityPublicKey;
       o['sid'] = node.tls.realityShortId;
