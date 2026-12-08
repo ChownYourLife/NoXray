@@ -1,5 +1,5 @@
 # Builds NoXray for Windows, macOS and Android and publishes them as a GitHub release.
-# Push a tag to run it:  git tag v2.0.0 && git push origin v2.0.0
+# Push a tag that matches pubspec.yaml's version to run it:  git tag v2.2.0 && git push origin v2.2.0
 name: Release
 
 on:
@@ -10,10 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  # The app offers a release as an update by comparing its tag with its own version.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches pubspec.yaml
+        run: |
+          version=$(sed -n 's/^version: \([^+]*\).*/\1/p' app/pubspec.yaml)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "::error::Tag $GITHUB_REF_NAME doesn't match pubspec.yaml's version $version (tag it v$version)."; exit 1; }
+
   windows:
+    needs: version
     uses: ./.github/workflows/windows.yml
 
   macos:
+    needs: version
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -48,6 +60,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    needs: version
     uses: ./.github/workflows/android.yml
     secrets: inherit
     with:
@@ -68,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist/NoXray-windows-x64 && zip -qr ../../NoXray-windows-x64.zip .)
-          files=(NoXray-windows-x64.zip dist/NoXray-macos/NoXray-macos.zip dist/NoXray-android/NoXray-android.apk)
+          files=(NoXray-windows-x64.zip dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-android/NoXray-android.apk)
           # Re-running for a tag that already has a release replaces its files.
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes "${files[@]}" ||
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"

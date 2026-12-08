@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/mac_helper.dart';
 import '../platform/mobile_vpn.dart';
 import '../platform/system.dart';
+import '../platform/updater.dart';
 import '../state/app_state.dart';
+import 'desktop.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -51,6 +54,7 @@ class SettingsPage extends StatelessWidget {
           title: 'NoXray $appVersion',
           subtitle: tr('by NoDelay · Flutter build for {0}', [_platformName()]),
         ),
+        if (Platform.isWindows) const _UpdateRow(),
         SettingRow(
           title: tr('Data folder'),
           subtitle: Paths.base,
@@ -58,6 +62,44 @@ class SettingsPage extends StatelessWidget {
         ),
       ]),
     ]);
+  }
+}
+
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final busy = state.activity != null;
+    final release = state.update;
+    if (release == null) {
+      return SettingRow(
+        title: tr('Updates'),
+        subtitle: tr('NoXray checks GitHub for a new version when it starts.'),
+        trailing: OutlinedButton(onPressed: busy ? null : state.checkForUpdate, child: Text(tr('Check now'))),
+      );
+    }
+    final install = Updater.canInstall && release.installer != null;
+    return SettingRow(
+      title: tr('NoXray {0} is available', [release.version]),
+      subtitle: install
+          ? tr('Installs it and reopens NoXray. The connection drops for a moment.')
+          : tr('This copy wasn\'t installed with the setup, so download the new version from GitHub.'),
+      trailing: FilledButton(
+        onPressed: busy
+            ? null
+            : () async {
+                if (!install) {
+                  await launchUrl(release.page, mode: LaunchMode.externalApplication);
+                  return;
+                }
+                final path = await state.downloadUpdate();
+                if (path != null) await DesktopIntegration.instance.quit(afterCleanup: () => Updater.runInstaller(path));
+              },
+        child: Text(install ? tr('Install') : tr('Download')),
+      ),
+    );
   }
 }
 

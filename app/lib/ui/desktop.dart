@@ -100,11 +100,21 @@ class DesktopIntegration with TrayListener, WindowListener {
     await windowManager.focus();
   }
 
-  /// Cleans up (system proxy, kill switch, TUN) and exits.
-  Future<void> quit() async {
+  /// Cleans up (system proxy, kill switch, TUN) and exits. [afterCleanup] runs once the network is
+  /// given back (the updater starts its installer there); if it throws, NoXray stays open.
+  Future<void> quit({Future<void> Function()? afterCleanup}) async {
     if (_quitting) return;
     _quitting = true;
     await _state.prepareForQuit();
+    if (afterCleanup != null) {
+      try {
+        await afterCleanup();
+      } on Object catch (e) {
+        _quitting = false;
+        _state.show(e.toString(), error: true);
+        return;
+      }
+    }
     try {
       await trayManager.destroy();
     } on Object {
