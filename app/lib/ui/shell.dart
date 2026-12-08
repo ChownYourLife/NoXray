@@ -86,6 +86,8 @@ class _ShellState extends State<Shell> {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final page = AnimatedSwitcher(
       duration: Duration(milliseconds: reduceMotion ? 150 : 240),
+      // Android: only the new page fades in. Fading both drew two whole pages offscreen each frame.
+      layoutBuilder: Platform.isAndroid ? (current, previous) => current! : AnimatedSwitcher.defaultLayoutBuilder,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => FadeTransition(
@@ -179,15 +181,20 @@ class _ShellState extends State<Shell> {
           left: 14,
           right: 14,
           bottom: media.padding.bottom + 12,
-          child: GlassTabBar(
-            items: [
-              for (final s in primary)
-                GlassTabItem(icon: Icon(s.icon), label: s == Section.dashboard ? tr('Home') : s.title),
-              GlassTabItem(icon: const Icon(Icons.more_horiz), label: tr('More')),
-            ],
-            selectedIndex: index < 0 ? primary.length : index,
-            selectedColor: NX.blueText,
-            onSelected: (i) => i < primary.length ? _go(primary[i]) : _showMore(context),
+          // Android: the bar frosts a still copy of the window background, not the page scrolling
+          // under it. Reading back the screen for it took more than half of each frame.
+          child: GlassStillBackdrop(
+            painter: Platform.isAndroid ? NxBackdrop.painter(context) : null,
+            child: GlassTabBar(
+              items: [
+                for (final s in primary)
+                  GlassTabItem(icon: Icon(s.icon), label: s == Section.dashboard ? tr('Home') : s.title),
+                GlassTabItem(icon: const Icon(Icons.more_horiz), label: tr('More')),
+              ],
+              selectedIndex: index < 0 ? primary.length : index,
+              selectedColor: NX.blueText,
+              onSelected: (i) => i < primary.length ? _go(primary[i]) : _showMore(context),
+            ),
           ),
         ),
       ]),
