@@ -835,8 +835,8 @@ class XrayConfigBuilder {
     if (hosts.isNotEmpty) dns['hosts'] = hosts;
     dns['servers'] = servers;
     final strategy = _settings.dns.queryStrategy.trim();
-    // The TUN captures IPv4 only; IPv6 answers would send apps around it. (Android's VPN takes IPv6
-    // too, but the proxy servers may not reach IPv6 sites.)
+    // The TUN and Android's VPN take IPv6 too, but the proxy servers may not reach IPv6 sites: give
+    // apps IPv4 answers so they don't wait on IPv6 connections that fail.
     dns['queryStrategy'] = _tun != null || _vpn ? 'UseIPv4' : (strategy.isEmpty ? 'UseIP' : strategy);
     return dns;
   }

@@ -500,7 +500,9 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
                 "name": name,
                 "mtu": mtu,
                 "gateway": [tunGateway],
-                "autoSystemRoutingTable": ["0.0.0.0/0"],
+                // IPv6 too, or apps with their own DoH or IPv6 literals go around the TUN. Xray gives the
+                // utun a link-local IPv6 address and splits each default into /1../8 routes.
+                "autoSystemRoutingTable": ["0.0.0.0/0", "::/0"],
                 // Loopback connections aren't bound, so the SOCKS hop stays local.
                 "autoOutboundsInterface": "auto",
             ] as [String: Any],
