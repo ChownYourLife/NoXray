@@ -1,4 +1,4 @@
-# Builds NoXray for Windows, macOS and Android and publishes them as a GitHub release.
+# Builds NoXray for Windows, macOS, Linux and Android and publishes them as a GitHub release.
 # Push a tag that matches pubspec.yaml's version to run it:  git tag v2.2.0 && git push origin v2.2.0
 name: Release
 
@@ -23,6 +23,10 @@ jobs:
   windows:
     needs: version
     uses: ./.github/workflows/windows.yml
+
+  linux:
+    needs: version
+    uses: ./.github/workflows/linux.yml
 
   macos:
     needs: version
@@ -67,7 +71,7 @@ jobs:
       require-release-key: true
 
   release:
-    needs: [windows, macos, android]
+    needs: [windows, macos, linux, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist/NoXray-windows-x64 && zip -qr ../../NoXray-windows-x64.zip .)
-          files=(NoXray-windows-x64.zip dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-android/NoXray-android.apk)
+          files=(NoXray-windows-x64.zip dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-linux-x64/NoXray-linux-x64.tar.gz dist/NoXray-android/NoXray-android.apk)
           # Re-running for a tag that already has a release replaces its files.
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes "${files[@]}" ||
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"

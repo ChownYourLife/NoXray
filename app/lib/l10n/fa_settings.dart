@@ -140,8 +140,8 @@ const faSettings = <String, String>{
   'Lengths': 'طول‌ها',
   'Delays (ms)': 'تأخیرها (ms)',
   'Multiplex (Mux)': 'چندگانه‌سازی (Mux)',
-  'Shares one connection between many requests (not used with Vision flow, XHTTP or mKCP).':
-      'یک اتصال را بین چند درخواست به اشتراک می‌گذارد (با Vision flow، XHTTP یا mKCP استفاده نمی‌شود).',
+  'Shares one connection between many requests (VLESS and VMess only; not used with Vision flow, XHTTP or mKCP).':
+      'یک اتصال را بین چند درخواست به اشتراک می‌گذارد (فقط VLESS و VMess؛ با Vision flow، XHTTP یا mKCP استفاده نمی‌شود).',
   'Concurrency': 'هم‌زمانی',
   'XUDP concurrency': 'هم‌زمانی XUDP',
   'UDP 443: reject': 'UDP 443: رد',

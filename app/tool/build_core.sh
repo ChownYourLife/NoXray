@@ -262,7 +262,8 @@ for target in "${TARGETS[@]}"; do
   package "$dir"
   if [[ "$target" == "$HOST" ]]; then
     exe="$dir/xray"; [[ "$target" == windows-* ]] && exe="$dir/xray.exe"
-    line="$("$exe" version | head -1)"
+    # sed, not head: head can exit before xray's second line, and its SIGPIPE ends this script under pipefail.
+    line="$("$exe" version | sed -n 1p)"
     [[ "$line" == Xray* ]] || fail "the new core doesn't run: $line"
     echo "  $line"
   fi

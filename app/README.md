@@ -99,7 +99,8 @@ The core is the NoDelay fork of Xray-core, the fork the NoDelay servers run
 (`pasarguard-node-custom-xray`, which pins its own commit):
 
 - Source: https://github.com/T3ST3ST3R0N/Xray-core
-- Pinned commit: in `tool/xray_core.env` (currently `b44f3c8`, the latest on its `dev` branch)
+- Pinned commit: in `tool/xray_core.env` (currently `cacc050`, tag `v26.11.9-dev.3`, the latest
+  on its `dev` branch)
 
 `tool/build_core.sh` (and `tool/build_core.ps1` on Windows) fetches exactly that commit, checks
 it out and compiles it the way the server image does:
@@ -117,8 +118,10 @@ for when the binary is shipped. The build scripts copy all of it into the app:
 Linux. Settings › Xray core shows the version line, with the commit, of the core the app found.
 
 - **Move to a newer core:** put the new full commit hash in `tool/xray_core.env`, then rebuild
-  the app. On macOS, TUN mode notices that its protected copy of the core is a different build and
-  replaces it the next time it starts (one administrator prompt).
+  the app. `flutter test test/core_config_test.dart` then runs every kind of config NoXray writes
+  through the new core (`xray run -test`) and fails on any it refuses. On macOS, TUN mode notices
+  that its protected copy of the core is a different build and replaces it the next time it
+  starts (one administrator prompt).
 - **Work on the core itself:** `XRAY_SRC=/path/to/your/Xray-core bash tool/build_core.sh` builds
   your checkout as it is (the version line then shows its commit, with `-dirty` for uncommitted
   changes). Debug builds of the app (`flutter run`) also take `NOXRAY_CORE=/path/to/xray`; release
@@ -129,9 +132,13 @@ Linux. Settings › Xray core shows the version line, with the commit, of the co
   through a proxy.
 - Go 1.25 and later make binaries that need macOS 12 or newer, so NoXray's core does too.
 
-NoXray writes standard Xray configs. Two things changed with this core: links that ask for
-`allowInsecure` need a pinned certificate instead (the core refuses `allowInsecure`), and
-Hysteria2 port hopping is written as a `udphop` mask.
+NoXray writes standard Xray configs. Three things changed with this core: links that ask for
+`allowInsecure` need a pinned certificate instead (the core refuses `allowInsecure`), Hysteria2
+port hopping is written as a `udphop` mask, and outbounds use the flat form, with `address`,
+`port` and the user's fields directly in `settings`. The core stopped reading the nested `vnext`
+and `servers` lists in v26.11.9-dev.2 (upstream XTLS/Xray-core#7505). Custom servers from
+subscriptions often still use them, so NoXray moves the first entry up into `settings` when it
+builds the config.
 
 ## Display font
 

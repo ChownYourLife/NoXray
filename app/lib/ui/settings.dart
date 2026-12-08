@@ -479,7 +479,7 @@ class _TuningSection extends StatelessWidget {
         ]),
       SettingSwitch(
         title: tr('Multiplex (Mux)'),
-        subtitle: tr('Shares one connection between many requests (not used with Vision flow, XHTTP or mKCP).'),
+        subtitle: tr('Shares one connection between many requests (VLESS and VMess only; not used with Vision flow, XHTTP or mKCP).'),
         value: s.mux.enabled,
         onChanged: (v) => state.mutate((x) => x.settings.mux.enabled = v),
       ),

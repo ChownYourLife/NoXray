@@ -1,0 +1,207 @@
+// Every kind of config NoXray writes has to load in the core it ships. The second test runs
+// `xray run -test` from build/core/ (skipped when it isn't built): run it after moving the pin in
+// tool/xray_core.env.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/config_builder.dart';
+import 'package:noxray/core/custom_config.dart';
+import 'package:noxray/core/models.dart';
+import 'package:noxray/core/share_link.dart';
+import 'package:noxray/core/util.dart';
+import 'package:noxray/platform/core_manager.dart';
+import 'package:noxray/platform/system.dart';
+import 'package:noxray/platform/windows_tun.dart';
+
+const uuid = '00000000-0000-4000-8000-000000000001';
+
+/// One outbound per protocol in the legacy "vnext" / "servers" form subscriptions still send.
+final legacy = <Json>[
+  {
+    'protocol': 'vless',
+    'settings': {
+      'vnext': [
+        {
+          'address': 'l.example',
+          'port': 443,
+          'users': [
+            {'id': uuid, 'encryption': 'none', 'flow': 'xtls-rprx-vision', 'level': 8}
+          ]
+        }
+      ]
+    },
+    'streamSettings': {'security': 'tls', 'tlsSettings': {'serverName': 'l.example'}},
+  },
+  {
+    'protocol': 'vmess',
+    'settings': {
+      'vnext': [
+        {
+          'address': 'm.example',
+          'port': 443,
+          'users': [
+            {'id': uuid, 'alterId': 0, 'security': 'auto'}
+          ]
+        }
+      ]
+    },
+  },
+  {
+    'protocol': 'trojan',
+    'settings': {
+      'servers': [
+        {'address': 't.example', 'port': 443, 'password': 'p'}
+      ]
+    },
+  },
+  {
+    'protocol': 'shadowsocks',
+    'settings': {
+      'servers': [
+        {'address': 's.example', 'port': 8388, 'method': 'aes-256-gcm', 'password': 'p'}
+      ]
+    },
+  },
+  {
+    'protocol': 'socks',
+    'settings': {
+      'servers': [
+        {
+          'address': 'k.example',
+          'port': 1080,
+          'users': [
+            {'user': 'u', 'pass': 'p'}
+          ]
+        }
+      ]
+    },
+  },
+  {
+    'protocol': 'http',
+    'settings': {
+      'servers': [
+        {
+          'address': 'p.example',
+          'port': 8080,
+          'users': [
+            {'user': 'u', 'pass': 'p'}
+          ]
+        }
+      ]
+    },
+  },
+];
+
+void main() {
+  test('legacy vnext / servers outbounds become the flat form', () {
+    Json built(Json outbound) => CustomConfig.buildOutbounds(jsonEncode(outbound), 'proxy', null).single;
+    expect(built(legacy[0])['settings'],
+        {'address': 'l.example', 'port': 443, 'id': uuid, 'encryption': 'none', 'flow': 'xtls-rprx-vision', 'level': 8});
+    expect(built(legacy[4])['settings'], {'address': 'k.example', 'port': 1080, 'user': 'u', 'pass': 'p'});
+    // Already flat, or not a protocol that had the legacy form: left alone.
+    final flat = {
+      'protocol': 'trojan',
+      'settings': {'address': 'a.example', 'port': 443, 'password': 'p'}
+    };
+    expect(built(flat)['settings'], flat['settings']);
+  });
+
+  test('Mux goes into settings.multiplex, for VLESS and VMess only', () {
+    final vless = ProxyLink.parse('vless://$uuid@v.example:443?security=tls&type=ws#v');
+    final trojan = ProxyLink.parse('trojan://p@t.example:443#t');
+    final store = AppStore()..nodes = [vless, trojan];
+    store.settings.mux
+      ..enabled = true
+      ..xudpConcurrency = -1;
+    Json proxy(Node n) =>
+        (XrayConfigBuilder(store).buildMain(Target.node(n.id))['outbounds'] as List).firstWhere((o) => o['tag'] == 'proxy');
+    expect(proxy(vless)['mux'], isNull);
+    // The core refuses negatives.
+    expect(at(proxy(vless), ['settings', 'multiplex']), {'concurrency': 8, 'xudpConcurrency': 0, 'xudpProxyUDP443': 'reject'});
+    expect(at(proxy(trojan), ['settings', 'multiplex']), isNull);
+  });
+
+  final core = File('build/core/${CoreManager.platformFolder}/${Paths.xrayName}');
+
+  test('every config loads in the bundled core', () {
+    String b64(String s) => base64Url.encode(utf8.encode(s));
+    final vmess = jsonEncode(
+        {'v': '2', 'ps': 'vmess ws', 'add': 'm.example', 'port': '443', 'id': uuid, 'aid': '0', 'net': 'ws', 'path': '/', 'tls': 'tls'});
+    final links = [
+      'vless://$uuid@v.example:443?security=reality&sni=www.example.com&pbk=6uhW0MO_b6xI8vLtt7SbN2YTV-1V1-5DJ9lNlxdxFnY&sid=ab&fp=chrome&flow=xtls-rprx-vision&type=tcp#vless reality',
+      'vless://$uuid@x.example:443?security=tls&sni=x.example&type=xhttp&path=%2Fx&mode=auto#vless xhttp',
+      'vless://$uuid@w.example:443?security=tls&type=ws&path=%2Fws&host=w.example#vless ws',
+      'vless://$uuid@g.example:443?security=tls&type=grpc&serviceName=g#vless grpc',
+      'vmess://${base64.encode(utf8.encode(vmess))}',
+      'trojan://p@t.example:443?security=tls&sni=t.example#trojan',
+      'ss://${b64('aes-256-gcm:p')}@s.example:8388#shadowsocks',
+      'ss://${b64('2022-blake3-aes-128-gcm:AAAAAAAAAAAAAAAAAAAAAA==')}@s.example:8388#shadowsocks 2022',
+      'socks://${b64('u:p')}@k.example:1080#socks',
+      'hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hysteria2',
+      'wireguard://${Uri.encodeComponent('sGmlml1NtJb+xzaRalhzhKmjTKpT1RI4BoUJW+b2VFQ=')}@wg.example:51820'
+          '?publickey=${Uri.encodeComponent('J+9W9kaQM2IyY4bLyEpwCDr/edQdA1GbbhrHjRKIuic=')}&address=10.0.0.2%2F32#wireguard',
+    ];
+    final fragmentChain = {
+      'outbounds': [
+        {
+          ...legacy[0],
+          'tag': 'proxy',
+          'streamSettings': {
+            'security': 'tls',
+            'tlsSettings': {'serverName': 'l.example'},
+            'sockopt': {'dialerProxy': 'fragment'},
+          },
+        },
+        {
+          'tag': 'fragment',
+          'protocol': 'freedom',
+          'settings': {
+            'fragment': {'packets': 'tlshello', 'length': '100-200', 'interval': '10-20'}
+          },
+        },
+        {'tag': 'direct', 'protocol': 'freedom'},
+      ],
+    };
+    final nodes = [
+      for (final link in links) ProxyLink.parse(link),
+      Node()
+        ..proto = ProxyProtocol.http
+        ..name = 'http'
+        ..address = 'p.example'
+        ..port = 8080
+        ..username = 'u'
+        ..password = 'p',
+      for (final o in legacy) CustomConfig.nodesFromJson(o).single..name = 'legacy ${o['protocol']}',
+      CustomConfig.nodesFromJson(fragmentChain).single..name = 'legacy config with a fragment chain',
+    ];
+    final chain = ProxyChain()
+      ..name = 'chain'
+      ..hops = [nodes[0].id, nodes[5].id];
+    final builder = XrayConfigBuilder(AppStore()
+      ..nodes = nodes
+      ..chains = [chain]);
+    final muxBuilder = XrayConfigBuilder(AppStore()
+      ..nodes = nodes
+      ..settings.mux.enabled = true);
+    final latency = builder.buildLatencyTest([for (var i = 0; i < nodes.length; i++) (Target.node(nodes[i].id), 41000 + i)]);
+    expect(latency.failures, isEmpty);
+    final first = Target.node(nodes[0].id);
+    final configs = [
+      for (final n in nodes) (n.name, builder.buildMain(Target.node(n.id))),
+      for (final n in nodes) ('${n.name} with Mux', muxBuilder.buildMain(Target.node(n.id))),
+      ('chain', builder.buildMain(Target.chain(chain.id))),
+      ('Android VPN', builder.buildMain(first, vpn: true)),
+      ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
+      ('latency test', latency.config),
+      ('Windows TUN', WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+    ];
+    final file = File('${Directory.systemTemp.createTempSync('noxray-core').path}/config.json');
+    for (final (name, config) in configs) {
+      file.writeAsStringSync(jsonEncode(config));
+      final run = Process.runSync(core.path, ['run', '-test', '-c', file.path],
+          environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+      expect(run.exitCode, 0, reason: '$name: ${run.stdout}${run.stderr}');
+    }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+}

@@ -155,6 +155,24 @@ class CustomConfig {
     o['streamSettings'] = stream;
   }
 
+  /// Moves an outbound's legacy "vnext" / "servers" entry (and its "users" entry) up into
+  /// "settings", the flat form. NoDelay's core reads only that form now; older cores read both,
+  /// and used just the one entry they allowed. Subscriptions still send the legacy form.
+  static void _flatten(Json outbound) {
+    const lists = {
+      'vless': 'vnext', 'vmess': 'vnext', //
+      'trojan': 'servers', 'shadowsocks': 'servers', 'socks': 'servers', 'http': 'servers',
+    };
+    final key = lists['${outbound['protocol']}'.toLowerCase()];
+    final settings = outbound['settings'];
+    if (key == null || settings is! Map || settings['address'] != null) return;
+    final server = at(settings, [key, 0]);
+    if (server is! Map) return;
+    final user = at(server, ['users', 0]);
+    settings.remove(key);
+    ({...server, if (user is Map) ...user}..remove('users')).forEach((k, v) => settings[k] = v);
+  }
+
   /// Outbounds for a custom node: the main one is tagged [tag], the outbounds it depends on
   /// (through dialerProxy / proxySettings) are renamed `tag~original` and kept.
   /// With [dialerProxy], it's attached to the innermost outbound of that dependency chain.
@@ -195,6 +213,7 @@ class CustomConfig {
       final outbound = list[index];
       final original = outbound['tag'] is String ? outbound['tag'] as String : '';
       _rewriteReferences(outbound, tagMap);
+      _flatten(outbound);
       outbound['tag'] = index == mainIndex ? tag : (tagMap[original] ?? '$tag~$index');
       result.add(outbound);
     }
