@@ -39,55 +39,88 @@ class NxCard extends StatelessWidget {
   final bool clip;
   final double? radius;
 
-  @override
-  Widget build(BuildContext context) {
+  /// The card's look, also for [DecoratedSliver] behind a lazily built list of rows.
+  static Decoration decoration(BuildContext context, {double? radius}) {
     final r = radius ?? NX.cardRadius;
     final env = NX.glass ? GlassEnvironment.of(context) : null;
     if (env == null || env.reduceTransparency || env.increaseContrast) {
-      return Container(
+      return BoxDecoration(
+        color: NX.card,
+        borderRadius: BorderRadius.circular(r),
+        border: Border.all(color: env?.increaseContrast == true ? const Color(0x40FFFFFF) : NX.line),
+      );
+    }
+    return _SmokedGlass(r);
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
         width: double.infinity,
         padding: padding,
         clipBehavior: clip ? Clip.antiAlias : Clip.none,
-        decoration: BoxDecoration(
-          color: NX.card,
-          borderRadius: BorderRadius.circular(r),
-          border: Border.all(color: env?.increaseContrast == true ? const Color(0x40FFFFFF) : NX.line),
-        ),
+        decoration: decoration(context, radius: radius),
         child: child,
       );
-    }
+}
 
-    final shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(r));
-    final textDirection = Directionality.maybeOf(context);
-    Widget inner = Padding(padding: padding, child: child);
-    if (clip) {
-      inner = ClipPath(clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection), child: inner);
-    }
-    return SizedBox(
-      width: double.infinity,
-      child: DecoratedBox(
+/// Smoked glass: a squircle with a soft outer shadow and a top-lit specular rim.
+class _SmokedGlass extends Decoration {
+  const _SmokedGlass(this.radius);
+  final double radius;
+
+  OutlinedBorder get shape => RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(radius));
+
+  @override
+  Path getClipPath(Rect rect, TextDirection textDirection) => shape.getOuterPath(rect, textDirection: textDirection);
+
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _SmokedGlassPainter(this, onChanged ?? () {});
+
+  @override
+  bool operator ==(Object other) => other is _SmokedGlass && other.radius == radius;
+
+  @override
+  int get hashCode => radius.hashCode;
+}
+
+class _SmokedGlassPainter extends BoxPainter {
+  _SmokedGlassPainter(_SmokedGlass glass, VoidCallback onChanged)
+      : _shape = glass.shape,
         // Under the blur a rounded rect looks like the superellipse, and it's drawn in one cheap pass
         // where a path's blur needs an offscreen pass every frame.
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(r),
+        _shadow = BoxDecoration(
+          borderRadius: BorderRadius.circular(glass.radius),
           boxShadow: const [BoxShadow(color: Color(0x28000000), blurRadius: 20, offset: Offset(0, 8))],
-        ),
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            shape: shape,
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xB81B253A), Color(0xA8131B2C)],
-            ),
+        ).createBoxPainter(onChanged),
+        _fill = ShapeDecoration(
+          shape: glass.shape,
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xB81B253A), Color(0xA8131B2C)],
           ),
-          child: CustomPaint(
-            painter: _SmokedGlassRimPainter(shape: shape, textDirection: textDirection),
-            child: inner,
-          ),
-        ),
-      ),
-    );
+        ).createBoxPainter(onChanged);
+
+  final OutlinedBorder _shape;
+  final BoxPainter _shadow;
+  final BoxPainter _fill;
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    _shadow.paint(canvas, offset, configuration);
+    _fill.paint(canvas, offset, configuration);
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
+    _SmokedGlassRimPainter(shape: _shape, textDirection: configuration.textDirection)
+        .paint(canvas, configuration.size ?? Size.zero);
+    canvas.restore();
+  }
+
+  @override
+  void dispose() {
+    _shadow.dispose();
+    _fill.dispose();
+    super.dispose();
   }
 }
 
@@ -593,8 +626,11 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
 
 /// A scrolling page with the standard padding and width limit.
 class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children, this.maxWidth = 1120});
+  const PageBody({super.key, required this.children, this.slivers = const [], this.maxWidth = 1120});
   final List<Widget> children;
+
+  /// Sections after [children] that build lazily row by row (long lists), under the same width limit.
+  final List<Widget> slivers;
   final double maxWidth;
 
   @override
@@ -613,12 +649,27 @@ class PageBody extends StatelessWidget {
             ),
           ),
         );
-    if (NX.glass && !compact && children.isNotEmpty && children.first is PageHeader) {
-      return _PinnedHeaderPage(
-          header: limit([children.first]), body: [for (final child in children.skip(1)) limit([child])], padding: padding);
-    }
+    final pinned = NX.glass && !compact && children.isNotEmpty && children.first is PageHeader;
+    // A header that scrolls away with the page only ever has the window background beneath it.
+    final first = children.isNotEmpty && children.first is PageHeader && !pinned
+        ? GlassStillBackdrop(painter: NxBackdrop.painter(context), child: children.first)
+        : null;
     // One list item per child: only what's on screen is built and laid out.
-    return ListView(padding: padding, children: [for (final child in children) limit([child])]);
+    final body = <Widget>[
+      SliverList.list(children: [
+        if (first != null) limit([first]),
+        for (final child in children.skip(pinned || first != null ? 1 : 0)) limit([child]),
+      ]),
+      if (slivers.isNotEmpty)
+        SliverLayoutBuilder(
+          builder: (context, constraints) => SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: math.max(0.0, (constraints.crossAxisExtent - maxWidth) / 2)),
+            sliver: SliverMainAxisGroup(slivers: slivers),
+          ),
+        ),
+    ];
+    if (pinned) return _PinnedHeaderPage(header: limit([children.first]), body: body, padding: padding);
+    return CustomScrollView(slivers: [SliverPadding(padding: padding, sliver: SliverMainAxisGroup(slivers: body))]);
   }
 }
 
@@ -627,6 +678,8 @@ class PageBody extends StatelessWidget {
 class _PinnedHeaderPage extends StatefulWidget {
   const _PinnedHeaderPage({required this.header, required this.body, required this.padding});
   final Widget header;
+
+  /// Slivers.
   final List<Widget> body;
   final EdgeInsets padding;
 
@@ -664,13 +717,16 @@ class _PinnedHeaderPageState extends State<_PinnedHeaderPage> {
                 ),
               ),
             ),
-            Padding(padding: EdgeInsets.fromLTRB(p.left, p.top, p.right, 0), child: widget.header),
+            Padding(
+              padding: EdgeInsets.fromLTRB(p.left, p.top, p.right, 0),
+              // Until content scrolls under it, the header's glass only covers the window background.
+              child: GlassStillBackdrop(painter: _scrolled ? null : NxBackdrop.painter(context), child: widget.header),
+            ),
           ]),
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(p.left, 0, p.right, p.bottom),
-          // Lazy, like the ListView in PageBody: only what's on screen is built and laid out.
-          sliver: SliverList.list(children: widget.body),
+          sliver: SliverMainAxisGroup(slivers: widget.body),
         ),
       ]),
     );

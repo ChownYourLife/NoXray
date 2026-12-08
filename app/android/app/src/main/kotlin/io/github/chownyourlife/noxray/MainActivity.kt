@@ -16,9 +16,12 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 
-/** The `noxray/vpn` channels (contract in lib/platform/mobile_vpn.dart). */
+/** The `noxray/vpn` channels (contract in lib/platform/mobile_vpn.dart) and `noxray/link` (lib/platform/app_links.dart). */
 class MainActivity : FlutterActivity() {
     private var pendingPrepare: MethodChannel.Result? = null
+    private var linkChannel: MethodChannel? = null
+    /** Links that arrived before Dart asked for them; null once Dart is listening. */
+    private var pendingLinks: MutableList<String>? = mutableListOf()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +32,19 @@ class MainActivity : FlutterActivity() {
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
             .maxByOrNull { it.refreshRate }
             ?.let { best -> window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId } }
+        // A recreated activity or one reopened from Recents carries the old link again.
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) takeLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
+    private fun takeLink(intent: Intent) {
+        val link = intent.data?.takeIf { it.scheme.equals("noxray", ignoreCase = true) }?.toString() ?: return
+        val pending = pendingLinks
+        if (pending != null) pending.add(link) else linkChannel?.invokeMethod("open", link)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -75,6 +91,13 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 else -> result.notImplemented()
+            }
+        }
+        linkChannel = MethodChannel(messenger, "noxray/link").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method != "initial") return@setMethodCallHandler result.notImplemented()
+                result.success(pendingLinks.orEmpty().toList())
+                pendingLinks = null
             }
         }
         EventChannel(messenger, "noxray/vpn/events").setStreamHandler(object : EventChannel.StreamHandler {

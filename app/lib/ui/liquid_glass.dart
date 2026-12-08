@@ -269,6 +269,22 @@ class GlassToneScope extends InheritedWidget {
   bool updateShouldNotify(GlassToneScope oldWidget) => oldWidget.tone != tone;
 }
 
+/// What lies beneath the glass below it while nothing moves there: a painter of that backdrop in
+/// window coordinates (a sidebar over the window background, a page header before anything has
+/// scrolled under it). Glass then frosts a cached copy instead of reading back the screen, which
+/// costs a pass over the whole window every frame. Null: content can move beneath, read it live.
+class GlassStillBackdrop extends InheritedWidget {
+  const GlassStillBackdrop({super.key, required this.painter, required super.child});
+
+  final CustomPainter? painter;
+
+  static CustomPainter? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassStillBackdrop>()?.painter;
+
+  @override
+  bool updateShouldNotify(GlassStillBackdrop oldWidget) => oldWidget.painter != painter;
+}
+
 /// Resolved accessibility + intensity environment.
 @immutable
 class GlassEnvironment {
@@ -394,7 +410,11 @@ class GlassSurface extends StatelessWidget {
       padding: padding ?? EdgeInsets.zero,
       child: DefaultTextStyle.merge(
         style: TextStyle(color: ink),
-        child: IconTheme.merge(data: IconThemeData(color: ink), child: child ?? const SizedBox.shrink()),
+        child: IconTheme.merge(
+          data: IconThemeData(color: ink),
+          // Glass on this glass has this glass beneath it, not the still backdrop.
+          child: GlassStillBackdrop(painter: null, child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
 
@@ -410,15 +430,24 @@ class GlassSurface extends StatelessWidget {
     }
 
     final textDirection = Directionality.maybeOf(context);
+    // Glass that hasn't materialized (a switch thumb at rest) neither clips nor reads the screen.
+    final visible = m > 0.001;
+    final still = GlassStillBackdrop.of(context);
     return CustomPaint(
       painter: _OuterPainter(shape: shape, textDirection: textDirection, strength: m, large: large),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection),
+        clipBehavior: visible ? Clip.antiAlias : Clip.none,
         child: _GlassBackdrop(
-          frost: ui.ImageFilter.compose(
-            outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
-            inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
-          ),
+          frost: visible
+              ? ui.ImageFilter.compose(
+                  outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
+                  inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
+                )
+              : null,
+          blurReach: 3 * sigma * m,
+          stillBackdrop: still,
+          windowSize: still == null ? null : MediaQuery.sizeOf(context),
           cornerRadius: _cornerRadius(shape),
           // Lensing fades out under Reduce Transparency, like the system's.
           depth: env.reduceTransparency ? 0 : (large ? 20.0 : 14.0) * m,
@@ -464,7 +493,7 @@ class _GlassPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     final path = shape.getOuterPath(rect, textDirection: textDirection);
-    canvas.drawPath(path, Paint()..color = fill);
+    if (fill.a > 0) canvas.drawPath(path, Paint()..color = fill);
 
     if (glow > 0.001) {
       final c = glowCenter ?? rect.center;
@@ -497,15 +526,18 @@ class _GlassPainter extends CustomPainter {
             const Color(0x00FFFFFF),
           ]),
       );
-      // Inner glow along the rim: the glass is thickest at its edge.
-      canvas.drawPath(
-        path,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = large ? 10 : 6
-          ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.055 * rim)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-      );
+      // Inner glow along the rim: the glass is thickest at its edge. Plain strokes stepping down
+      // inward, widest and faintest first: a blurred stroke costs an offscreen blur every frame.
+      final steps = large ? _rimGlowLarge : _rimGlow;
+      for (var i = steps.length - 1; i >= 0; i--) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 4.0 * (i + 1)
+            ..color = const Color(0xFFFFFFFF).withValues(alpha: steps[i] * rim),
+        );
+      }
       canvas.restore();
       final ring = shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
       final paint = Paint()
@@ -538,6 +570,11 @@ class _GlassPainter extends CustomPainter {
       old.large != large;
 }
 
+/// Alpha of each rim-glow stroke, reaching 2, 4, 6 … px inside the glass: together they trace a
+/// white stroke of 5.5 % (6 px wide, or 10 px on large glass) under a σ 4 blur, sampled every 2 px.
+const _rimGlow = [0.0055, 0.0081, 0.0073, 0.0048, 0.0036];
+const _rimGlowLarge = [0.0058, 0.0096, 0.0103, 0.0082, 0.005, 0.0037];
+
 /// Corner radius of a glass shape, or null for a capsule/circle (half the short side).
 double? _cornerRadius(OutlinedBorder shape) => switch (shape) {
       RoundedSuperellipseBorder(:final borderRadius) => borderRadius.resolve(TextDirection.ltr).topLeft.x,
@@ -563,24 +600,36 @@ abstract final class GlassRefraction {
 class _GlassBackdrop extends SingleChildRenderObjectWidget {
   const _GlassBackdrop({
     required this.frost,
+    required this.blurReach,
+    required this.stillBackdrop,
+    required this.windowSize,
     required this.cornerRadius,
     required this.depth,
     required this.devicePixelRatio,
     super.child,
   });
 
-  final ui.ImageFilter frost;
+  /// Null: nothing behind the content.
+  final ui.ImageFilter? frost;
+
+  /// How far around the glass the frost's blur samples.
+  final double blurReach;
+  final CustomPainter? stillBackdrop;
+  final Size? windowSize;
   final double? cornerRadius;
   final double depth;
   final double devicePixelRatio;
 
   @override
   _RenderGlassBackdrop createRenderObject(BuildContext context) =>
-      _RenderGlassBackdrop(frost, cornerRadius, depth, devicePixelRatio);
+      _RenderGlassBackdrop(frost, stillBackdrop, blurReach, windowSize, cornerRadius, depth, devicePixelRatio);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGlassBackdrop renderObject) => renderObject
     ..frost = frost
+    ..stillBackdrop = stillBackdrop
+    ..blurReach = blurReach
+    ..windowSize = windowSize
     ..cornerRadius = cornerRadius
     ..lensDepth = depth
     ..devicePixelRatio = devicePixelRatio
@@ -588,17 +637,36 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
 }
 
 class _RenderGlassBackdrop extends RenderProxyBox {
-  _RenderGlassBackdrop(this.frost, this.cornerRadius, this.lensDepth, this.devicePixelRatio);
+  _RenderGlassBackdrop(this._frost, this._still, this.blurReach, this.windowSize, this.cornerRadius, this.lensDepth,
+      this.devicePixelRatio);
 
-  ui.ImageFilter frost;
+  ui.ImageFilter? _frost;
+  set frost(ui.ImageFilter? value) {
+    final was = _readsScreen;
+    _frost = value;
+    if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+  }
+
+  CustomPainter? _still;
+  set stillBackdrop(CustomPainter? value) {
+    final was = _readsScreen;
+    _still = value;
+    if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+  }
+
+  double blurReach;
+  Size? windowSize;
   double? cornerRadius;
   double lensDepth;
   double devicePixelRatio;
   ui.FragmentShader? _shader;
   Offset? _paintedAt;
 
+  /// Live glass reads back what's painted beneath it, which costs a pass over the whole window.
+  bool get _readsScreen => _frost != null && _still == null;
+
   @override
-  bool get alwaysNeedsCompositing => true;
+  bool get alwaysNeedsCompositing => _readsScreen;
 
   /// The lens, or null when there's no shader (frost only).
   ui.ImageFilter? _lens() {
@@ -628,6 +696,13 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     _paintedAt = localToGlobal(Offset.zero);
+    final frost = _frost;
+    if (frost == null || _still != null) {
+      layer = null;
+      _lensLayer.layer = null;
+      if (frost != null) _paintStill(context.canvas, offset, frost);
+      return super.paint(context, offset);
+    }
     final frostLayer = (layer as BackdropFilterLayer?) ?? BackdropFilterLayer();
     frostLayer.filter = frost;
     layer = frostLayer;
@@ -642,6 +717,42 @@ class _RenderGlassBackdrop extends RenderProxyBox {
       _lensLayer.layer = lensLayer;
       context.pushLayer(lensLayer, super.paint, offset);
     }, offset);
+  }
+
+  ui.Image? _stillImage;
+  Object? _stillKey;
+
+  /// Still glass: the frosted backdrop is rendered once into an image and redrawn from it.
+  // shortcut: no rim lensing on still glass; over a smooth window background it doesn't show.
+  // Run the lens shader over the cached image if the backdrop ever gets detail.
+  void _paintStill(Canvas canvas, Offset offset, ui.ImageFilter frost) {
+    if (size.isEmpty) return;
+    final origin = _paintedAt!;
+    final window = windowSize ?? size;
+    final key = (frost, _still, origin, size, window, devicePixelRatio, blurReach);
+    if (_stillImage == null || key != _stillKey) {
+      final recorder = ui.PictureRecorder();
+      final still = Canvas(recorder)
+        ..scale(devicePixelRatio)
+        ..translate(-origin.dx, -origin.dy)
+        // Reaches as far as the blur samples, and clamps at the window's edges like a live backdrop.
+        ..saveLayer((origin & size).inflate(blurReach).intersect(Offset.zero & window), Paint()..imageFilter = frost);
+      _still!.paint(still, window);
+      still.restore();
+      final picture = recorder.endRecording();
+      _stillImage?.dispose();
+      _stillImage =
+          picture.toImageSync((size.width * devicePixelRatio).ceil(), (size.height * devicePixelRatio).ceil());
+      picture.dispose();
+      _stillKey = key;
+    }
+    final image = _stillImage!;
+    canvas.drawImageRect(
+      image,
+      Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+      offset & Size(image.width / devicePixelRatio, image.height / devicePixelRatio),
+      Paint(),
+    );
   }
 
   @override
@@ -674,6 +785,7 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   void dispose() {
     _lensLayer.layer = null;
     _shader?.dispose();
+    _stillImage?.dispose();
     super.dispose();
   }
 }
@@ -692,7 +804,11 @@ class _OuterPainter extends CustomPainter {
     if (strength <= 0.001) return;
     final rect = Offset.zero & size;
     final path = shape.getOuterPath(rect, textDirection: textDirection);
-    final outside = Path.combine(PathOperation.difference, Path()..addRect(rect.inflate(80)), path);
+    // Even-odd fill cuts the shape out without a path boolean, which is slow to compute every paint.
+    final outside = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(80))
+      ..addPath(path, Offset.zero);
     canvas.save();
     canvas.clipPath(outside);
     // Large glass (sidebars) sits a few points from the window edge: a long, low shadow would pool
@@ -1428,10 +1544,22 @@ class GlassScrollEdge extends StatelessWidget {
               ),
             ),
           ] else ...[
-            band(1.0, 1.5),
-            band(0.75, 2.5),
-            band(0.5, 3.5),
-            band(0.25, 4.5),
+            // Progressive blur, strongest at the edge. The bands share one read of the screen
+            // (BackdropGroup), so they sit side by side and each carries the blur of the stacked
+            // bands it replaces (sigmas add in quadrature: 1.5, 2.5, 3.5, 4.5).
+            BackdropGroup(
+              child: Column(children: [
+                for (final sigma in top ? const [6.4, 4.56, 2.92, 1.5] : const [1.5, 2.92, 4.56, 6.4])
+                  Expanded(
+                    child: ClipRect(
+                      child: BackdropFilter.grouped(
+                        filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(

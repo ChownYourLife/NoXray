@@ -278,32 +278,38 @@ class NxBackdrop extends StatelessWidget {
   const NxBackdrop({super.key, required this.child});
   final Widget child;
 
-  @override
-  Widget build(BuildContext context) {
+  /// Paints the window background; still glass (the sidebar) frosts a copy of it.
+  static CustomPainter painter(BuildContext context) {
     final env = GlassEnvironment.of(context);
-    if (env.reduceTransparency || env.increaseContrast) {
-      return ColoredBox(color: NX.background, child: child);
-    }
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF101932), Color(0xFF0E162B), Color(0xFF080D1A)],
-          stops: [0, 0.48, 1],
-        ),
-      ),
-      child: CustomPaint(painter: const _BackdropGlowPainter(), child: child),
-    );
+    return env.reduceTransparency || env.increaseContrast ? const _BackdropPainter(flat: true) : const _BackdropPainter();
   }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(painter: painter(context), child: child);
 }
 
-class _BackdropGlowPainter extends CustomPainter {
-  const _BackdropGlowPainter();
+class _BackdropPainter extends CustomPainter {
+  const _BackdropPainter({this.flat = false});
+  final bool flat;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    if (flat) {
+      canvas.drawRect(rect, Paint()..color = NX.background);
+      return;
+    }
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = ui.Gradient.linear(
+          rect.topCenter,
+          rect.bottomCenter,
+          const [Color(0xFF101932), Color(0xFF0E162B), Color(0xFF080D1A)],
+          const [0, 0.48, 1],
+        ),
+    );
     void glow(Offset center, double radius, Color color) {
       canvas.drawCircle(
         center,
@@ -328,5 +334,5 @@ class _BackdropGlowPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_BackdropGlowPainter old) => false;
+  bool shouldRepaint(_BackdropPainter old) => old.flat != flat;
 }

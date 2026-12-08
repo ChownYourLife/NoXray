@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/app_link.dart';
 import '../core/config_builder.dart';
 import '../core/custom_config.dart';
 import '../core/geo_index.dart';
@@ -27,10 +28,11 @@ import '../platform/system.dart';
 import '../platform/system_proxy.dart';
 import '../platform/updater.dart';
 import '../platform/windows_tun.dart';
+import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
 
-const appVersion = '2.2.0';
+const appVersion = '1.0.0';
 
 enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
 
@@ -220,7 +222,8 @@ class AppState extends ChangeNotifier {
 
   // MARK: Startup
 
-  Future<void> start({bool launchedAtLogin = false}) async {
+  /// [onLink] gets each `noxray://` link once the saved state is loaded (see [openAppLink]).
+  Future<void> start({bool launchedAtLogin = false, void Function(String link)? onLink}) async {
     await Paths.init();
     await _load();
     setLanguage(store.settings.language);
@@ -254,6 +257,7 @@ class AppState extends ChangeNotifier {
     if (store.selected == null && first != null) store.selected = Target.node(first.id);
     ready = true;
     notifyListeners();
+    if (onLink != null) unawaited(AppLinks.listen(onLink));
     if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
     _startAutoUpdateLoop();
     if (isDesktop) _startNetworkWatch();
@@ -1262,6 +1266,24 @@ class AppState extends ChangeNotifier {
       show(message, error: true);
       return message;
     }
+    return _importAndShow(text);
+  }
+
+  /// A `noxray://` link the OS opened the app with: adds the subscription or servers it carries.
+  /// The same subscription link again refreshes it instead of adding a copy.
+  void openAppLink(String link) {
+    final payload = appLinkPayload(link);
+    if (payload == null) return show(tr('That NoXray link has nothing to add.'), error: true);
+    final existing = store.subscriptions.where((s) => s.url == payload).firstOrNull;
+    if (existing == null) {
+      _importAndShow(payload);
+      return;
+    }
+    refreshSubscription(existing.id);
+    show(tr('Updating subscription {0}.', [existing.name]));
+  }
+
+  String _importAndShow(String text) {
     final before = store.nodes.length + store.subscriptions.length;
     final message = importText(text);
     // Nothing added means the import failed.

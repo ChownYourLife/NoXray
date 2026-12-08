@@ -8,6 +8,7 @@ class MainFlutterWindow: NSWindow {
   private var buttonsY: [CGFloat] = []
   /// Liquid Glass: the buttons sit inside the floating sidebar, this far in from AppKit's spot.
   private var buttonsOffset = CGSize.zero
+  private var links: AppLinks?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -16,6 +17,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    links = AppLinks(registrar: flutterViewController.registrar(forPlugin: "NoXrayLinks"))
 
     let channel = FlutterMethodChannel(name: "noxray/window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
@@ -75,5 +77,33 @@ class MainFlutterWindow: NSWindow {
       let newY = max(0, y - buttonsOffset.height)
       if button.frame.origin != NSPoint(x: newX, y: newY) { button.setFrameOrigin(NSPoint(x: newX, y: newY)) }
     }
+  }
+}
+
+/// The `noxray/link` channel (contract in lib/platform/app_links.dart).
+final class AppLinks: NSObject, FlutterAppLifecycleDelegate {
+  private let channel: FlutterMethodChannel
+  /// Links that arrived before Dart asked for them; nil once Dart is listening.
+  private var pending: [String]? = []
+
+  init(registrar: FlutterPluginRegistrar) {
+    channel = FlutterMethodChannel(name: "noxray/link", binaryMessenger: registrar.messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "initial", let self else { return result(FlutterMethodNotImplemented) }
+      result(self.pending ?? [])
+      self.pending = nil
+    }
+    registrar.addApplicationDelegate(self)
+  }
+
+  func handleOpen(_ urls: [URL]) -> Bool {
+    let links = urls.filter { $0.scheme?.lowercased() == "noxray" }.map(\.absoluteString)
+    if pending != nil {
+      pending!.append(contentsOf: links)
+    } else {
+      links.forEach { channel.invokeMethod("open", arguments: $0) }
+    }
+    return !links.isEmpty
   }
 }

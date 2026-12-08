@@ -107,7 +107,7 @@ class _ServersPageState extends State<ServersPage> {
       ),
     );
 
-    return PageBody(children: [
+    return PageBody(slivers: groups, children: [
       PageHeader(
         title: tr('Servers'),
         subtitle: [
@@ -158,7 +158,6 @@ class _ServersPageState extends State<ServersPage> {
           SizedBox(width: 280, child: search),
         ]),
       const SizedBox(height: 20),
-      for (final group in groups) Padding(padding: const EdgeInsets.only(bottom: 16), child: group),
     ]);
   }
 }
@@ -230,52 +229,49 @@ class _Chips extends StatelessWidget {
       ]);
 }
 
-/// A rounded card: a header, then rows separated by hairlines.
-///
-/// Shows [pageSize] rows at first: every state change rebuilds the visible rows, and a
-/// 1000-server subscription would otherwise build and lay out all of them each time.
-class _GroupCard extends StatefulWidget {
-  const _GroupCard({required this.header, required this.rows, this.empty});
+/// A rounded card: a header, then rows separated by hairlines. A sliver: only the rows on screen are
+/// built, so a 1000-server subscription costs no more to show or update than a short one.
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.header, required this.count, required this.row, this.empty});
   final Widget header;
-  final List<Widget> rows;
+  final int count;
+  final IndexedWidgetBuilder row;
   final String? empty;
-
-  static const pageSize = 100;
-
-  @override
-  State<_GroupCard> createState() => _GroupCardState();
-}
-
-class _GroupCardState extends State<_GroupCard> {
-  int _shown = _GroupCard.pageSize;
 
   @override
   Widget build(BuildContext context) {
-    final rows = widget.rows;
-    final empty = widget.empty;
-    final hidden = rows.length - _shown;
+    final empty = this.empty;
     final divider = BoxDecoration(border: Border(top: BorderSide(color: NX.glass ? const Color(0x12FFFFFF) : NX.line)));
-    return NxCard(
-      padding: EdgeInsets.zero,
-      clip: true,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        widget.header,
-        for (final row in rows.take(_shown)) DecoratedBox(decoration: divider, child: row),
-        if (hidden > 0)
-          DecoratedBox(
-            decoration: divider,
-            child: TextButton(
-              onPressed: () => setState(() => _shown += _GroupCard.pageSize),
-              child: Text(tr('Show {0} more', [hidden > _GroupCard.pageSize ? _GroupCard.pageSize : hidden])),
-            ),
+    final decoration = NxCard.decoration(context);
+    return SliverPadding(
+      padding: const EdgeInsets.only(bottom: 16),
+      sliver: DecoratedSliver(
+        decoration: decoration,
+        sliver: SliverClipRRect(
+          borderRadius: BorderRadius.circular(NX.cardRadius),
+          // Rows still show under the pinned glass header.
+          clipOverlap: ClipOverlapBehavior.none,
+          // Inside the card's border, if it has one, as NxCard's Container keeps them.
+          sliver: SliverPadding(
+            padding: decoration.padding,
+            sliver: SliverMainAxisGroup(slivers: [
+              SliverToBoxAdapter(child: header),
+              SliverList.builder(
+                itemCount: count,
+                itemBuilder: (context, i) => DecoratedBox(decoration: divider, child: row(context, i)),
+              ),
+              if (count == 0 && empty != null)
+                SliverToBoxAdapter(
+                  child: Container(
+                    decoration: divider,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    child: Text(empty, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
+                  ),
+                ),
+            ]),
           ),
-        if (rows.isEmpty && empty != null)
-          Container(
-            decoration: divider,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Text(empty, style: const TextStyle(fontSize: 13, color: NX.tertiaryText)),
-          ),
-      ]),
+        ),
+      ),
     );
   }
 }
@@ -409,7 +405,8 @@ class _SubscriptionGroup extends StatelessWidget {
           _groupAction(tr('Update'), () => state.refreshSubscription(sub.id), busy: refreshing),
         ],
       ),
-      rows: [for (final node in nodes) NodeRow(node: node)],
+      count: nodes.length,
+      row: (context, i) => NodeRow(node: nodes[i]),
       empty: failed ? sub.lastError : tr('No servers yet. Press Update.'),
     );
   }
@@ -443,7 +440,8 @@ class _ManualGroup extends StatelessWidget {
           _groupAction(tr('Add server'), () => showNodeEditor(context, Node())),
         ],
       ),
-      rows: [for (final node in nodes) NodeRow(node: node)],
+      count: nodes.length,
+      row: (context, i) => NodeRow(node: nodes[i]),
       empty: tr('Servers you add by hand or import from a link appear here.'),
     );
   }
@@ -475,7 +473,8 @@ class _ChainGroup extends StatelessWidget {
               tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
         ],
       ),
-      rows: [for (final chain in chains) ChainRow(chain: chain)],
+      count: chains.length,
+      row: (context, i) => ChainRow(chain: chains[i]),
     );
   }
 }
