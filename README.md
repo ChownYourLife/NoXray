@@ -58,7 +58,7 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 
 ## 🚀 Get started
 
-1. ⬇️ Download the latest build for macOS or Windows from [Releases](https://github.com/ChownYourLife/NoXray/releases/latest).
+1. ⬇️ Download the latest build for macOS, Windows or Linux from [Releases](https://github.com/ChownYourLife/NoXray/releases/latest). On Linux, unpack `NoXray-linux-x64.tar.gz` and run `./noxray` in the `NoXray` folder. It needs `libayatana-appindicator3-1` (`sudo apt install libayatana-appindicator3-1` on Debian and Ubuntu).
 2. 📋 Copy your NoDelay link or subscription.
 3. 🦊 Open NoXray and press *Import*, or ⇧⌘V (Ctrl+Shift+V on Windows and Linux).
 4. ⚡ Pick a server, or press *Use fastest*, and connect.

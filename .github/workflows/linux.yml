@@ -1,0 +1,59 @@
+# Builds NoXray for Linux (x64) with NoDelay's Xray core and uploads it as NoXray-linux-x64.tar.gz.
+# Run it from the Actions tab, or let a push to main that touches the app run it. release.yml calls it too.
+name: Linux build
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/linux.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Pinned, not ubuntu-latest: the build machine's glibc is the oldest one the app runs on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # Flutter's Linux toolchain, and the tray's appindicator library.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libayatana-appindicator3-dev
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Fetch packages
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build
+        working-directory: app
+        run: bash tool/build_linux.sh
+
+      # A tarball keeps the executable bits, which the artifact zip would drop. go-w: unpacked as
+      # root (into /opt, say), no file stays writable by other users, whatever the build's umask was.
+      - name: Pack
+        run: tar -czf NoXray-linux-x64.tar.gz --mode=go-w -C app/build/linux/x64/release --transform 's,^bundle,NoXray,' bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoXray-linux-x64
+          path: NoXray-linux-x64.tar.gz
+          if-no-files-found: error
