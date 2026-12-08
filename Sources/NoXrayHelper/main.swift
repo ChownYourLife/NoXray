@@ -500,7 +500,9 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
                 "name": name,
                 "mtu": mtu,
                 "gateway": [tunGateway],
-                "autoSystemRoutingTable": ["0.0.0.0/0"],
+                // IPv6 too, or apps with their own DoH or IPv6 literals go around the TUN. Xray gives the
+                // utun a link-local IPv6 address and splits each default into /1../8 routes.
+                "autoSystemRoutingTable": ["0.0.0.0/0", "::/0"],
                 // Loopback connections aren't bound, so the SOCKS hop stays local.
                 "autoOutboundsInterface": "auto",
             ] as [String: Any],
@@ -529,7 +531,7 @@ func spawnDetached(_ path: String, _ arguments: [String], environment: [String: 
     posix_spawn_file_actions_init(&fileActions)
     defer { posix_spawn_file_actions_destroy(&fileActions) }
     posix_spawn_file_actions_addopen(&fileActions, 0, "/dev/null", O_RDONLY, 0)
-    posix_spawn_file_actions_addopen(&fileActions, 1, logPath, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+    posix_spawn_file_actions_addopen(&fileActions, 1, logPath, O_WRONLY | O_CREAT | O_TRUNC, 0o640)
     posix_spawn_file_actions_adddup2(&fileActions, 1, 2)
 
     var attributes: posix_spawnattr_t?
@@ -603,6 +605,10 @@ func tunStart(arguments: [String]) {
         fail("Couldn't start the TUN frontend.")
     }
     _ = writeRootFile(Data("\(pid)\n".utf8), to: tunPidPath, mode: 0o644)
+    // The log holds every user's connections at debug level: readable only by root and the caller's group.
+    let logGroup = ProcessInfo.processInfo.environment["SUDO_GID"].flatMap { gid_t($0) } ?? 0
+    chown(tunLogPath, 0, logGroup)
+    chmod(tunLogPath, 0o640)
 
     // Wait until the interface exists and traffic for the DNS address is routed into it.
     let deadline = Date().addingTimeInterval(10)
@@ -714,13 +720,15 @@ func setDNS() {
 }
 
 /// Restores the saved DNS settings. Services whose DNS was changed by someone else in the
-/// meantime are left alone. Returns false if networksetup isn't usable yet (early at boot).
+/// meantime are left alone. Returns false if networksetup isn't usable yet (early at boot) or a
+/// service couldn't be restored; the backup is then kept for a retry.
 func restoreDNS() -> Bool {
     let fm = FileManager.default
     guard fm.fileExists(atPath: dnsBackupPath) else { return true }
     guard let known = allNetworkServices() else { return false }
     // nil = the backup is unreadable: then every service still pointing at the TUN goes back to automatic DNS.
     let backup = readDNSBackup()
+    var failed = false
     for service in known {
         if let backup = backup, backup[service] == nil { continue }
         guard let current = manualDNS(of: service), current == [tunDNSAddress] else { continue }
@@ -728,8 +736,11 @@ func restoreDNS() -> Bool {
         let result = run(networksetup, ["-setdnsservers", service] + (servers.isEmpty ? ["Empty"] : servers))
         if result.status != 0 || result.combined.contains("Error") {
             note("Couldn't restore DNS for \(service): \(result.combined.trimmingCharacters(in: .whitespacesAndNewlines))")
+            failed = true
         }
     }
+    // Keep the backup so the next stop or boot cleanup can retry.
+    guard !failed else { return false }
     try? fm.removeItem(atPath: dnsBackupPath)
     flushDNSCache()
     return true
@@ -744,7 +755,7 @@ func dnsSetCommand() {
 
 func dnsRestoreCommand() {
     requireRoot()
-    guard restoreDNS() else { fail("networksetup isn't available right now.") }
+    guard restoreDNS() else { fail("Couldn't restore DNS right now; NoXray will retry.") }
     say("OK")
 }
 
@@ -787,8 +798,9 @@ func killSwitchRules(gid: gid_t, allowLAN: Bool, allowDNS: Bool, extraAllowed: [
         lines.append("pass quick on \(interface) all")
     }
     lines += [
-        "pass out quick inet proto udp from any port 68 to any port 67",
-        "pass out quick inet6 proto udp from any port 546 to any port 547",
+        // DHCP runs as root (IPConfiguration); any user process can bind these ports.
+        "pass out quick inet proto udp from any port 68 to any port 67 user root",
+        "pass out quick inet6 proto udp from any port 546 to any port 547 user root",
         // Xray runs with this group; its sockets are the only ones allowed onto the internet.
         "pass out quick proto { tcp, udp } from any to any group \(gid)",
         "pass out quick inet from any to { 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255 }",
@@ -799,7 +811,8 @@ func killSwitchRules(gid: gid_t, allowLAN: Bool, allowDNS: Bool, extraAllowed: [
         lines.append("pass out quick inet6 from any to { fc00::/7 }")
     }
     if allowDNS {
-        lines.append("pass out quick proto { tcp, udp } from any to any port 53")
+        // Only the system resolver: any app could otherwise tunnel out over port 53.
+        lines.append("pass out quick proto { tcp, udp } from any to any port 53 user _mdnsresponder")
     }
     for entry in extraAllowed {
         let family = entry.contains(":") ? "inet6" : "inet"
@@ -876,7 +889,9 @@ func disableKillSwitch(quiet: Bool = false) {
 func killSwitchStatus() {
     requireRoot()
     let rules = run(pfctl, ["-a", pfAnchor, "-s", "rules"]).out
-    say(rules.contains("block return out") ? "active" : "inactive")
+    // Anchor rules survive `pfctl -d`, so also check that pf itself is on.
+    let enabled = run(pfctl, ["-s", "info"]).out.contains("Status: Enabled")
+    say(rules.contains("block return out") && enabled ? "active" : "inactive")
 }
 
 // MARK: - Launch Xray as the calling user, with the _noxray group
@@ -946,7 +961,8 @@ func setProxy(arguments: [String]) {
     guard let httpText = option("--http", in: arguments), let httpPort = parsePort(httpText) else { fail("Invalid --http port.") }
     let socksPort = option("--socks", in: arguments).flatMap(parsePort)
     let host = option("--host", in: arguments) ?? "127.0.0.1"
-    guard isValidIP(host) else { fail("Invalid --host.") }
+    // Loopback only: otherwise any process of the user could point every account's proxy at a remote host.
+    guard host == "127.0.0.1" || host == "::1" else { fail("Invalid --host.") }
     let allowedBypass = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*._:/-")
     let bypass = (option("--bypass", in: arguments) ?? "")
         .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }

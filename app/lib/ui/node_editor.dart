@@ -82,12 +82,13 @@ class _NodeEditorState extends State<NodeEditor> {
     setState(() => _fetchingPin = true);
     try {
       final pin = await AppScope.read(context).fetchCertificatePin(node);
+      if (!mounted) return;
       setState(() {
         node.tls.pinnedPeerCertSha256 = pin;
         _generation++;
       });
     } on Object catch (e) {
-      setState(() => _error = tr("Couldn't read the certificate: {0}", [e]));
+      if (mounted) setState(() => _error = tr("Couldn't read the certificate: {0}", [e]));
     } finally {
       if (mounted) setState(() => _fetchingPin = false);
     }

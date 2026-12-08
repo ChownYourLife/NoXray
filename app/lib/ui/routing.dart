@@ -181,7 +181,7 @@ class _RuleRow extends StatelessWidget {
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText)),
                 ]),
               ),
-              Tag(label, background: tint, foreground: color),
+              Flexible(child: Tag(label, background: tint, foreground: color)),
               IconButton(
                 tooltip: tr('Move up'),
                 onPressed:
@@ -197,7 +197,12 @@ class _RuleRow extends StatelessWidget {
               ),
               IconButton(
                 tooltip: tr('Delete'),
-                onPressed: () => state.mutate((s) => s.routing.rules.removeWhere((r) => r.id == rule.id)),
+                onPressed: () async {
+                  final name = rule.name.isEmpty ? tr('Untitled rule') : rule.name;
+                  if (await confirm(context, title: tr('Delete “{0}”?', [name]), message: tr("This can't be undone."))) {
+                    state.mutate((s) => s.routing.rules.removeWhere((r) => r.id == rule.id));
+                  }
+                },
                 icon: const Icon(Icons.delete_outline_rounded, size: 17),
               ),
             ]),
