@@ -26,12 +26,13 @@ import '../platform/mac_helper.dart';
 import '../platform/mobile_vpn.dart';
 import '../platform/system.dart';
 import '../platform/system_proxy.dart';
+import '../platform/updater.dart';
 import '../platform/windows_tun.dart';
 import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
 
-const appVersion = '2.0.0';
+const appVersion = '2.2.0';
 
 enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
 
@@ -55,6 +56,9 @@ class AppState extends ChangeNotifier {
   final Set<String> testing = {};
   final Set<String> refreshing = {};
   String? activity;
+
+  /// A newer NoXray found on GitHub (Windows only), offered in Settings › About.
+  AppRelease? update;
   bool systemProxyApplied = false;
   List<String> warnings = [];
   NxBanner? banner;
@@ -257,6 +261,7 @@ class AppState extends ChangeNotifier {
     if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
     _startAutoUpdateLoop();
     if (isDesktop) _startNetworkWatch();
+    if (Platform.isWindows && !kDebugMode) unawaited(checkForUpdate(quiet: true));
   }
 
   Future<void> _cleanUpAfterCrash() async {
@@ -1792,6 +1797,41 @@ class AppState extends ChangeNotifier {
           show(_message(e), error: true);
         }
       });
+
+  int? get _downloadProxyPort => isConnected && isDesktop ? store.settings.inbound.httpPort : null;
+
+  /// Asks GitHub for a newer release. [quiet] (at startup): says nothing unless there is one.
+  Future<void> checkForUpdate({bool quiet = false}) async {
+    try {
+      update = await Updater.check(appVersion, proxyPort: _downloadProxyPort);
+      notifyListeners();
+      final found = update;
+      if (found != null) {
+        show(tr('NoXray {0} is available. Get it in Settings › About.', [found.version]));
+      } else if (!quiet) {
+        show(tr('NoXray is up to date.'));
+      }
+    } on Object catch (e) {
+      logs.add('Update check failed: ${_message(e)}', LogLevel.warning);
+      if (!quiet) show(tr('Couldn\'t check for updates: {0}', [_message(e)]), error: true);
+    }
+  }
+
+  /// Downloads and verifies the update's installer. Null if that failed (the banner says why).
+  Future<String?> downloadUpdate() async {
+    final release = update;
+    if (release == null) return null;
+    String? path;
+    await _withActivity(tr('Downloading NoXray {0}…', [release.version]), () async {
+      try {
+        path = await Updater.download(release, proxyPort: _downloadProxyPort);
+      } on Object catch (e) {
+        logs.add('Update download failed: ${_message(e)}', LogLevel.error);
+        show(_message(e), error: true);
+      }
+    });
+    return path;
+  }
 
   /// The config Xray would get right now (for "Show generated config").
   Future<String> previewConfig() async {

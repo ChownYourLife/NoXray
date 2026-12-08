@@ -46,3 +46,18 @@ jobs:
           name: NoXray-windows-x64
           path: app/build/windows/x64/runner/Release
           if-no-files-found: error
+
+      - name: Installer
+        working-directory: app
+        run: |
+          $version = (Select-String -Path pubspec.yaml -Pattern '^version: (\S+?)(\+\d+)?$').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
+          & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\build\windows\x64\runner\Release" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoXray-windows-x64-setup
+          path: app/build/installer/NoXray-windows-x64-setup.exe
+          if-no-files-found: error

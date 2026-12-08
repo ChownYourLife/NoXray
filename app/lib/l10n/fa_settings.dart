@@ -184,4 +184,10 @@ const faSettings = <String, String>{
   'Nothing here yet.': 'هنوز چیزی اینجا نیست.',
   "Keeps the VPN closed while NoXray restarts it or after a reconnect fails, so apps can't reach the internet outside it.": 'وقتی NoXray اتصال را از نو راه می‌اندازد یا اتصال دوباره ناموفق می‌شود، VPN را بسته نگه می‌دارد تا برنامه‌ها بیرون از آن به اینترنت دسترسی نداشته باشند.',
   'Always-on VPN': 'VPN همیشه روشن',
+  'Updates': 'به‌روزرسانی',
+  'NoXray checks GitHub for a new version when it starts.': 'NoXray هنگام باز شدن، نسخهٔ جدید را در GitHub بررسی می‌کند.',
+  'Check now': 'بررسی کن',
+  'NoXray {0} is available': 'NoXray {0} آماده است',
+  'Installs it and reopens NoXray. The connection drops for a moment.': 'آن را نصب می‌کند و NoXray را دوباره باز می‌کند. اتصال لحظه‌ای قطع می‌شود.',
+  "This copy wasn't installed with the setup, so download the new version from GitHub.": 'این نسخه با برنامهٔ نصب نصب نشده است؛ نسخهٔ جدید را از GitHub دانلود کنید.',
 };

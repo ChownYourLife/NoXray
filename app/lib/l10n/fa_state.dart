@@ -161,4 +161,8 @@ const faState = <String, String>{
   'The leak test could not finish: {0}': 'تست نشت کامل نشد: {0}',
   'Only the apps you picked go through the VPN.': 'فقط برنامه‌هایی که انتخاب کرده‌اید از VPN عبور می‌کنند.',
   'Every app goes through the VPN, except the ones you picked.': 'همهٔ برنامه‌ها به‌جز آن‌هایی که انتخاب کرده‌اید از VPN عبور می‌کنند.',
+  'NoXray {0} is available. Get it in Settings › About.': 'NoXray {0} آماده است. از تنظیمات › درباره دریافتش کنید.',
+  'NoXray is up to date.': 'NoXray به‌روز است.',
+  "Couldn't check for updates: {0}": 'بررسی به‌روزرسانی انجام نشد: {0}',
+  'Downloading NoXray {0}…': 'در حال دانلود NoXray {0}…',
 };
