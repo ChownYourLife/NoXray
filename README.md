@@ -7,6 +7,7 @@
 Connect to your NoDelay servers in one tap.
 NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own tuned build of the Xray core.
 
+[![Latest release](https://img.shields.io/github/v/release/ChownYourLife/NoXray?color=1E6BFF)](https://github.com/ChownYourLife/NoXray/releases/latest)
 [![Telegram channel](https://img.shields.io/badge/Telegram-@NodelayVPN-26A5E4?logo=telegram&logoColor=white)](https://t.me/NodelayVPN)
 ![Platforms](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-supported-3B5BDB)
 ![Languages](https://img.shields.io/badge/languages-English%20·%20Persian-F08C00)
@@ -37,6 +38,8 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 - 🚀 NoDelay's custom tuned Xray core
 - 🛡️ Kill switch
 - 🌐 System proxy and TUN
+- 🎯 Per-app routing on macOS and Windows
+- 🔍 Built-in IP and DNS leak test with IP cleanliness score
 - <img src="docs/flag-of-iran.png" height="18" alt="Flag of Iran"> Smart Iran routing
 - 🚫 Built-in ad blocking
 - 📊 Subscription usage and expiry
@@ -47,17 +50,18 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 
 | | Platform | Status |
 |---|---|---|
-| 🍎 | macOS 12 or newer | ✅ System proxy, TUN mode, kill switch, menu bar and open at login |
-| 🪟 | Windows | ✅ System proxy, tray and open at login · 🔜 TUN and kill switch |
+| 🍎 | macOS 12 or newer | ✅ System proxy, TUN mode, per-app routing, kill switch, menu bar and open at login |
+| 🪟 | Windows | ✅ System proxy, per-app routing (Wintun), tray and open at login · 🔜 Full TUN and kill switch |
 | 🐧 | Linux (GNOME, KDE) | ✅ System proxy, tray and open at login · 🔜 TUN and kill switch |
-| 🤖 | Android | 🔜 Coming soon |
+| 🤖 | Android | 🧪 Preview APK (interface only) · 🔜 VPN service |
 | 📱 | iOS | 🔜 Coming soon |
 
 ## 🚀 Get started
 
-1. 📋 Copy your NoDelay link or subscription.
-2. 🦊 Open NoXray and press *Import*, or ⇧⌘V.
-3. ⚡ Pick a server, or press *Use fastest*, and connect.
+1. ⬇️ Download the latest build for macOS or Windows from [Releases](https://github.com/ChownYourLife/NoXray/releases/latest).
+2. 📋 Copy your NoDelay link or subscription.
+3. 🦊 Open NoXray and press *Import*, or ⇧⌘V (Ctrl+Shift+V on Windows and Linux).
+4. ⚡ Pick a server, or press *Use fastest*, and connect.
 
 If you don't have a subscription yet, our bot [@NodelayVpNBot](https://t.me/NodelayVpNBot) can set you up.
 

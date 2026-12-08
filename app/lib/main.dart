@@ -25,7 +25,13 @@ Future<void> main(List<String> arguments) async {
   // Log-out and shutdown send SIGTERM on Linux, which would otherwise kill Dart before cleanup.
   if (Platform.isLinux) ProcessSignal.sigterm.watch().listen((_) => DesktopIntegration.instance.quit());
   runApp(NoXrayApp(state: state));
-  await state.start(launchedAtLogin: hidden);
+  await state.start(
+    launchedAtLogin: hidden,
+    onLink: (link) {
+      if (isDesktop) DesktopIntegration.instance.showWindow();
+      state.openAppLink(link);
+    },
+  );
 }
 
 class NoXrayApp extends StatefulWidget {

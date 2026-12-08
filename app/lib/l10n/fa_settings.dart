@@ -174,27 +174,9 @@ const faSettings = <String, String>{
   'Writes every connection to Logs. It gets noisy, but it helps when you debug rules.':
       'همهٔ اتصال‌ها را در گزارش‌ها می‌نویسد. پرحجم می‌شود، اما برای اشکال‌زدایی قوانین به کار می‌آید.',
 
-  // Welcome & Logs
-  'Paste the link that starts with https://': 'لینکی را که با https:// شروع می‌شود جای‌گذاری کنید',
-  'Click the fox to connect. TUN mode covers every app.':
-      'برای اتصال روی روباه کلیک کنید. حالت TUN همهٔ برنامه‌ها را پوشش می‌دهد.',
-  'Tap the fox to connect. Every app goes through the VPN.':
-      'برای اتصال روی روباه بزنید. همهٔ برنامه‌ها از VPN عبور می‌کنند.',
-  'Click the fox to connect.': 'برای اتصال روی روباه کلیک کنید.',
+  // Dashboard, Subscriptions & Logs
   'Tap the fox to connect': 'برای اتصال روی روباه بزنید',
-  'Getting your servers…': 'در حال دریافت سرورهای شما…',
-  "Couldn't load the subscription: {0}": 'اشتراک دریافت نشد: {0}',
-  'Pick a server, or press {0}.': 'یک سرور انتخاب کنید یا {0} را بزنید.',
-  'HI, I’M ROOBI': 'سلام، من روبی هستم',
-  'Let’s get you online.': 'بیایید آنلاینتان کنیم.',
-  'Paste your NoDelay subscription link. NoXray keeps your servers up to date and finds the fastest one for you.':
-      'لینک اشتراک NoDelay خود را جای‌گذاری کنید. NoXray سرورهایتان را به‌روز نگه می‌دارد و سریع‌ترینشان را برایتان پیدا می‌کند.',
   'Subscription link': 'لینک اشتراک',
-  'No subscription yet? ': 'هنوز اشتراک ندارید؟ ',
-  'Get one from {0}': 'از {0} بگیرید',
-  'Add your link and your servers show up in seconds.': 'لینک خود را اضافه کنید تا سرورها در چند ثانیه آماده شوند.',
-  'Roobi, the NoDelay mascot, winking and making a peace sign':
-      'روبی، نماد NoDelay، در حال چشمک زدن و نشان دادن علامت صلح',
   'Xray output and NoXray events': 'خروجی Xray و رویدادهای NoXray',
   'Logs copied.': 'گزارش‌ها کپی شد.',
   'Clear': 'پاک کردن',

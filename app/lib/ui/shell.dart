@@ -17,7 +17,6 @@ import 'servers.dart';
 import 'settings.dart';
 import 'subscriptions.dart';
 import 'theme.dart';
-import 'welcome.dart';
 import 'widgets.dart';
 
 enum Section {
@@ -45,9 +44,6 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   Section _section = Section.dashboard;
-
-  /// Left the first-run page for Settings before adding any servers.
-  bool _skipWelcome = false;
 
   /// Whether there were servers at the last build (null until the saved state is loaded).
   bool? _hadServers;
@@ -82,26 +78,9 @@ class _ShellState extends State<Shell> {
   Widget _layout(BuildContext context, AppState state) {
     if (state.ready) {
       final hasServers = state.store.nodes.isNotEmpty;
-      // The first servers just arrived: step 2 of the first run is picking one.
+      // The first servers just arrived (a new subscription): show them so one can be picked.
       if (_hadServers == false && hasServers) _section = Section.servers;
       _hadServers = hasServers;
-      if (!hasServers && !_skipWelcome) {
-        return Scaffold(
-          body: Stack(children: [
-            Positioned.fill(
-              child: WelcomePage(
-                onOpenSettings: () => setState(() {
-                  _skipWelcome = true;
-                  _section = Section.settings;
-                }),
-              ),
-            ),
-            if (Platform.isMacOS)
-              const Positioned(left: 0, right: 0, top: 0, height: 28, child: DragToMoveArea(child: SizedBox.expand())),
-            const Align(alignment: Alignment.bottomCenter, child: BannerView()),
-          ]),
-        );
-      }
     }
     // Sections cross-fade with a slight settle instead of cutting (a plain short fade with Reduce Motion).
     final reduceMotion = MediaQuery.disableAnimationsOf(context);

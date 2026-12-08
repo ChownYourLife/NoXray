@@ -53,6 +53,8 @@ const faState = <String, String>{
   '{0} copy': '{0} (کپی)',
   'The clipboard is empty.': 'کلیپ‌بورد خالی است.',
   'Added subscription {0}.': 'اشتراک {0} اضافه شد.',
+  'Updating subscription {0}.': 'در حال به‌روزرسانی اشتراک {0}…',
+  'That NoXray link has nothing to add.': 'این لینک NoXray چیزی برای افزودن ندارد.',
   "Couldn't find a proxy outbound in that JSON.": 'هیچ خروجی پروکسی در این JSON پیدا نشد.',
   'Imported 1 custom config.': 'یک کانفیگ سفارشی وارد شد.',
   'Imported {0} custom configs.': '{0} کانفیگ سفارشی وارد شد.',
