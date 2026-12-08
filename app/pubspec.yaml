@@ -1,7 +1,7 @@
 name: noxray
 description: NoXray, a lightweight Xray client by NoDelay for macOS, Windows, Linux, Android and iOS.
 publish_to: none
-version: 2.2.0+3
+version: 1.0.0+4
 
 environment:
   sdk: ">=3.6.0 <4.0.0"

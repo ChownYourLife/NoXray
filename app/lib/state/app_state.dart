@@ -32,7 +32,7 @@ import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
 
-const appVersion = '2.2.0';
+const appVersion = '1.0.0';
 
 enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
 
