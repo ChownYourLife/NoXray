@@ -1,10 +1,10 @@
-// Frame-time benchmark for the desktop app. It runs the real interface with 1,220 made-up servers
-// through scrolling, page switching, list rebuilds and the connecting animation, in a wide window
-// and then a phone-sized one. The core never starts, and the bench keeps its data in a temporary
-// folder, away from the app's own. Desktop only: it sizes its window itself. Leave the window in front
-// for the minute it runs.
+// Frame-time benchmark. It runs the real interface with 1,220 made-up servers through scrolling,
+// page switching, list rebuilds and the connecting animation, in a wide window and then a phone-sized
+// one. The core never starts, and the bench keeps its data in a temporary folder, away from the app's
+// own. On desktop it sizes its window itself; leave the window in front for the minute it runs. On a
+// phone it runs the phone scenarios only; keep the screen on.
 //
-//   flutter run --profile -d macos -t tool/frame_bench.dart    (or -d windows, -d linux)
+//   flutter run --profile -d macos -t tool/frame_bench.dart    (or -d windows, -d linux, or a phone)
 //
 // Each scenario prints a line with its frame count, how many frames went over the display's refresh
 // budget, and build and raster times in ms (average, 90th percentile, worst). Frame counts depend on
@@ -47,7 +47,7 @@ late String _dir;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await windowManager.ensureInitialized();
+  if (isDesktop) await windowManager.ensureInitialized();
   _dir = _benchDir.isEmpty ? Directory.systemTemp.createTempSync('noxray_bench').path : _benchDir;
   Paths.base = '$_dir/data';
   Directory(Paths.base).createSync(recursive: true);
@@ -57,12 +57,14 @@ Future<void> main() async {
   if (NX.glass) await GlassRefraction.load();
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
   runApp(NoXrayApp(state: _state));
-  await windowManager.setSize(const Size(1280, 860));
-  await windowManager.center();
-  // Hidden or covered windows get no vsync, which would read as dropped frames, and macOS slows an app
-  // that stays in the background (fewer vsyncs, slower frames).
-  await windowManager.setAlwaysOnTop(true);
-  await windowManager.focus();
+  if (isDesktop) {
+    await windowManager.setSize(const Size(1280, 860));
+    await windowManager.center();
+    // Hidden or covered windows get no vsync, which would read as dropped frames, and macOS slows an app
+    // that stays in the background (fewer vsyncs, slower frames).
+    await windowManager.setAlwaysOnTop(true);
+    await windowManager.focus();
+  }
   while (_benchDir.isNotEmpty && !File('$_dir/go').existsSync()) {
     await _ms(200);
   }
@@ -70,16 +72,37 @@ Future<void> main() async {
   _log('BENCH refresh ${PlatformDispatcher.instance.views.first.display.refreshRate.toStringAsFixed(0)} Hz');
 
   await _scenario('idle', () => _ms(2000));
-  // Wide window (desktop layout).
-  await _scenario('wide dashboard scroll', _scrollDownUp);
-  await _scenario('wide dashboard connecting', () async {
-    _state.status = ConnStatus.connecting;
-    _state.poke();
-    await _ms(2500);
-    _state.status = ConnStatus.disconnected;
-    _state.poke();
-    await _ms(400);
+  if (isDesktop) await _wide();
+  await _scenario('compact dashboard scroll', _scrollDownUp);
+  await _scenario('compact dashboard connecting', _connecting);
+  _tap('Servers');
+  await _ms(800);
+  await _scenario('compact servers scroll', _scrollDownUp);
+  await _scenario('compact tab switching', () async {
+    for (final s in ['Home', 'Subscriptions', 'Routing', 'Servers', 'Home']) {
+      _tap(s);
+      await _ms(450);
+    }
   });
+
+  _log('BENCH DONE');
+  await stdout.flush();
+  exit(0);
+}
+
+Future<void> _connecting() async {
+  _state.status = ConnStatus.connecting;
+  _state.poke();
+  await _ms(2500);
+  _state.status = ConnStatus.disconnected;
+  _state.poke();
+  await _ms(400);
+}
+
+/// Wide window (desktop layout), then a phone-sized one for the compact scenarios.
+Future<void> _wide() async {
+  await _scenario('wide dashboard scroll', _scrollDownUp);
+  await _scenario('wide dashboard connecting', _connecting);
   await _go('Servers');
   await _scenario('wide servers scroll', _scrollDownUp);
   await _scenario('wide servers 30 rebuilds', () async {
@@ -103,25 +126,11 @@ Future<void> main() async {
   // Phone-sized window (compact layout with the floating tab bar).
   await windowManager.setSize(const Size(420, 880));
   await _ms(1200);
-  await _scenario('compact dashboard scroll', _scrollDownUp);
-  _tap('Servers');
-  await _ms(800);
-  await _scenario('compact servers scroll', _scrollDownUp);
-  await _scenario('compact tab switching', () async {
-    for (final s in ['Home', 'Subscriptions', 'Routing', 'Servers', 'Home']) {
-      _tap(s);
-      await _ms(450);
-    }
-  });
-
-  _log('BENCH DONE');
-  await stdout.flush();
-  exit(0);
 }
 
-/// To stdout and to `<dir>/bench.log`, which the GPU script reads.
+/// To the console (logcat on a phone) and to `<dir>/bench.log`, which the GPU script reads.
 void _log(String line) {
-  stdout.writeln(line);
+  debugPrint(line);
   File('$_dir/bench.log').writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
 }
 

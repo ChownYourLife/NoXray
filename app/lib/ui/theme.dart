@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../l10n/l10n.dart';
 import 'liquid_glass.dart';
@@ -285,7 +287,64 @@ class NxBackdrop extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => CustomPaint(painter: painter(context), child: child);
+  Widget build(BuildContext context) => defaultTargetPlatform == TargetPlatform.android
+      ? _CachedBackdrop(painter: painter(context), devicePixelRatio: MediaQuery.devicePixelRatioOf(context), child: child)
+      : CustomPaint(painter: painter(context), child: child);
+}
+
+/// The window background drawn once into an image and redrawn from it. On Android its gradient and
+/// three screen-sized glows filled the screen four times over every frame.
+class _CachedBackdrop extends SingleChildRenderObjectWidget {
+  const _CachedBackdrop({required this.painter, required this.devicePixelRatio, super.child});
+  final CustomPainter painter;
+  final double devicePixelRatio;
+
+  @override
+  _RenderCachedBackdrop createRenderObject(BuildContext context) => _RenderCachedBackdrop(painter, devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderCachedBackdrop renderObject) => renderObject
+    ..painter = painter
+    ..devicePixelRatio = devicePixelRatio
+    ..markNeedsPaint();
+}
+
+class _RenderCachedBackdrop extends RenderProxyBox {
+  _RenderCachedBackdrop(this.painter, this.devicePixelRatio);
+  CustomPainter painter;
+  double devicePixelRatio;
+  ui.Image? _image;
+  Object? _key;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!size.isEmpty) {
+      final key = (painter, size, devicePixelRatio);
+      if (_image == null || key != _key) {
+        final recorder = ui.PictureRecorder();
+        painter.paint(Canvas(recorder)..scale(devicePixelRatio), size);
+        final picture = recorder.endRecording();
+        _image?.dispose();
+        _image = picture.toImageSync((size.width * devicePixelRatio).ceil(), (size.height * devicePixelRatio).ceil());
+        picture.dispose();
+        _key = key;
+      }
+      final image = _image!;
+      context.canvas.drawImageRect(
+        image,
+        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        offset & Size(image.width / devicePixelRatio, image.height / devicePixelRatio),
+        Paint(),
+      );
+    }
+    super.paint(context, offset);
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
+  }
 }
 
 class _BackdropPainter extends CustomPainter {

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -173,6 +174,9 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
                 painter: _HaloPainter(status: widget.status, hover: _hover),
                 child: GlassSurface(
                   shape: const CircleBorder(),
+                  // Only the card and the halo's soft glow lie beneath: on Android a blur would cost a
+                  // read of the whole screen every frame for no visible change.
+                  frost: !Platform.isAndroid,
                   glow: glow,
                   glowCenter: center,
                   child: ring,

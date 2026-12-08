@@ -1,5 +1,6 @@
 // Guards for frame cost: long lists build only what's on screen, and glass reads back the screen
 // (a full-window pass on the GPU) only when something can move beneath it.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,8 @@ void main() {
     expect(await backdropLayers(tester, const GlassSurface()), greaterThan(0));
     // A switch thumb at rest.
     expect(await backdropLayers(tester, const GlassSurface(materialize: 0)), 0);
+    // Glass over smooth content (the connect button on Android).
+    expect(await backdropLayers(tester, const GlassSurface(frost: false)), 0);
     // A sidebar over the still window background.
     expect(await backdropLayers(tester, const GlassStillBackdrop(painter: _Fill(), child: GlassSurface())), 0);
     // Glass on still glass still reads what's beneath it.
@@ -57,6 +60,28 @@ void main() {
         await backdropLayers(
             tester, const GlassStillBackdrop(painter: _Fill(), child: GlassSurface(child: GlassSurface()))),
         1);
+  });
+
+  testWidgets('on Android the window background is redrawn from a cached copy that looks the same', (tester) async {
+    tester.view.physicalSize = const Size(240, 160);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<List<int>> shot() async {
+      final key = GlobalKey();
+      await tester.pumpWidget(RepaintBoundary(key: key, child: const NxBackdrop(child: SizedBox.expand())));
+      final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final bytes = await tester.runAsync(() async => (await boundary.toImage()).toByteData());
+      return bytes!.buffer.asUint8List();
+    }
+
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final painted = await shot();
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(await shot(), painted);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }
 

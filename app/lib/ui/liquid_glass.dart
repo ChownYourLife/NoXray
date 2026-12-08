@@ -18,6 +18,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -348,6 +349,7 @@ class GlassSurface extends StatelessWidget {
     this.materialize = 1.0,
     this.glow = 0.0,
     this.glowCenter,
+    this.frost = true,
     this.child,
   });
 
@@ -369,6 +371,10 @@ class GlassSurface extends StatelessWidget {
   /// 0 → 1 interaction glow, centred at [glowCenter] (local coordinates).
   final double glow;
   final Offset? glowCenter;
+
+  /// False: what's beneath isn't blurred. Over smooth content (gradients, glows) a blur shows no
+  /// difference, while reading back the screen for it costs a pass over the whole window.
+  final bool frost;
   final Widget? child;
 
   @override
@@ -439,7 +445,7 @@ class GlassSurface extends StatelessWidget {
         clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection),
         clipBehavior: visible ? Clip.antiAlias : Clip.none,
         child: _GlassBackdrop(
-          frost: visible
+          frost: visible && frost
               ? ui.ImageFilter.compose(
                   outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
                   inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
@@ -587,7 +593,13 @@ abstract final class GlassRefraction {
   static ui.FragmentProgram? _program;
 
   static Future<void> load() async {
-    if (!ui.ImageFilter.isShaderFilterSupported || !const bool.fromEnvironment('GLASS_LENS', defaultValue: true)) return;
+    // Android: each lens reads back the whole screen once more every frame, which mid-range phones
+    // can't afford, and at phone size the bend barely shows.
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        !ui.ImageFilter.isShaderFilterSupported ||
+        !const bool.fromEnvironment('GLASS_LENS', defaultValue: true)) {
+      return;
+    }
     try {
       _program = await ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag');
     } on Object {
