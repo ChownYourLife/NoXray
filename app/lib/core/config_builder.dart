@@ -270,11 +270,15 @@ class XrayConfigBuilder {
 
     if (isExit && _settings.mux.enabled && _muxApplies(node)) {
       final mux = _settings.mux;
-      outbound['mux'] = {
-        'enabled': true,
-        'concurrency': mux.concurrency,
-        'xudpConcurrency': mux.xudpConcurrency,
-        'xudpProxyUDP443': mux.xudpProxyUDP443,
+      // The core ignores an outbound's "mux" and reads only this. It refuses negatives and can't hold
+      // more than 32767. Concurrency 0 keeps TCP off Mux; XUDP concurrency 0 sends UDP with the TCP Mux.
+      outbound['settings'] = {
+        ..._obj(outbound['settings']),
+        'multiplex': {
+          'concurrency': mux.concurrency.clamp(0, 1024),
+          'xudpConcurrency': mux.xudpConcurrency.clamp(0, 1024),
+          'xudpProxyUDP443': mux.xudpProxyUDP443,
+        },
       };
     }
     return [outbound];
@@ -289,24 +293,19 @@ class XrayConfigBuilder {
     if (!_validPort(node.port)) throw ConfigBuildError('$label: invalid port ${node.port}.');
 
     final outbound = <String, dynamic>{'tag': tag};
+    // The core takes only the flat form, without "vnext" or "servers" lists (custom servers are
+    // flattened in CustomConfig.buildOutbounds).
     switch (node.proto) {
       case ProxyProtocol.vless:
         if (node.uuid.trim().isEmpty) throw ConfigBuildError('$label: missing user ID.');
-        final user = <String, dynamic>{
+        outbound['protocol'] = 'vless';
+        outbound['settings'] = {
+          'address': address,
+          'port': node.port,
           'id': node.uuid.trim(),
           'encryption': node.encryption.trim().isEmpty ? 'none' : node.encryption.trim(),
           if (node.flow.trim().isNotEmpty) 'flow': node.flow.trim(),
           'level': 0,
-        };
-        outbound['protocol'] = 'vless';
-        outbound['settings'] = {
-          'vnext': [
-            {
-              'address': address,
-              'port': node.port,
-              'users': [user]
-            }
-          ]
         };
         outbound['streamSettings'] = _streamSettings(node);
 
@@ -314,26 +313,18 @@ class XrayConfigBuilder {
         if (node.uuid.trim().isEmpty) throw ConfigBuildError('$label: missing user ID.');
         outbound['protocol'] = 'vmess';
         outbound['settings'] = {
-          'vnext': [
-            {
-              'address': address,
-              'port': node.port,
-              'users': [
-                {'id': node.uuid.trim(), 'security': node.method.trim().isEmpty ? 'auto' : node.method.trim(), 'level': 0}
-              ],
-            }
-          ]
+          'address': address,
+          'port': node.port,
+          'id': node.uuid.trim(),
+          'security': node.method.trim().isEmpty ? 'auto' : node.method.trim(),
+          'level': 0,
         };
         outbound['streamSettings'] = _streamSettings(node);
 
       case ProxyProtocol.trojan:
         if (node.password.isEmpty) throw ConfigBuildError('$label: missing password.');
         outbound['protocol'] = 'trojan';
-        outbound['settings'] = {
-          'servers': [
-            {'address': address, 'port': node.port, 'password': node.password, 'level': 0}
-          ]
-        };
+        outbound['settings'] = {'address': address, 'port': node.port, 'password': node.password, 'level': 0};
         outbound['streamSettings'] = _streamSettings(node);
 
       case ProxyProtocol.shadowsocks:
@@ -342,23 +333,19 @@ class XrayConfigBuilder {
         }
         outbound['protocol'] = 'shadowsocks';
         outbound['settings'] = {
-          'servers': [
-            {'address': address, 'port': node.port, 'method': node.method.trim(), 'password': node.password, 'level': 0}
-          ]
+          'address': address,
+          'port': node.port,
+          'method': node.method.trim(),
+          'password': node.password,
+          'level': 0,
         };
 
       case ProxyProtocol.socks || ProxyProtocol.http:
-        final server = <String, dynamic>{
-          'address': address,
-          'port': node.port,
-          if (node.username.isNotEmpty)
-            'users': [
-              {'user': node.username, 'pass': node.password}
-            ],
-        };
         outbound['protocol'] = node.proto == ProxyProtocol.socks ? 'socks' : 'http';
         outbound['settings'] = {
-          'servers': [server]
+          'address': address,
+          'port': node.port,
+          if (node.username.isNotEmpty) ...{'user': node.username, 'pass': node.password},
         };
         if (node.tls.security == 'tls') {
           outbound['streamSettings'] = {'security': 'tls', 'tlsSettings': _tlsObject(node)};
@@ -609,9 +596,10 @@ class XrayConfigBuilder {
     };
   }
 
+  /// The core has Mux only for VLESS and VMess.
   bool _muxApplies(Node node) {
     switch (node.proto) {
-      case ProxyProtocol.vmess || ProxyProtocol.trojan:
+      case ProxyProtocol.vmess:
         break;
       case ProxyProtocol.vless:
         if (node.flow.trim().isNotEmpty) return false;
@@ -757,13 +745,6 @@ class XrayConfigBuilder {
       final settings = outbound['settings'];
       if (settings is! Map) continue;
       add(settings['address']);
-      for (final key in ['vnext', 'servers']) {
-        final list = settings[key];
-        if (list is! List) continue;
-        for (final server in list) {
-          if (server is Map) add(server['address']);
-        }
-      }
       final peers = settings['peers'];
       if (peers is List) {
         for (final peer in peers) {

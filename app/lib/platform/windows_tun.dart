@@ -56,11 +56,7 @@ class WindowsTun {
           {
             'tag': 'noxray',
             'protocol': 'socks',
-            'settings': {
-              'servers': [
-                {'address': '127.0.0.1', 'port': socksPort},
-              ],
-            },
+            'settings': {'address': '127.0.0.1', 'port': socksPort},
           },
           {'tag': 'direct', 'protocol': 'freedom'},
         ],
