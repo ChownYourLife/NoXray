@@ -351,10 +351,14 @@ class _Sidebar extends StatelessWidget {
         const _SidebarStatus(),
       ]);
     if (!NX.glass) return Container(width: width, color: NX.sidebar, child: body);
-    return GlassSurface(
-      large: true,
-      shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
-      child: Material(type: MaterialType.transparency, child: body),
+    // Pages never pass under the sidebar: it only ever covers the window background.
+    return GlassStillBackdrop(
+      painter: NxBackdrop.painter(context),
+      child: GlassSurface(
+        large: true,
+        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
+        child: Material(type: MaterialType.transparency, child: body),
+      ),
     );
   }
 }

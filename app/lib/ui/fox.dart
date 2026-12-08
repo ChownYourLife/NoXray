@@ -144,13 +144,16 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
     // Pressing it while connecting cancels; only a disconnect in progress can't be interrupted.
     final locked = widget.status == ConnStatus.disconnecting;
     final markTint = connected ? null : NX.text.withValues(alpha: _busy ? 0.72 : (_hover ? 0.56 : 0.34));
-    final ring = AnimatedBuilder(
-      animation: _spin,
-      builder: (context, child) => CustomPaint(
-        painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover, glass: NX.glass),
-        child: child,
+    // Its own layer: the spinning arc repaints alone, not the card around it.
+    final ring = RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _spin,
+        builder: (context, child) => CustomPaint(
+          painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover, glass: NX.glass),
+          child: child,
+        ),
+        child: Center(child: FoxMark(size: widget.size * 0.56, tint: markTint)),
       ),
-      child: Center(child: FoxMark(size: widget.size * 0.56, tint: markTint)),
     );
 
     if (NX.glass) {
