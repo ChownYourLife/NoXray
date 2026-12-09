@@ -106,7 +106,8 @@ Windows).
 | `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD` | A Developer ID Application certificate with its private key, exported as .p12 and base64 encoded, and its password. |
 | `MACOS_SIGN_IDENTITY` | The certificate's name, for example `Developer ID Application: Name (TEAMID)`. Passed to `tool/build_macos.sh` as `NOXRAY_SIGN_IDENTITY`. |
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, its team ID and an app-specific password for it. Needs the certificate above. |
-| `WINDOWS_CERT_PFX`, `WINDOWS_CERT_PASSWORD` | A code signing certificate as .pfx, base64 encoded, and its password. Signs every .exe and the installer. |
+| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An Azure app registration with the Artifact Signing Certificate Profile Signer role on the certificate profile: its tenant ID, client ID and a client secret. |
+| `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE` | The Azure Artifact Signing account's region endpoint (for example `https://eus.codesigning.azure.net/`), the account name and the certificate profile name. Set all six or none: once the client secret is there, the build signs every .exe and the installer and fails if the others are missing. |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | An armored private key (and its passphrase, if it has one) that signs `SHA256SUMS.txt` as `SHA256SUMS.txt.asc`. |
 
 Every release also gets `SHA256SUMS.txt` with the SHA-256 of each file. To check a download:
