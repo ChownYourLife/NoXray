@@ -5,12 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/core/share_link.dart';
-import 'package:noxray/platform/windows_tun.dart';
+import 'package:noxray/platform/xray_tun.dart';
 import 'package:noxray/state/app_state.dart';
 
 void main() {
   test('Windows TUN sends only the picked apps and DNS to NoXray, and never loops NoXray\'s own Xray', () {
-    final config = WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe']);
+    final config = XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe']);
     final rules = (config['routing'] as Map)['rules'] as List;
     expect(rules.first, {
       'process': ['xray/'],
@@ -26,6 +26,20 @@ void main() {
     final tun = ((config['inbounds'] as List).single as Map)['settings'] as Map;
     expect(tun['dns'], [XrayConfigBuilder.tunDNSAddress]);
     expect(tun['autoSystemWfpBlockLeak'], ['dns']);
+  });
+
+  test('full TUN sends everything but NoXray\'s own Xray to NoXray; Linux skips the Windows-only DNS keys', () {
+    for (final windows in [true, false]) {
+      final config =
+          XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [], windows: windows);
+      final rules = (config['routing'] as Map)['rules'] as List;
+      expect(rules.first['outboundTag'], 'direct');
+      expect(rules.where((r) => (r as Map).containsKey('process')).length, 1);
+      expect(rules.last, {'network': 'tcp,udp', 'outboundTag': 'noxray'});
+      final tun = ((config['inbounds'] as List).single as Map)['settings'] as Map;
+      expect(tun['name'], windows ? 'NoXray' : 'noxray0');
+      expect(tun.containsKey('autoSystemWfpBlockLeak'), windows);
+    }
   });
 
   test('TUN without an interface to bind (Windows) leaves the outbounds unbound', () {

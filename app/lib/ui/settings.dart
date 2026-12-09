@@ -284,8 +284,11 @@ class _TunSection extends StatelessWidget {
     final tun = state.store.settings.tun;
     return _Section(
       title: tr('TUN mode'),
-      note: tr(
-          "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper."),
+      note: Platform.isMacOS
+          ? tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper.")
+          : Platform.isWindows
+              ? tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Windows asks for administrator rights each time NoXray connects.")
+              : tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Linux asks for your password (polkit) each time NoXray connects. With systemd-resolved, DNS goes through the TUN too."),
       children: [
         SettingRow(
           title: 'MTU',
@@ -296,7 +299,7 @@ class _TunSection extends StatelessWidget {
             onCommit: (v) => state.mutate((s) => s.settings.tun.mtu = (int.tryParse(v) ?? 1500).clamp(1280, 9000).toInt()),
           ),
         ),
-        SettingRow(
+        if (Platform.isMacOS) SettingRow(
           title: tr('Interface'),
           subtitle: tr('If this one is taken, NoXray uses the next free utunN.'),
           trailing: CommitField(
@@ -312,14 +315,16 @@ class _TunSection extends StatelessWidget {
         ),
         SettingRow(
           title: tr('DNS for server addresses'),
-          subtitle: tr("Plain DNS servers that look up your server addresses. Leave it empty to use the network's DNS."),
+          subtitle: Platform.isMacOS
+              ? tr("Plain DNS servers that look up your server addresses. Leave it empty to use the network's DNS.")
+              : tr('Plain DNS servers that look up your server addresses. Leave it empty to use 1.1.1.1 and 8.8.8.8.'),
           below: CommitField(
             value: tun.bootstrapDNS,
             hint: tr('e.g. 1.1.1.1, 8.8.8.8'),
             onCommit: (v) => state.mutate((s) => s.settings.tun.bootstrapDNS = v),
           ),
         ),
-        SettingRow(
+        if (Platform.isMacOS) SettingRow(
           title: tr('Protected Xray copy'),
           subtitle: switch ((state.tunCoreVersion, state.tunCoreOutdated)) {
             (null, _) => tr('Installed the first time TUN mode starts.'),

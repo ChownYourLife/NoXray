@@ -30,7 +30,7 @@ import '../platform/qr.dart';
 import '../platform/system.dart';
 import '../platform/system_proxy.dart';
 import '../platform/updater.dart';
-import '../platform/windows_tun.dart';
+import '../platform/xray_tun.dart';
 import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
@@ -171,7 +171,7 @@ class AppState extends ChangeNotifier {
   bool get isOn => status == ConnStatus.connected || status == ConnStatus.connecting;
 
   bool get supportsSystemProxy => isDesktop;
-  bool get supportsTun => Platform.isMacOS;
+  bool get supportsTun => isDesktop;
   bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid;
   bool get usesVpn => isMobile;
 
@@ -738,8 +738,8 @@ class AppState extends ChangeNotifier {
   /// Kill switch, TUN mode and system proxy, according to the current settings.
   Future<void> _applyProtection() async {
     final tunMode = _tunWanted;
-    if (tunMode && Platform.isWindows) {
-      tunInterface = WindowsTun.interfaceName;
+    if (tunMode && !Platform.isMacOS) {
+      tunInterface = XrayTun.interfaceName;
     } else if (tunMode) {
       // Settle the interface name first: the kill switch has to let traffic into it.
       final preferred = store.settings.tun.interfaceName;
@@ -915,7 +915,7 @@ class AppState extends ChangeNotifier {
   TunContext? get _tunContext {
     final port = _tunPort;
     final interface = _tunBindInterface;
-    if (!_tunWanted || port == null || (interface == null && !Platform.isWindows)) return null;
+    if (!_tunWanted || port == null || (interface == null && Platform.isMacOS)) return null;
     return TunContext(inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS);
   }
 
@@ -937,9 +937,9 @@ class AppState extends ChangeNotifier {
   /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local port
   /// the frontend forwards to (kept while the frontend runs).
   Future<void> _prepareTunEnvironment() async {
-    if (Platform.isWindows) {
-      // shortcut: Windows doesn't read the network's own DNS servers, so public ones look up the server
-      // addresses (the custom list is only editable on macOS); read them from the adapter if this bites.
+    if (!Platform.isMacOS) {
+      // shortcut: Windows and Linux don't read the network's own DNS servers, so public ones look up the
+      // server addresses unless Settings › TUN lists others; read them from the adapter if this bites.
       final custom = store.settings.tun.bootstrapDNS.splitList(', \n').where((s) => s.isIpAddress).toList();
       _tunBootstrapDNS = custom.isNotEmpty ? custom : const ['1.1.1.1', '8.8.8.8'];
       _tunBindInterface = null;
@@ -978,9 +978,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> _tunAlive() =>
-      Platform.isWindows ? WindowsTun.isRunning() : TunFrontend.isRunning(interface: tunInterface);
+      Platform.isMacOS ? TunFrontend.isRunning(interface: tunInterface) : XrayTun.isRunning();
 
-  List<String> _tunLogTail(int count) => Platform.isWindows ? WindowsTun.logTail(count) : TunFrontend.logTail(count);
+  List<String> _tunLogTail(int count) => Platform.isMacOS ? TunFrontend.logTail(count) : XrayTun.logTail(count);
 
   /// Starts the TUN frontend, or restarts it when its settings changed.
   Future<void> _startTunIfNeeded() async {
@@ -997,10 +997,10 @@ class AppState extends ChangeNotifier {
     await ensureTunReady();
     logs.add('Starting TUN mode on $name…');
     try {
-      if (Platform.isWindows) {
+      if (!Platform.isMacOS) {
         final xray = CoreManager.locate();
         if (xray == null) throw NxError(missingCoreMessage);
-        await WindowsTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps);
+        await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps);
       } else {
         await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level, apps: apps);
       }
@@ -1021,11 +1021,11 @@ class AppState extends ChangeNotifier {
 
   /// Stops the TUN frontend and restores the system DNS (also after a crash of either side).
   Future<void> _stopTun() async {
-    if (!Platform.isMacOS && !Platform.isWindows) return;
+    if (!isDesktop) return;
     _tunMonitor?.cancel();
     _tunMonitor = null;
     final needed = tunRunning ||
-        (Platform.isWindows ? await WindowsTun.isRunning() : TunFrontend.dnsTakenOver || await TunFrontend.isRunning());
+        (Platform.isMacOS ? TunFrontend.dnsTakenOver || await TunFrontend.isRunning() : await XrayTun.isRunning());
     final wasRunning = tunRunning;
     tunRunning = false;
     _tunSignature = null;
@@ -1033,7 +1033,7 @@ class AppState extends ChangeNotifier {
     _tunPreferredName = null;
     if (!needed) return;
     try {
-      await (Platform.isWindows ? WindowsTun.stop() : TunFrontend.stop());
+      await (Platform.isMacOS ? TunFrontend.stop() : XrayTun.stop());
       if (wasRunning) logs.add('TUN mode off; system DNS restored.');
     } on Object catch (e) {
       logs.add('Couldn\'t stop TUN mode cleanly: ${_message(e)}', LogLevel.error);
@@ -1089,7 +1089,7 @@ class AppState extends ChangeNotifier {
   /// Wi-Fi ↔ Ethernet, another Wi-Fi network, wake from sleep: new services get the TUN's DNS,
   /// and Xray is restarted when the physical interface or the network's DNS changed.
   Future<void> _tunNetworkChanged({required bool force}) async {
-    if (!isConnected || !tunRunning || Platform.isWindows) return;
+    if (!isConnected || !tunRunning || !Platform.isMacOS) return;
     final fingerprint = await _currentNetworkFingerprint();
     if (fingerprint == null) return; // offline for now
     final services = await _proxy?.networkSignature() ?? '';
@@ -1934,10 +1934,12 @@ class AppState extends ChangeNotifier {
 
   /// The helper plus the protected Xray copy TUN mode runs as root. One admin prompt at most.
   Future<void> ensureTunReady() async {
-    if (Platform.isWindows) {
+    if (!Platform.isMacOS) {
       final xray = CoreManager.locate();
       if (xray == null) throw NxError(missingCoreMessage);
-      if (!WindowsTun.wintunPresent(xray)) throw NxError(tr('wintun.dll is missing next to the Xray core. Reinstall NoXray.'));
+      if (Platform.isWindows && !XrayTun.wintunPresent(xray)) {
+        throw NxError(tr('wintun.dll is missing next to the Xray core. Reinstall NoXray.'));
+      }
       return;
     }
     var state = await MacHelper.status();
@@ -2120,8 +2122,8 @@ class AppState extends ChangeNotifier {
       final inbound = store.settings.inbound;
       context = TunContext(
         inboundPort: _tunPort ?? (inbound.socksPort > inbound.httpPort ? inbound.socksPort : inbound.httpPort) % 65535 + 1,
-        bindInterface: await NetworkInfo.primaryInterface() ?? 'en0',
-        bootstrapDNS: await _currentBootstrapDNS(),
+        bindInterface: Platform.isMacOS ? await NetworkInfo.primaryInterface() ?? 'en0' : null,
+        bootstrapDNS: Platform.isMacOS ? await _currentBootstrapDNS() : const ['1.1.1.1', '8.8.8.8'],
       );
     }
     try {

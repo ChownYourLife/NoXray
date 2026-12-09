@@ -192,4 +192,9 @@ const faSettings = <String, String>{
   "This copy wasn't installed with the setup, so download the new version from GitHub.": 'این نسخه با برنامهٔ نصب نصب نشده است؛ نسخهٔ جدید را از GitHub دانلود کنید.',
   'Plain look': 'ظاهر ساده',
   "No glass, blur or shaders. Use it if the window is blank, black or slow. If you can't reach this switch, start NoXray with --plain.": 'بدون شیشه، تاری یا شیدر. اگر پنجره خالی، سیاه یا کند است از آن استفاده کنید. اگر به این کلید دسترسی ندارید، NoXray را با --plain اجرا کنید.',
+  "Linux didn't give NoXray administrator rights for TUN (the password prompt was closed or no polkit agent is running).": 'لینوکس به NoXray دسترسی مدیر برای TUN نداد (پنجرهٔ رمز بسته شد یا هیچ عامل polkit در حال اجرا نیست).',
+  'TUN mode needs pkexec (polkit) to get administrator rights. Install polkit and try again.': 'حالت TUN برای گرفتن دسترسی مدیر به pkexec (polkit) نیاز دارد. polkit را نصب کنید و دوباره امتحان کنید.',
+  "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Linux asks for your password (polkit) each time NoXray connects. With systemd-resolved, DNS goes through the TUN too.": 'ترافیک IPv4 همهٔ برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. لینوکس هر بار که NoXray وصل می‌شود رمز شما را می‌پرسد (polkit). با systemd-resolved، DNS هم از TUN می‌گذرد.',
+  "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Windows asks for administrator rights each time NoXray connects.": 'ترافیک IPv4 همهٔ برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. ویندوز هر بار که NoXray وصل می‌شود دسترسی مدیر می‌خواهد.',
+  'Plain DNS servers that look up your server addresses. Leave it empty to use 1.1.1.1 and 8.8.8.8.': 'سرورهای DNS ساده‌ای که نشانی سرورهای شما را پیدا می‌کنند. برای استفاده از 1.1.1.1 و 8.8.8.8 خالی بگذارید.',
 };

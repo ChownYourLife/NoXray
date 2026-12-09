@@ -12,7 +12,7 @@ import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
 import 'package:noxray/platform/core_manager.dart';
 import 'package:noxray/platform/system.dart';
-import 'package:noxray/platform/windows_tun.dart';
+import 'package:noxray/platform/xray_tun.dart';
 
 const uuid = '00000000-0000-4000-8000-000000000001';
 
@@ -234,7 +234,12 @@ void main() {
       ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('latency test', latency.config),
-      ('Windows TUN', WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+      ('Windows TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+      ('Windows full TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [])),
+      (
+        'Linux full TUN',
+        XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [], windows: false)
+      ),
     ];
     final file = File('${Directory.systemTemp.createTempSync('noxray-core').path}/config.json');
     for (final (name, config) in configs) {
