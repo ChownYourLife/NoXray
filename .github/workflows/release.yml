@@ -23,6 +23,7 @@ jobs:
   windows:
     needs: version
     uses: ./.github/workflows/windows.yml
+    secrets: inherit
 
   linux:
     needs: version
@@ -50,12 +51,46 @@ jobs:
         working-directory: app
         run: flutter pub get
 
+      # Without the MACOS_CERT_P12 secret the app stays ad hoc signed and isn't notarized.
+      - name: Import the signing certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERT_P12" ] || exit 0
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
       - name: Build
         working-directory: app
+        env:
+          NOXRAY_SIGN_IDENTITY: ${{ secrets.MACOS_CERT_P12 && secrets.MACOS_SIGN_IDENTITY || '' }}
         run: bash tool/build_macos.sh
 
       - name: Zip
         run: ditto -c -k --keepParent app/build/macos/Build/Products/Release/*.app NoXray-macos.zip
+
+      # Needs a Developer ID signature from the steps above. stapler fails if Apple rejected the app.
+      - name: Notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          [ -n "$APPLE_ID" ] || exit 0
+          xcrun notarytool submit NoXray-macos.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          app=$(ls -d app/build/macos/Build/Products/Release/*.app)
+          xcrun stapler staple "$app"
+          rm NoXray-macos.zip
+          ditto -c -k --keepParent "$app" NoXray-macos.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,9 +118,20 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          (cd dist/NoXray-windows-x64 && zip -qr ../../NoXray-windows-x64.zip .)
-          files=(NoXray-windows-x64.zip dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-linux-x64/NoXray-linux-x64.tar.gz dist/NoXray-android/NoXray-android.apk)
+          mkdir out
+          (cd dist/NoXray-windows-x64 && zip -qr ../../out/NoXray-windows-x64.zip .)
+          mv dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-linux-x64/NoXray-linux-x64.tar.gz dist/NoXray-android/NoXray-android.apk out/
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          if [ -n "$GPG_PRIVATE_KEY" ]; then
+            export GNUPGHOME="$RUNNER_TEMP/gnupg"
+            mkdir -m 700 "$GNUPGHOME"
+            gpg --batch --import <<< "$GPG_PRIVATE_KEY"
+            gpg --batch --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --armor --detach-sign SHA256SUMS.txt
+          fi
           # Re-running for a tag that already has a release replaces its files.
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes "${files[@]}" ||
-            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes * ||
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *
