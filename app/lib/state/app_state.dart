@@ -25,6 +25,7 @@ import '../platform/launch_at_login.dart';
 import '../platform/leak_test.dart';
 import '../platform/mac_helper.dart';
 import '../platform/mobile_vpn.dart';
+import '../platform/qr.dart';
 import '../platform/system.dart';
 import '../platform/system_proxy.dart';
 import '../platform/updater.dart';
@@ -1409,6 +1410,60 @@ class AppState extends ChangeNotifier {
     }
     return _importAndShow(text);
   }
+
+  /// Servers from a file: share links, base64, an Xray JSON config, or a picture of a QR code.
+  String importFile(Uint8List bytes) {
+    final text = utf8.decode(bytes, allowMalformed: true).trim();
+    final looksLikeText = text.isNotEmpty && !text.contains('\uFFFD') && !text.contains('\u0000');
+    if (looksLikeText) return _importAndShow(text);
+    final scanned = QrReader.decodeImage(bytes);
+    if (scanned == null) {
+      final message = tr('No share links or QR code found in that file.');
+      show(message, error: true);
+      return message;
+    }
+    return _importAndShow(scanned);
+  }
+
+  /// [url] once, without keeping it as a subscription: its servers, or a QR code picture.
+  Future<void> importFromUrl(String url) => _withActivity(tr('Downloading…'), () async {
+        final uri = Uri.tryParse(url.trim());
+        if (uri == null || !uri.isScheme('http') && !uri.isScheme('https') || uri.host.isEmpty) {
+          show(tr('Enter an http(s) address.'), error: true);
+          return;
+        }
+        try {
+          final result = await httpGet(uri,
+              proxyPort: isConnected ? store.settings.inbound.httpPort : null,
+              headers: {'User-Agent': store.settings.subscriptionUserAgent},
+              timeout: const Duration(seconds: 45));
+          if (!result.ok) throw NxError('HTTP ${result.status}');
+          importFile(result.body);
+        } on Object catch (e) {
+          show(tr('Couldn\'t download it: {0}', [_message(e)]), error: true);
+        }
+      });
+
+  /// Looks for a QR code on every display (desktop).
+  Future<void> importFromScreen() async {
+    try {
+      final text = await QrReader.scanScreen();
+      if (text == null) {
+        show(
+            Platform.isMacOS
+                ? tr('No QR code found on the screen. If NoXray isn\'t allowed to record the screen, allow it in System Settings › Privacy & Security › Screen Recording.')
+                : tr('No QR code found on the screen.'),
+            error: true);
+        return;
+      }
+      _importAndShow(text);
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    }
+  }
+
+  /// Text a camera read from a QR code.
+  String importScanned(String text) => _importAndShow(text);
 
   /// A `noxray://` link the OS opened the app with: adds the subscription or servers it carries.
   /// The same subscription link again refreshes it instead of adding a copy.

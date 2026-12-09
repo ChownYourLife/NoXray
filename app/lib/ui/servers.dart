@@ -10,6 +10,7 @@ import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'chains.dart';
 import 'node_editor.dart';
+import 'import_menu.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -118,15 +119,17 @@ class _ServersPageState extends State<ServersPage> {
           store.chains.length == 1 ? tr('1 chain') : tr('{0} chains', [store.chains.length]),
         ].join(' · '),
         actions: [
-          _HeaderButton(
-            onPressed: state.importFromClipboard,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Import')),
-              if (shortcut != null) ...[
-                const SizedBox(width: 6),
-                Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
-              ],
-            ]),
+          Builder(
+            builder: (context) => _HeaderButton(
+              onPressed: () => showImportMenu(context, _rectOf(context)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(tr('Import')),
+                if (shortcut != null) ...[
+                  const SizedBox(width: 6),
+                  Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
+                ],
+              ]),
+            ),
           ),
           _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
         ],
@@ -774,3 +777,8 @@ Future<void> _showQr(BuildContext context, String name, String link) => showNxDi
         ],
       ),
     );
+
+Rect _rectOf(BuildContext context) {
+  final box = context.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero) & box.size;
+}

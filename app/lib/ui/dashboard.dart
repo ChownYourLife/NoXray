@@ -13,6 +13,7 @@ import '../platform/mobile_vpn.dart';
 import '../state/app_state.dart';
 import 'fox.dart';
 import 'shell.dart';
+import 'import_menu.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -25,10 +26,15 @@ class DashboardPage extends StatelessWidget {
     final wide = MediaQuery.sizeOf(context).width >= 1060;
     return PageBody(children: [
       PageHeader(title: tr('Dashboard'), actions: [
-        OutlinedButton.icon(
-          onPressed: state.importFromClipboard,
-          icon: const Icon(Icons.content_paste_rounded, size: 16),
-          label: Text(tr('Import')),
+        Builder(
+          builder: (context) => OutlinedButton.icon(
+            onPressed: () {
+              final box = context.findRenderObject()! as RenderBox;
+              showImportMenu(context, box.localToGlobal(Offset.zero) & box.size);
+            },
+            icon: const Icon(Icons.add_rounded, size: 16),
+            label: Text(tr('Import')),
+          ),
         ),
         OutlinedButton.icon(
           onPressed: state.store.nodes.isEmpty ? null : state.testAll,
