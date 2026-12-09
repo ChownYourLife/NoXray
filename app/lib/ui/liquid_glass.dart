@@ -165,6 +165,7 @@ class GlassStyle {
     this.reduceTransparency,
     this.increaseContrast,
     this.reduceMotion,
+    this.liveBackdrop = true,
   });
 
   /// 0 = ultra clear … 1 = fully tinted (mirror the iOS/macOS 27 Liquid Glass slider in your settings).
@@ -192,6 +193,11 @@ class GlassStyle {
   /// null → MediaQuery disableAnimations (Reduce Motion / Remove animations).
   final bool? reduceMotion;
 
+  /// false: glass never reads back the screen, a full-window GPU pass per surface each frame. Under a
+  /// [GlassStillBackdrop] it frosts that; elsewhere it's tint only (large glass nearly opaque), and
+  /// scroll edges fade without blur. For GPUs that can't afford the readbacks at full frame rate.
+  final bool liveBackdrop;
+
   GlassStyle copyWith({
     double? intensity,
     double? blurSigma,
@@ -206,6 +212,7 @@ class GlassStyle {
     bool? reduceTransparency,
     bool? increaseContrast,
     bool? reduceMotion,
+    bool? liveBackdrop,
   }) =>
       GlassStyle(
         intensity: intensity ?? this.intensity,
@@ -221,6 +228,7 @@ class GlassStyle {
         reduceTransparency: reduceTransparency ?? this.reduceTransparency,
         increaseContrast: increaseContrast ?? this.increaseContrast,
         reduceMotion: reduceMotion ?? this.reduceMotion,
+        liveBackdrop: liveBackdrop ?? this.liveBackdrop,
       );
 
   @override
@@ -238,11 +246,12 @@ class GlassStyle {
       other.accent == accent &&
       other.reduceTransparency == reduceTransparency &&
       other.increaseContrast == increaseContrast &&
-      other.reduceMotion == reduceMotion;
+      other.reduceMotion == reduceMotion &&
+      other.liveBackdrop == liveBackdrop;
 
   @override
   int get hashCode => Object.hash(intensity, blurSigma, largeBlurSigma, saturation, lightTint, darkTint,
-      tintAlpha, largeTintAlpha, clearTintAlpha, accent, reduceTransparency, increaseContrast, reduceMotion);
+      tintAlpha, largeTintAlpha, clearTintAlpha, accent, reduceTransparency, increaseContrast, reduceMotion, liveBackdrop);
 }
 
 class GlassTheme extends InheritedWidget {
@@ -411,6 +420,11 @@ class GlassSurface extends StatelessWidget {
       alpha = math.max(alpha, 0.9);
       sigma = math.max(sigma, 15);
     }
+    final still = GlassStillBackdrop.of(context);
+    // Without a still backdrop and without readbacks, large glass (menus, sheets, dialogs) would
+    // show sharp content through it: make it nearly opaque instead.
+    final frosted = frost && (still != null || style.liveBackdrop);
+    if (frost && !frosted && large) alpha = math.max(alpha, 0.9);
 
     Widget content = Padding(
       padding: padding ?? EdgeInsets.zero,
@@ -438,14 +452,13 @@ class GlassSurface extends StatelessWidget {
     final textDirection = Directionality.maybeOf(context);
     // Glass that hasn't materialized (a switch thumb at rest) neither clips nor reads the screen.
     final visible = m > 0.001;
-    final still = GlassStillBackdrop.of(context);
     return CustomPaint(
       painter: _OuterPainter(shape: shape, textDirection: textDirection, strength: m, large: large),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection),
         clipBehavior: visible ? Clip.antiAlias : Clip.none,
         child: _GlassBackdrop(
-          frost: visible && frost
+          frost: visible && frosted
               ? ui.ImageFilter.compose(
                   outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
                   inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
@@ -1336,7 +1349,7 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
       },
       child: Padding(
         padding: const EdgeInsets.all(_inset),
-        child: Stack(children: [
+        child: Stack(clipBehavior: Clip.none, children: [
           AnimatedBuilder(
             animation: Listenable.merge([_x.controller, _lift.controller]),
             builder: (context, _) {
@@ -1345,11 +1358,13 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
               final stretch = reduce ? 1.0 : 1 + math.min(speed / 3000, 0.25);
               final lift = 1 + 0.14 * _lift.value;
               final ink = IconTheme.of(context).color ?? const Color(0xFF000000);
+              // Reaches into the bar's inset on both sides so long labels ("Subscriptions") have room;
+              // on the end tabs it just touches the bar's rounded edge from inside.
               return PositionedDirectional(
-                start: _x.value * slot,
+                start: _x.value * slot - _inset,
                 top: 0,
                 bottom: 0,
-                width: slot,
+                width: slot + _inset * 2,
                 child: Transform.scale(
                   scaleX: lift * stretch,
                   scaleY: lift * (1 - (stretch - 1) * 0.5),
@@ -1525,6 +1540,7 @@ class GlassScrollEdge extends StatelessWidget {
     final dark = GlassEnvironment.isDark(context, GlassTone.auto);
     final base = color ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
     final align = top ? Alignment.topCenter : Alignment.bottomCenter;
+    final blur = GlassTheme.of(context).liveBackdrop;
 
     Widget band(double fraction, double sigma) => Align(
           alignment: align,
@@ -1545,7 +1561,7 @@ class GlassScrollEdge extends StatelessWidget {
         height: height,
         child: Stack(fit: StackFit.expand, children: [
           if (hard) ...[
-            band(1, 9),
+            if (blur) band(1, 9),
             DecoratedBox(
               decoration: BoxDecoration(
                 color: base.withValues(alpha: 0.82),
@@ -1559,7 +1575,8 @@ class GlassScrollEdge extends StatelessWidget {
             // Progressive blur, strongest at the edge. The bands share one read of the screen
             // (BackdropGroup), so they sit side by side and each carries the blur of the stacked
             // bands it replaces (sigmas add in quadrature: 1.5, 2.5, 3.5, 4.5).
-            BackdropGroup(
+            if (blur)
+              BackdropGroup(
               child: Column(children: [
                 for (final sigma in top ? const [6.4, 4.56, 2.92, 1.5] : const [1.5, 2.92, 4.56, 6.4])
                   Expanded(
@@ -1577,7 +1594,8 @@ class GlassScrollEdge extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: top ? Alignment.topCenter : Alignment.bottomCenter,
                   end: top ? Alignment.bottomCenter : Alignment.topCenter,
-                  colors: [base.withValues(alpha: 0.55), base.withValues(alpha: 0)],
+                  // Without the blur, a denser fade keeps text under the edge from reading as sharp.
+                  colors: [base.withValues(alpha: blur ? 0.55 : 0.85), base.withValues(alpha: 0)],
                 ),
               ),
             ),

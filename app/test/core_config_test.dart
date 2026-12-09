@@ -12,7 +12,7 @@ import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
 import 'package:noxray/platform/core_manager.dart';
 import 'package:noxray/platform/system.dart';
-import 'package:noxray/platform/windows_tun.dart';
+import 'package:noxray/platform/xray_tun.dart';
 
 const uuid = '00000000-0000-4000-8000-000000000001';
 
@@ -178,9 +178,22 @@ void main() {
     final chain = ProxyChain()
       ..name = 'chain'
       ..hops = [nodes[0].id, nodes[5].id];
+    final groups = [
+      for (final strategy in ProxyChain.strategies)
+        ProxyChain()
+          ..name = strategy
+          ..strategy = strategy
+          ..hops = [nodes[0].id, nodes[1].id, nodes[5].id],
+    ];
     final builder = XrayConfigBuilder(AppStore()
       ..nodes = nodes
-      ..chains = [chain]);
+      ..chains = [chain, ...groups]
+      ..routing.rules = [
+        RoutingRule()
+          ..name = 'to a group'
+          ..domains = ['example.org']
+          ..outbound = RuleOutbound.chain(groups.last.id)
+      ]);
     final muxBuilder = XrayConfigBuilder(AppStore()
       ..nodes = nodes
       ..settings.mux.enabled = true);
@@ -191,10 +204,42 @@ void main() {
       for (final n in nodes) (n.name, builder.buildMain(Target.node(n.id))),
       for (final n in nodes) ('${n.name} with Mux', muxBuilder.buildMain(Target.node(n.id))),
       ('chain', builder.buildMain(Target.chain(chain.id))),
+      for (final g in groups) ('${g.strategy} group', builder.buildMain(Target.chain(g.id))),
+      ('group in TUN', builder.buildMain(Target.chain(groups.first.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
+      ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
+      (
+        'config template',
+        XrayConfigBuilder(AppStore()
+              ..nodes = nodes
+              ..settings.configTemplate = jsonEncode({
+                'outbounds': [
+                  {'tag': 'extra', 'protocol': 'freedom'}
+                ],
+                'routing': {
+                  'rules': [
+                    {
+                      'type': 'field',
+                      'domain': ['domain:example.net'],
+                      'outboundTag': 'extra'
+                    }
+                  ]
+                },
+                'dns': {
+                  'servers': ['1.1.1.1']
+                },
+              }))
+            .buildMain(first)
+      ),
+      ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('latency test', latency.config),
-      ('Windows TUN', WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+      ('Windows TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+      ('Windows full TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [])),
+      (
+        'Linux full TUN',
+        XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [], windows: false)
+      ),
     ];
     final file = File('${Directory.systemTemp.createTempSync('noxray-core').path}/config.json');
     for (final (name, config) in configs) {

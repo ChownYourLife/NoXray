@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/access_log.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/custom_config.dart';
 import 'package:noxray/core/models.dart';
@@ -117,6 +118,22 @@ void main() {
     });
   });
 
+  group('access log', () {
+    test('reads domains, IPv6, UDP and both arrow forms', () {
+      final a = ConnectionEntry.parse(
+          '2026/12/09 20:55:36.690355 from 127.0.0.1:53422 accepted tcp:www.example.com:443 [http-in -> proxy.m1]')!;
+      expect([a.network, a.host, a.port, a.inbound, a.outbound], ['tcp', 'www.example.com', 443, 'http-in', 'proxy.m1']);
+      final b = ConnectionEntry.parse('from 127.0.0.1:1 accepted udp:[2001:db8::1]:53 [tun-in >> direct]')!;
+      expect([b.network, b.host, b.port, b.outbound], ['udp', '2001:db8::1', 53, 'direct']);
+      final c = ConnectionEntry.parse('from 1.2.3.4:5 accepted tcp:10.0.0.1:80 [socks-in -> block] email: x')!;
+      expect([c.host, c.outbound], ['10.0.0.1', 'block']);
+      final d = ConnectionEntry.parse(
+          '2026/12/09 21:16:18.062337 from 127.0.0.1:59277 accepted //www.example.com:443 [http-in >> proxy]')!;
+      expect([d.network, d.host, d.port, d.inbound, d.outbound], ['tcp', 'www.example.com', 443, 'http-in', 'proxy']);
+      expect(ConnectionEntry.parse('[Warning] core: something else'), isNull);
+    });
+  });
+
   group('config builder', () {
     AppStore storeWith(List<Node> nodes) => AppStore()..nodes = nodes;
 
@@ -132,6 +149,67 @@ void main() {
       final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
       final exit = outbounds.firstWhere((o) => o['tag'] == 'proxy');
       expect(at(exit, ['streamSettings', 'sockopt', 'dialerProxy']), 'proxy-hop1');
+    });
+
+    test('group becomes a balancer that the proxy and rule routes point at', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final b = ProxyLink.parse('trojan://p@b.example:443#B');
+      final store = storeWith([a, b]);
+      final group = ProxyChain()
+        ..name = 'AB'
+        ..strategy = 'leastPing'
+        ..hops = [a.id, b.id];
+      store.chains = [group];
+      store.routing.bypassIran = false;
+      store.routing.rules = [
+        RoutingRule()
+          ..name = 'r'
+          ..domains = ['example.org']
+          ..outbound = RuleOutbound.chain(group.id)
+      ];
+      final config = XrayConfigBuilder(store).buildMain(Target.chain(group.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outbounds.map((o) => o['tag']), containsAll(['proxy.m0', 'proxy.m1']));
+      expect(outbounds.where((o) => o['tag'] == 'proxy'), isEmpty);
+      // The members carry no dialerProxy: a group isn't a chain.
+      expect(outbounds.where((o) => at(o, ['streamSettings', 'sockopt', 'dialerProxy']) != null), isEmpty);
+      final balancers = (at(config, ['routing', 'balancers']) as List).cast<Map<String, dynamic>>();
+      expect(balancers.single, {
+        'tag': 'proxy',
+        'selector': ['proxy.m0', 'proxy.m1'],
+        'strategy': {'type': 'leastPing'},
+        'fallbackTag': 'proxy.m0',
+      });
+      final rules = (at(config, ['routing', 'rules']) as List).cast<Map<String, dynamic>>();
+      expect(rules.where((r) => r['outboundTag'] == 'proxy'), isEmpty);
+      expect(rules.last['balancerTag'], 'proxy');
+      // The rule's target is the same group, so it shares the main balancer.
+      expect(rules.firstWhere((r) => r['domain'] != null)['balancerTag'], 'proxy');
+      expect(at(config, ['observatory', 'subjectSelector']), ['proxy.m0', 'proxy.m1']);
+      expect(config['burstObservatory'], isNull);
+    });
+
+    test('leastLoad groups are probed by the burst observatory', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final b = ProxyLink.parse('trojan://p@b.example:443#B');
+      final store = storeWith([a, b]);
+      final group = ProxyChain()
+        ..strategy = 'leastLoad'
+        ..hops = [a.id, b.id];
+      store.chains = [group];
+      final config = XrayConfigBuilder(store).buildMain(Target.chain(group.id));
+      expect(config['observatory'], isNull);
+      expect(at(config, ['burstObservatory', 'subjectSelector']), ['proxy.m0', 'proxy.m1']);
+      expect(at(config, ['burstObservatory', 'pingConfig', 'destination']), store.settings.latencyTestURL);
+    });
+
+    test('a group keeps its strategy through JSON and a chain stays a chain', () {
+      final group = ProxyChain.fromJson((ProxyChain()..strategy = 'roundRobin').toJson());
+      expect(group.isGroup, isTrue);
+      expect(group.strategy, 'roundRobin');
+      final chain = ProxyChain.fromJson(ProxyChain().toJson());
+      expect(chain.isGroup, isFalse);
+      expect(chain.toJson().containsKey('strategy'), isFalse);
     });
 
     test('block outbound is freedom with a block firewall rule, not the deprecated blackhole', () {
@@ -192,6 +270,67 @@ void main() {
       expect(inbounds.any((i) => i['protocol'] == 'socks'), isFalse);
       final http = inbounds.firstWhere((i) => i['protocol'] == 'http');
       expect(at(http, ['settings', 'accounts', 0, 'pass']), localProxyPassword);
+    });
+
+    test('Android VPN with a socket folder opens no 127.0.0.1 port at all', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config =
+          XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), metricsPort: 1234, vpn: true, socketDir: '/d');
+      final inbounds = (config['inbounds'] as List).cast<Map<String, dynamic>>();
+      expect(inbounds.where((i) => '${i['listen']}'.startsWith('127.') || '${i['listen']}'.startsWith('0.')), isEmpty);
+      expect(inbounds.firstWhere((i) => i['protocol'] == 'http')['listen'], '/d/http.sock,0600');
+      expect(inbounds.firstWhere((i) => i['tag'] == 'metrics-in')['listen'], '/d/metrics.sock,0600');
+      expect(config['metrics'], {'tag': 'metrics'});
+      final rules = (at(config, ['routing', 'rules']) as List).cast<Map<String, dynamic>>();
+      expect(rules.first, {
+        'type': 'field',
+        'inboundTag': ['metrics-in'],
+        'outboundTag': 'metrics'
+      });
+    });
+
+    test('config template adds outbounds and rules, and overrides other settings', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final store = storeWith([a]);
+      store.settings.configTemplate = jsonEncode({
+        'dns': {
+          'servers': ['9.9.9.9']
+        },
+        'outbounds': [
+          {'tag': 'tor', 'protocol': 'socks'}
+        ],
+        'routing': {
+          'domainStrategy': 'IPOnDemand',
+          'rules': [
+            {
+              'type': 'field',
+              'domain': ['domain:onion'],
+              'outboundTag': 'tor'
+            }
+          ]
+        },
+        'policy': {
+          'levels': {
+            '0': {'handshake': 2}
+          }
+        },
+      });
+      final config = XrayConfigBuilder(store).buildMain(Target.node(a.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outbounds.first['tag'], 'proxy');
+      expect(outbounds.last['tag'], 'tor');
+      expect(at(config, ['routing', 'rules', 0, 'outboundTag']), 'tor');
+      expect(at(config, ['routing', 'domainStrategy']), 'IPOnDemand');
+      expect(at(config, ['dns', 'servers']), ['9.9.9.9']);
+      // Maps merge: the generated stats switches stay beside the template's levels.
+      expect(at(config, ['policy', 'system', 'statsOutboundUplink']), true);
+      expect(at(config, ['policy', 'levels', '0', 'handshake']), 2);
+    });
+
+    test('a broken config template stops the build with a clear error', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final store = storeWith([a])..settings.configTemplate = '{"dns": ';
+      expect(() => XrayConfigBuilder(store).buildMain(Target.node(a.id)), throwsA(isA<ConfigBuildError>()));
     });
 
     test('Hysteria2 port hopping comes before salamander', () {

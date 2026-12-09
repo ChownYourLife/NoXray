@@ -439,19 +439,43 @@ class ProxySubscription {
 }
 
 /// An ordered proxy chain: traffic enters `hops.first` and leaves for the internet from `hops.last`.
+/// With a [strategy] it's a group instead: Xray's balancer sends traffic through one of `hops`
+/// and moves to another when its health checks fail.
 class ProxyChain {
   String id = newId();
   String name = '';
   List<String> hops = [];
+
+  /// Xray balancer strategy for a group, one of [strategies]; empty for a chain.
+  String strategy = '';
+
+  static const strategies = ['leastPing', 'leastLoad', 'roundRobin', 'random'];
+
+  bool get isGroup => strategy.isNotEmpty;
+
+  /// How a group picks its server, in words.
+  static String strategyTitle(String strategy) => switch (strategy) {
+        'leastPing' => tr('Lowest delay'),
+        'leastLoad' => tr('Most stable'),
+        'roundRobin' => tr('Take turns'),
+        'random' => tr('Random'),
+        _ => strategy,
+      };
+
+  String get title => name.isNotEmpty ? name : (isGroup ? tr('Group') : tr('Chain'));
+
+  /// ⇄ for a group, ⛓ for a chain.
+  String get symbol => isGroup ? '⇄' : '⛓';
 
   ProxyChain();
 
   factory ProxyChain.fromJson(Json j) => ProxyChain()
     ..id = jStr(j, 'id', newId())
     ..name = jStr(j, 'name')
-    ..hops = jStrList(j, 'hops');
+    ..hops = jStrList(j, 'hops')
+    ..strategy = jStr(j, 'strategy');
 
-  Json toJson() => {'id': id, 'name': name, 'hops': hops};
+  Json toJson() => {'id': id, 'name': name, 'hops': hops, if (isGroup) 'strategy': strategy};
 
   ProxyChain copy() => ProxyChain.fromJson(toJson());
 }
@@ -872,7 +896,8 @@ enum VpnAppMode {
 enum GeoSource {
   loyalsoldier('Loyalsoldier (global, enhanced)'),
   chocolate4u('Chocolate4U (optimized for Iran)'),
-  v2fly('v2fly (official)');
+  v2fly('v2fly (official)'),
+  custom('Custom URLs');
 
   const GeoSource(this.title);
   final String title;
@@ -898,7 +923,26 @@ class AppSettings {
   /// No longer used: each subscription has its own switch now (see [xrayPath] on why it's kept).
   bool updateSubscriptionsViaProxy = true;
   bool autoConnectOnLaunch = false;
+
+  /// No glass, blur or shaders, for GPUs and drivers that draw a blank or black window.
+  bool plainLook = false;
+
+  /// Geo files for [GeoSource.custom].
+  String geoipURL = '';
+  String geositeURL = '';
+
+  /// Download the geo files again once they are this many days old; 0 = only by hand.
+  int geoUpdateDays = 7;
+
+  /// JSON merged into the generated config (see XrayConfigBuilder.applyTemplate); empty = none.
+  String configTemplate = '';
   bool autoReconnect = true;
+
+  /// Android: connect with the last settings when the phone starts.
+  bool startOnBoot = false;
+
+  /// Android: automation apps (Tasker) may connect and disconnect through NoXray's intents.
+  bool allowAutomation = false;
 
   /// Interface language: 'en' or 'fa' (Persian, right-to-left).
   String language = 'en';
@@ -945,12 +989,19 @@ class AppSettings {
     ..subscriptionsViaProxyByDefault = jBool(j, 'subscriptionsViaProxyByDefault', false)
     ..updateSubscriptionsViaProxy = jBool(j, 'updateSubscriptionsViaProxy', true)
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
+    ..plainLook = jBool(j, 'plainLook', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
+    ..startOnBoot = jBool(j, 'startOnBoot', false)
+    ..allowAutomation = jBool(j, 'allowAutomation', false)
     ..language = jStr(j, 'language', 'en') == 'fa' ? 'fa' : 'en'
     ..vpnAppMode = VpnAppMode.parse(j['vpnAppMode'])
     ..vpnApps = jStrList(j, 'vpnApps')
     ..xrayPath = jStr(j, 'xrayPath')
     ..geoSource = GeoSource.parse(j['geoSource'])
+    ..geoipURL = jStr(j, 'geoipURL')
+    ..geositeURL = jStr(j, 'geositeURL')
+    ..geoUpdateDays = jInt(j, 'geoUpdateDays', 7)
+    ..configTemplate = jStr(j, 'configTemplate')
     ..includePrereleaseCores = jBool(j, 'includePrereleaseCores', false)
     ..legacyAllowInsecure = jBool(j, 'legacyAllowInsecure', false);
 
@@ -968,12 +1019,19 @@ class AppSettings {
         'subscriptionsViaProxyByDefault': subscriptionsViaProxyByDefault,
         'updateSubscriptionsViaProxy': updateSubscriptionsViaProxy,
         'autoConnectOnLaunch': autoConnectOnLaunch,
+        'plainLook': plainLook,
         'autoReconnect': autoReconnect,
+        'startOnBoot': startOnBoot,
+        'allowAutomation': allowAutomation,
         'language': language,
         'vpnAppMode': vpnAppMode.name,
         'vpnApps': vpnApps,
         'xrayPath': xrayPath,
         'geoSource': geoSource.name,
+        'geoipURL': geoipURL,
+        'geositeURL': geositeURL,
+        'geoUpdateDays': geoUpdateDays,
+        'configTemplate': configTemplate,
         'includePrereleaseCores': includePrereleaseCores,
         'legacyAllowInsecure': legacyAllowInsecure,
       };

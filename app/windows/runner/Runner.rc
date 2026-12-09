@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "io.github.chownyourlife" "\0"
-            VALUE "FileDescription", "noxray" "\0"
+            VALUE "CompanyName", "NoDelay" "\0"
+            VALUE "FileDescription", "NoXray" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "noxray" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 io.github.chownyourlife. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 NoDelay. MIT License." "\0"
             VALUE "OriginalFilename", "noxray.exe" "\0"
-            VALUE "ProductName", "noxray" "\0"
+            VALUE "ProductName", "NoXray" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

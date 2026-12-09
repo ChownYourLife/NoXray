@@ -9,12 +9,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/access_log.dart';
 import '../core/app_link.dart';
 import '../core/config_builder.dart';
 import '../core/custom_config.dart';
 import '../core/geo_index.dart';
 import '../core/models.dart';
 import '../core/share_link.dart';
+import '../core/traffic_history.dart';
 import '../core/subscription.dart';
 import '../core/util.dart';
 import '../l10n/l10n.dart';
@@ -24,10 +26,11 @@ import '../platform/launch_at_login.dart';
 import '../platform/leak_test.dart';
 import '../platform/mac_helper.dart';
 import '../platform/mobile_vpn.dart';
+import '../platform/qr.dart';
 import '../platform/system.dart';
 import '../platform/system_proxy.dart';
 import '../platform/updater.dart';
-import '../platform/windows_tun.dart';
+import '../platform/xray_tun.dart';
 import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
@@ -110,8 +113,53 @@ class AppState extends ChangeNotifier {
   bool _tunChecking = false;
 
   AppState() {
-    _core.onLine = (line) => logs.add(line);
+    _core.onLine = (line) {
+      final connection = ConnectionEntry.parse(line);
+      if (connection != null) {
+        _recordConnection(connection);
+        // The access log is always on (desktop) to feed Connections; Logs shows it only when asked.
+        if (!store.settings.inbound.accessLog) return;
+      }
+      logs.add(line);
+    };
     _core.onExit = (code, requested) => _coreDidExit(code, requested);
+    traffic.addListener(_recordTraffic);
+  }
+
+  // MARK: Traffic history
+
+  var trafficHistory = TrafficHistory();
+  int _seenUp = 0, _seenDown = 0;
+  Timer? _historySaveTimer;
+
+  /// Adds what went through the proxy since the last poll to today's count for the running target.
+  void _recordTraffic() {
+    final up = traffic.totalUpload, down = traffic.totalDownload;
+    // Xray's counters start again at 0 with every core start.
+    final dUp = up >= _seenUp ? up - _seenUp : up;
+    final dDown = down >= _seenDown ? down - _seenDown : down;
+    _seenUp = up;
+    _seenDown = down;
+    final target = _runningTarget;
+    if (target == null || dUp + dDown == 0) return;
+    trafficHistory.add(target.id, dUp, dDown, DateTime.now());
+    _historySaveTimer ??= Timer(const Duration(minutes: 1), _saveTrafficHistory);
+  }
+
+  Future<void> _saveTrafficHistory() async {
+    _historySaveTimer?.cancel();
+    _historySaveTimer = null;
+    try {
+      await Paths.writePrivate(Paths.trafficFile, jsonEncode(trafficHistory.toJson()));
+    } on Object catch (e) {
+      logs.add('Couldn\'t save traffic history: $e', LogLevel.warning);
+    }
+  }
+
+  void clearTrafficHistory() {
+    trafficHistory = TrafficHistory();
+    _saveTrafficHistory();
+    notifyListeners();
   }
 
   // MARK: Derived data
@@ -123,7 +171,7 @@ class AppState extends ChangeNotifier {
   bool get isOn => status == ConnStatus.connected || status == ConnStatus.connecting;
 
   bool get supportsSystemProxy => isDesktop;
-  bool get supportsTun => Platform.isMacOS;
+  bool get supportsTun => isDesktop;
   bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid;
   bool get usesVpn => isMobile;
 
@@ -166,7 +214,7 @@ class AppState extends ChangeNotifier {
     if (target.isNode) return store.node(target.id)?.displayName ?? tr('Deleted server');
     final chain = store.chain(target.id);
     if (chain == null) return tr('Deleted chain');
-    return '⛓ ${chain.name.isEmpty ? tr('Chain') : chain.name}';
+    return '${chain.symbol} ${chain.title}';
   }
 
   String detailOf(Target? target) {
@@ -174,7 +222,8 @@ class AppState extends ChangeNotifier {
     if (target.isNode) return store.node(target.id)?.summary ?? '';
     final chain = store.chain(target.id);
     if (chain == null) return '';
-    return chain.hops.map((id) => store.node(id)?.displayName ?? '?').join(' → ');
+    final names = chain.hops.map((id) => store.node(id)?.displayName ?? '?');
+    return chain.isGroup ? '${ProxyChain.strategyTitle(chain.strategy)} · ${names.join(', ')}' : names.join(' → ');
   }
 
   /// One line under the capture picker.
@@ -236,6 +285,7 @@ class AppState extends ChangeNotifier {
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
       if (Platform.isAndroid) {
+        _saveAndroidOptions();
         // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
         final file = p.join(Paths.runDir, 'proxy-password');
         final saved = File(file).existsSync() ? File(file).readAsStringSync().trim() : '';
@@ -256,6 +306,7 @@ class AppState extends ChangeNotifier {
     final first = store.nodes.firstOrNull;
     if (store.selected == null && first != null) store.selected = Target.node(first.id);
     ready = true;
+    plainLook.value = plainLookForced || store.settings.plainLook;
     notifyListeners();
     if (onLink != null) unawaited(AppLinks.listen(onLink));
     if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
@@ -369,6 +420,12 @@ class AppState extends ChangeNotifier {
   // MARK: Persistence
 
   Future<void> _load() async {
+    try {
+      final history = File(Paths.trafficFile);
+      if (history.existsSync()) trafficHistory = TrafficHistory.fromJson(jsonDecode(await history.readAsString()));
+    } on Object {
+      // A broken history only costs the old numbers.
+    }
     final file = File(Paths.stateFile);
     if (!file.existsSync()) return;
     try {
@@ -388,6 +445,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveNow() {
     _saveTimer?.cancel();
+    if (Platform.isAndroid) _saveAndroidOptions();
     final text = prettyJson(store.toJson());
     _saving = _saving.then((_) async {
       try {
@@ -397,6 +455,16 @@ class AppState extends ChangeNotifier {
       }
     });
     return _saving;
+  }
+
+  /// The settings Android reads without Flutter: the boot receiver, automation intents and VPN restarts.
+  void _saveAndroidOptions() {
+    final s = store.settings;
+    unawaited(MobileVpn.options({
+      'startOnBoot': s.startOnBoot,
+      'allowAutomation': s.allowAutomation,
+      'autoReconnect': s.autoReconnect,
+    }).catchError((Object _) {}));
   }
 
   /// Changes the saved state; saves shortly after and applies it to a running core.
@@ -440,6 +508,7 @@ class AppState extends ChangeNotifier {
   void _set(ConnStatus value, {String? failure}) {
     status = value;
     failureMessage = failure;
+    if (value != ConnStatus.connected) trafficProblem = null;
     connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
     if (value != ConnStatus.connecting && _applyPending) {
       _applyPending = false;
@@ -505,8 +574,9 @@ class AppState extends ChangeNotifier {
       }
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Connected — ${nameOf(target)}.');
+      unawaited(_checkTraffic(target));
     } on _Cancelled {
       logs.add('Connect cancelled.');
       // disconnect() tears down.
@@ -549,6 +619,7 @@ class AppState extends ChangeNotifier {
   String _buildConfig(Target target) {
     final builder = XrayConfigBuilder(store, assets: _assets());
     final config = builder.buildMain(target, metricsPort: _metricsPort, tun: _tunContext);
+    (config['log'] as Map)['access'] = '';
     warnings = List.of(builder.warnings);
     for (final warning in builder.warnings) {
       logs.add('⚠️ $warning', LogLevel.warning);
@@ -624,9 +695,11 @@ class AppState extends ChangeNotifier {
   Future<void> _startVpn(Target target) async {
     // Before the build: on first use it puts the geo files in place, which the routing rules read.
     if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
-    _metricsPort = (await Net.freePorts(1)).firstOrNull;
+    _metricsPort = Platform.isAndroid ? null : (await Net.freePorts(1)).firstOrNull;
     final builder = XrayConfigBuilder(store, assets: _assets());
-    final config = builder.buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid);
+    final config = builder.buildMain(target,
+        metricsPort: _metricsPort, vpn: Platform.isAndroid, socketDir: Platform.isAndroid ? Paths.runDir : null);
+    if (Platform.isAndroid) Paths.deleteSockets();
     warnings = List.of(builder.warnings);
     for (final warning in builder.warnings) {
       logs.add('⚠️ $warning', LogLevel.warning);
@@ -677,8 +750,8 @@ class AppState extends ChangeNotifier {
   /// Kill switch, TUN mode and system proxy, according to the current settings.
   Future<void> _applyProtection() async {
     final tunMode = _tunWanted;
-    if (tunMode && Platform.isWindows) {
-      tunInterface = WindowsTun.interfaceName;
+    if (tunMode && !Platform.isMacOS) {
+      tunInterface = XrayTun.interfaceName;
     } else if (tunMode) {
       // Settle the interface name first: the kill switch has to let traffic into it.
       final preferred = store.settings.tun.interfaceName;
@@ -832,7 +905,7 @@ class AppState extends ChangeNotifier {
       await _applyProtection();
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Reconnected.');
     } on _Cancelled {
       // disconnect() tears down.
@@ -854,7 +927,7 @@ class AppState extends ChangeNotifier {
   TunContext? get _tunContext {
     final port = _tunPort;
     final interface = _tunBindInterface;
-    if (!_tunWanted || port == null || (interface == null && !Platform.isWindows)) return null;
+    if (!_tunWanted || port == null || (interface == null && Platform.isMacOS)) return null;
     return TunContext(inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS);
   }
 
@@ -876,9 +949,9 @@ class AppState extends ChangeNotifier {
   /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local port
   /// the frontend forwards to (kept while the frontend runs).
   Future<void> _prepareTunEnvironment() async {
-    if (Platform.isWindows) {
-      // shortcut: Windows doesn't read the network's own DNS servers, so public ones look up the server
-      // addresses (the custom list is only editable on macOS); read them from the adapter if this bites.
+    if (!Platform.isMacOS) {
+      // shortcut: Windows and Linux don't read the network's own DNS servers, so public ones look up the
+      // server addresses unless Settings › TUN lists others; read them from the adapter if this bites.
       final custom = store.settings.tun.bootstrapDNS.splitList(', \n').where((s) => s.isIpAddress).toList();
       _tunBootstrapDNS = custom.isNotEmpty ? custom : const ['1.1.1.1', '8.8.8.8'];
       _tunBindInterface = null;
@@ -917,9 +990,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> _tunAlive() =>
-      Platform.isWindows ? WindowsTun.isRunning() : TunFrontend.isRunning(interface: tunInterface);
+      Platform.isMacOS ? TunFrontend.isRunning(interface: tunInterface) : XrayTun.isRunning();
 
-  List<String> _tunLogTail(int count) => Platform.isWindows ? WindowsTun.logTail(count) : TunFrontend.logTail(count);
+  List<String> _tunLogTail(int count) => Platform.isMacOS ? TunFrontend.logTail(count) : XrayTun.logTail(count);
 
   /// Starts the TUN frontend, or restarts it when its settings changed.
   Future<void> _startTunIfNeeded() async {
@@ -936,10 +1009,10 @@ class AppState extends ChangeNotifier {
     await ensureTunReady();
     logs.add('Starting TUN mode on $name…');
     try {
-      if (Platform.isWindows) {
+      if (!Platform.isMacOS) {
         final xray = CoreManager.locate();
         if (xray == null) throw NxError(missingCoreMessage);
-        await WindowsTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps);
+        await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps);
       } else {
         await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level, apps: apps);
       }
@@ -960,11 +1033,11 @@ class AppState extends ChangeNotifier {
 
   /// Stops the TUN frontend and restores the system DNS (also after a crash of either side).
   Future<void> _stopTun() async {
-    if (!Platform.isMacOS && !Platform.isWindows) return;
+    if (!isDesktop) return;
     _tunMonitor?.cancel();
     _tunMonitor = null;
     final needed = tunRunning ||
-        (Platform.isWindows ? await WindowsTun.isRunning() : TunFrontend.dnsTakenOver || await TunFrontend.isRunning());
+        (Platform.isMacOS ? TunFrontend.dnsTakenOver || await TunFrontend.isRunning() : await XrayTun.isRunning());
     final wasRunning = tunRunning;
     tunRunning = false;
     _tunSignature = null;
@@ -972,7 +1045,7 @@ class AppState extends ChangeNotifier {
     _tunPreferredName = null;
     if (!needed) return;
     try {
-      await (Platform.isWindows ? WindowsTun.stop() : TunFrontend.stop());
+      await (Platform.isMacOS ? TunFrontend.stop() : XrayTun.stop());
       if (wasRunning) logs.add('TUN mode off; system DNS restored.');
     } on Object catch (e) {
       logs.add('Couldn\'t stop TUN mode cleanly: ${_message(e)}', LogLevel.error);
@@ -1028,7 +1101,7 @@ class AppState extends ChangeNotifier {
   /// Wi-Fi ↔ Ethernet, another Wi-Fi network, wake from sleep: new services get the TUN's DNS,
   /// and Xray is restarted when the physical interface or the network's DNS changed.
   Future<void> _tunNetworkChanged({required bool force}) async {
-    if (!isConnected || !tunRunning || Platform.isWindows) return;
+    if (!isConnected || !tunRunning || !Platform.isMacOS) return;
     final fingerprint = await _currentNetworkFingerprint();
     if (fingerprint == null) return; // offline for now
     final services = await _proxy?.networkSignature() ?? '';
@@ -1103,8 +1176,9 @@ class AppState extends ChangeNotifier {
       }
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Applied changes — ${nameOf(target)}.');
+      unawaited(_checkTraffic(target));
     } on _Cancelled {
       // disconnect() tears down.
     } on Object catch (e) {
@@ -1120,6 +1194,139 @@ class AppState extends ChangeNotifier {
       _set(ConnStatus.failed, failure: message);
       show(message, error: true);
     }
+  }
+
+  // MARK: Connections (desktop, from Xray's access log)
+
+  /// The latest connections, oldest first.
+  final connections = <ConnectionEntry>[];
+
+  /// Bumped (at most twice a second) when [connections] changes; the Connections page listens.
+  final connectionsVersion = ValueNotifier<int>(0);
+  Timer? _connectionsTimer;
+
+  void _recordConnection(ConnectionEntry entry) {
+    connections.add(entry);
+    if (connections.length > 500) connections.removeRange(0, connections.length - 500);
+    _connectionsTimer ??= Timer(const Duration(milliseconds: 500), () {
+      _connectionsTimer = null;
+      connectionsVersion.value++;
+    });
+  }
+
+  void clearConnections() {
+    connections.clear();
+    connectionsVersion.value++;
+  }
+
+  /// What a connection's outbound tag means, in words: a group member's tag (proxy.m1) names the
+  /// server the group picked.
+  String routeOf(String tag) {
+    if (tag == XrayConfigBuilder.directTag) return tr('Direct');
+    if (tag == XrayConfigBuilder.blockTag) return tr('Blocked');
+    final member = RegExp(r'^(.+)\.m(\d+)$').firstMatch(tag);
+    if (member != null) {
+      final running = member[1] == XrayConfigBuilder.proxyTag ? _runningTarget : null;
+      final group = running == null ? null : store.chain(running.id);
+      final index = int.parse(member[2]!);
+      if (group != null && index < group.hops.length) {
+        return store.node(group.hops[index])?.displayName ?? tr('Proxy');
+      }
+      return tr('Proxy');
+    }
+    return tag == XrayConfigBuilder.proxyTag ? tr('Proxy') : tr('Rule');
+  }
+
+  static const quickRuleIds = {
+    RuleOutboundKind.direct: 'quick-direct',
+    RuleOutboundKind.proxy: 'quick-proxy',
+    RuleOutboundKind.block: 'quick-block',
+  };
+
+  /// Sends [host] (and its subdomains) direct, through the proxy or nowhere from now on: one rule
+  /// per choice, kept at the top of Routing. A host sits in one quick rule at a time.
+  void addQuickRule(String host, RuleOutbound outbound) {
+    final id = quickRuleIds[outbound.kind]!;
+    final isIp = InternetAddress.tryParse(host) != null;
+    final matcher = isIp ? host : 'domain:$host';
+    mutate((s) {
+      for (final rule in s.routing.rules.where((r) => quickRuleIds.containsValue(r.id))) {
+        rule.domains.remove(matcher);
+        rule.ips.remove(matcher);
+      }
+      var rule = s.routing.rules.where((r) => r.id == id).firstOrNull;
+      if (rule == null) {
+        rule = RoutingRule()
+          ..id = id
+          ..name = switch (outbound.kind) {
+            RuleOutboundKind.direct => tr('Quick: direct'),
+            RuleOutboundKind.block => tr('Quick: block'),
+            _ => tr('Quick: through the proxy'),
+          }
+          ..outbound = outbound;
+        s.routing.rules.insert(0, rule);
+      }
+      rule.enabled = true;
+      (isIp ? rule.ips : rule.domains).add(matcher);
+      // An emptied quick rule would match everything it has left: nothing, so drop it.
+      s.routing.rules.removeWhere(
+          (r) => quickRuleIds.containsValue(r.id) && r.domains.isEmpty && r.ips.isEmpty);
+    });
+    show(
+        switch (outbound.kind) {
+          RuleOutboundKind.direct => tr('{0} now goes direct.', [host]),
+          RuleOutboundKind.block => tr('{0} is now blocked.', [host]),
+          _ => tr('{0} now goes through the proxy.', [host]),
+        },
+        error: false);
+  }
+
+  /// True while the plain look is on: from Settings, or forced by `--plain` / NOXRAY_PLAIN=1 at launch.
+  final plainLook = ValueNotifier<bool>(false);
+  bool plainLookForced = false;
+
+  void setPlainLook(bool on) {
+    mutate((s) => s.settings.plainLook = on);
+    plainLook.value = plainLookForced || on;
+  }
+
+  /// Set when the check after connecting found that nothing loads through the server.
+  String? trafficProblem;
+
+  /// Some servers accept the connection and then pass nothing, so the app would say "connected"
+  /// with no internet. One request through the running proxy tells the two apart.
+  Future<void> _checkTraffic(Target target) async {
+    trafficProblem = null;
+    final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
+    final wait = Duration(seconds: store.settings.latencyTimeout < 4 ? 4 : store.settings.latencyTimeout);
+    String? problem;
+    final watch = Stopwatch()..start();
+    // A group uses its first server until its first health check is done, a few seconds in; a dead
+    // first server only means the group hasn't switched yet.
+    final attempts = store.chain(target.id)?.isGroup ?? false ? 3 : 1;
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      problem = null;
+      try {
+        final result = await httpGet(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
+        if (result.status >= 400) problem = 'HTTP ${result.status}';
+      } on TimeoutException {
+        problem = tr('Timeout');
+      } on Object catch (e) {
+        problem = _message(e);
+      }
+      if (!isConnected || _runningTarget != target) return;
+      if (problem == null || attempt == attempts) break;
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!isConnected || _runningTarget != target) return;
+    }
+    if (problem == null) {
+      logs.add('Traffic check passed (${watch.elapsedMilliseconds} ms).');
+      return;
+    }
+    trafficProblem = tr('Connected, but nothing loads through {0}: {1}', [nameOf(target), problem]);
+    logs.add(trafficProblem!, LogLevel.error);
+    show(trafficProblem!, error: true);
+    notifyListeners();
   }
 
   void restartIfConnected() {
@@ -1247,8 +1454,26 @@ class AppState extends ChangeNotifier {
   }
 
   void sortByLatency(String? subscriptionId) {
-    final group = nodesIn(subscriptionId)
-      ..sort((a, b) => (latencies[a.id]?.milliseconds ?? 1 << 30).compareTo(latencies[b.id]?.milliseconds ?? 1 << 30));
+    _setGroupOrder(
+        subscriptionId,
+        nodesIn(subscriptionId)
+          ..sort((a, b) =>
+              (latencies[a.id]?.milliseconds ?? 1 << 30).compareTo(latencies[b.id]?.milliseconds ?? 1 << 30)));
+  }
+
+  /// Drag to reorder: moves the server at [from] in a group to [to] (ReorderableList's indexes,
+  /// where [to] counts the moved row as still in place).
+  void moveNode(String? subscriptionId, int from, int to) {
+    final group = nodesIn(subscriptionId);
+    if (from < 0 || from >= group.length) return;
+    final node = group.removeAt(from);
+    group.insert((to > from ? to - 1 : to).clamp(0, group.length), node);
+    _setGroupOrder(subscriptionId, group);
+  }
+
+  /// Puts [group] (every server of one subscription, or the manual ones) in that order, leaving
+  /// the other servers where they are.
+  void _setGroupOrder(String? subscriptionId, List<Node> group) {
     var next = 0;
     mutate((s) {
       for (var i = 0; i < s.nodes.length; i++) {
@@ -1268,6 +1493,60 @@ class AppState extends ChangeNotifier {
     }
     return _importAndShow(text);
   }
+
+  /// Servers from a file: share links, base64, an Xray JSON config, or a picture of a QR code.
+  String importFile(Uint8List bytes) {
+    final text = utf8.decode(bytes, allowMalformed: true).trim();
+    final looksLikeText = text.isNotEmpty && !text.contains('\uFFFD') && !text.contains('\u0000');
+    if (looksLikeText) return _importAndShow(text);
+    final scanned = QrReader.decodeImage(bytes);
+    if (scanned == null) {
+      final message = tr('No share links or QR code found in that file.');
+      show(message, error: true);
+      return message;
+    }
+    return _importAndShow(scanned);
+  }
+
+  /// [url] once, without keeping it as a subscription: its servers, or a QR code picture.
+  Future<void> importFromUrl(String url) => _withActivity(tr('Downloading…'), () async {
+        final uri = Uri.tryParse(url.trim());
+        if (uri == null || !uri.isScheme('http') && !uri.isScheme('https') || uri.host.isEmpty) {
+          show(tr('Enter an http(s) address.'), error: true);
+          return;
+        }
+        try {
+          final result = await httpGet(uri,
+              proxyPort: isConnected ? store.settings.inbound.httpPort : null,
+              headers: {'User-Agent': store.settings.subscriptionUserAgent},
+              timeout: const Duration(seconds: 45));
+          if (!result.ok) throw NxError('HTTP ${result.status}');
+          importFile(result.body);
+        } on Object catch (e) {
+          show(tr('Couldn\'t download it: {0}', [_message(e)]), error: true);
+        }
+      });
+
+  /// Looks for a QR code on every display (desktop).
+  Future<void> importFromScreen() async {
+    try {
+      final text = await QrReader.scanScreen();
+      if (text == null) {
+        show(
+            Platform.isMacOS
+                ? tr('No QR code found on the screen. If NoXray isn\'t allowed to record the screen, allow it in System Settings › Privacy & Security › Screen Recording.')
+                : tr('No QR code found on the screen.'),
+            error: true);
+        return;
+      }
+      _importAndShow(text);
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    }
+  }
+
+  /// Text a camera read from a QR code.
+  String importScanned(String text) => _importAndShow(text);
 
   /// A `noxray://` link the OS opened the app with: adds the subscription or servers it carries.
   /// The same subscription link again refreshes it instead of adding a copy.
@@ -1457,7 +1736,11 @@ class AppState extends ChangeNotifier {
     _autoUpdateTimer?.cancel();
     _autoUpdateTimer = Timer(const Duration(seconds: 8), () async {
       await _refreshDueSubscriptions();
-      _autoUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) => _refreshDueSubscriptions());
+      await _updateGeoFilesIfDue();
+      _autoUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) async {
+        await _refreshDueSubscriptions();
+        await _updateGeoFilesIfDue();
+      });
     });
   }
 
@@ -1672,10 +1955,12 @@ class AppState extends ChangeNotifier {
 
   /// The helper plus the protected Xray copy TUN mode runs as root. One admin prompt at most.
   Future<void> ensureTunReady() async {
-    if (Platform.isWindows) {
+    if (!Platform.isMacOS) {
       final xray = CoreManager.locate();
       if (xray == null) throw NxError(missingCoreMessage);
-      if (!WindowsTun.wintunPresent(xray)) throw NxError(tr('wintun.dll is missing next to the Xray core. Reinstall NoXray.'));
+      if (Platform.isWindows && !XrayTun.wintunPresent(xray)) {
+        throw NxError(tr('wintun.dll is missing next to the Xray core. Reinstall NoXray.'));
+      }
       return;
     }
     var state = await MacHelper.status();
@@ -1785,10 +2070,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Settings › Core › Update geo files: downloads them again once they're older than that.
+  /// The new files apply at the next connect, so a running connection isn't cut.
+  Future<void> _updateGeoFilesIfDue() async {
+    final days = store.settings.geoUpdateDays;
+    final age = CoreManager.geoFilesAge();
+    if (days <= 0 || activity != null || (age != null && age < Duration(days: days))) return;
+    try {
+      await CoreManager.updateGeoFiles(store.settings, proxyPort: _downloadProxyPort, log: logs.add);
+      _assetIndex = null;
+      if (isConnected) logs.add('The new geo files apply at the next connect.');
+    } on Object catch (e) {
+      logs.add('Automatic geo update failed: ${_message(e)}', LogLevel.warning);
+    }
+  }
+
   Future<void> updateGeoFiles() => _withActivity(tr('Updating geo files…'), () async {
         final port = isConnected && isDesktop ? store.settings.inbound.httpPort : null;
         try {
-          await CoreManager.updateGeoFiles(store.settings.geoSource, proxyPort: port, log: logs.add);
+          await CoreManager.updateGeoFiles(store.settings, proxyPort: port, log: logs.add);
           _assetIndex = null;
           show(tr('Geo files updated.'), error: false);
           restartIfConnected();
@@ -1843,8 +2143,8 @@ class AppState extends ChangeNotifier {
       final inbound = store.settings.inbound;
       context = TunContext(
         inboundPort: _tunPort ?? (inbound.socksPort > inbound.httpPort ? inbound.socksPort : inbound.httpPort) % 65535 + 1,
-        bindInterface: await NetworkInfo.primaryInterface() ?? 'en0',
-        bootstrapDNS: await _currentBootstrapDNS(),
+        bindInterface: Platform.isMacOS ? await NetworkInfo.primaryInterface() ?? 'en0' : null,
+        bootstrapDNS: Platform.isMacOS ? await _currentBootstrapDNS() : const ['1.1.1.1', '8.8.8.8'],
       );
     }
     try {
@@ -1895,7 +2195,7 @@ class AppState extends ChangeNotifier {
     }
     status = ConnStatus.disconnected;
     try {
-      await saveNow().timeout(const Duration(seconds: 3));
+      await Future.wait([saveNow(), _saveTrafficHistory()]).timeout(const Duration(seconds: 3));
     } on Object {
       // The state was saved on every change; losing the last write is better than not quitting.
     }
@@ -1903,7 +2203,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor]) {
+    for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor, _historySaveTimer]) {
       timer?.cancel();
     }
     _mobileEvents?.cancel();

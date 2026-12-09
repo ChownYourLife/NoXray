@@ -1,0 +1,76 @@
+# Once a week, checks the head of the core fork's dev branch. If it moved past the pin in
+# app/tool/xray_core.env, builds it, runs every config NoXray writes through it
+# (test/core_config_test.dart) and opens a pull request that moves the pin. If the test fails, the
+# pull request is a draft and says so.
+name: Core update
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a newer core
+        id: pin
+        run: |
+          env=app/tool/xray_core.env
+          repo=$(sed -n 's/^XRAY_REPO=//p' "$env")
+          old=$(sed -n 's/^XRAY_COMMIT=//p' "$env")
+          new=$(git ls-remote "$repo" refs/heads/dev | cut -f1)
+          [[ "$new" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::No dev branch in $repo"; exit 1; }
+          if [ "$new" = "$old" ]; then echo "The core is up to date ($old)."; exit 0; fi
+          sed -i "s/^XRAY_COMMIT=.*/XRAY_COMMIT=$new/" "$env"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "repo=${repo%.git}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v5
+        if: steps.pin.outputs.new
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        if: steps.pin.outputs.new
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Build the core
+        if: steps.pin.outputs.new
+        working-directory: app
+        run: bash tool/build_core.sh linux-x64
+
+      - name: Test every config against it
+        id: test
+        if: steps.pin.outputs.new
+        continue-on-error: true
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test test/core_config_test.dart
+
+      - uses: peter-evans/create-pull-request@v7
+        if: steps.pin.outputs.new
+        with:
+          branch: core-update
+          commit-message: "Core: move to ${{ steps.pin.outputs.new }}"
+          title: "Core: move to ${{ steps.pin.outputs.new }}"
+          draft: ${{ steps.test.outcome != 'success' }}
+          body: |
+            Moves the core pin in `app/tool/xray_core.env` to the head of the fork's `dev` branch.
+
+            Changes: ${{ steps.pin.outputs.repo }}/compare/${{ steps.pin.outputs.old }}...${{ steps.pin.outputs.new }}
+
+            `flutter test test/core_config_test.dart` against the new core: **${{ steps.test.outcome }}**. ${{ steps.test.outcome != 'success' && 'The core refuses at least one config NoXray writes, so this stays a draft. See the run log:' || 'Run log:' }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

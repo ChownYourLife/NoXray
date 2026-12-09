@@ -15,7 +15,16 @@ class ChainsPage extends StatelessWidget {
     return PageBody(children: [
       PageHeader(
         title: tr('Chains'),
-        subtitle: tr('Several servers in a row'),
+        subtitle: tr('Several servers in a row, or a group that switches on its own'),
+        actions: [
+          OutlinedButton.icon(
+            onPressed: state.store.nodes.length < 2
+                ? null
+                : () => showChainEditor(context, ProxyChain()..strategy = ProxyChain.strategies.first),
+            icon: const Icon(Icons.alt_route_rounded, size: 16),
+            label: Text(tr('New group')),
+          ),
+        ],
         primary: FilledButton.icon(
           onPressed: state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain()),
           icon: const Icon(Icons.add_rounded, size: 16),
@@ -28,9 +37,16 @@ class ChainsPage extends StatelessWidget {
           style: const TextStyle(color: NX.secondaryText, height: 1.4, fontSize: 13),
         ),
       ),
+      const SizedBox(height: 8),
+      NxCard(
+        child: Text(
+          tr('A group uses one of its servers and checks them all every minute. When that server stops working, traffic moves to another, without disconnecting.'),
+          style: const TextStyle(color: NX.secondaryText, height: 1.4, fontSize: 13),
+        ),
+      ),
       const SizedBox(height: 14),
       if (chains.isEmpty && state.store.nodes.length < 2)
-        Text(tr('Add at least two servers to build a chain.'), style: const TextStyle(color: NX.tertiaryText)),
+        Text(tr('Add at least two servers to build a chain or a group.'), style: const TextStyle(color: NX.tertiaryText)),
       for (final chain in chains) ...[_ChainCard(chain: chain), const SizedBox(height: 12)],
     ]);
   }
@@ -48,21 +64,33 @@ class _ChainCard extends StatelessWidget {
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(chain.name.isEmpty ? tr('Chain') : chain.name, style: NX.display(17))),
-          if (selected) Tag(tr('Selected'), background: NX.blueTint, foreground: NX.blueTintText),
+          Expanded(child: Text(chain.title, style: NX.display(17))),
+          if (chain.isGroup)
+            Tag(ProxyChain.strategyTitle(chain.strategy), background: NX.raised, foreground: NX.neutralTintText),
+          if (selected) ...[
+            const SizedBox(width: 6),
+            Tag(tr('Selected'), background: NX.blueTint, foreground: NX.blueTintText),
+          ],
         ]),
         const SizedBox(height: 10),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 6, children: [
-          Tag(tr('You'), background: NX.raised, foreground: NX.tertiaryText),
-          for (final (index, id) in chain.hops.indexed) ...[
+        if (chain.isGroup)
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final id in chain.hops)
+              Tag(state.store.node(id)?.displayName ?? tr('Deleted server'),
+                  background: NX.raised, foreground: NX.neutralTintText),
+          ])
+        else
+          Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 6, children: [
+            Tag(tr('You'), background: NX.raised, foreground: NX.tertiaryText),
+            for (final (index, id) in chain.hops.indexed) ...[
+              const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
+              Tag(state.store.node(id)?.displayName ?? tr('Deleted server'),
+                  background: index == chain.hops.length - 1 ? NX.blueTint : NX.raised,
+                  foreground: index == chain.hops.length - 1 ? NX.blueTintText : NX.neutralTintText),
+            ],
             const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
-            Tag(state.store.node(id)?.displayName ?? tr('Deleted server'),
-                background: index == chain.hops.length - 1 ? NX.blueTint : NX.raised,
-                foreground: index == chain.hops.length - 1 ? NX.blueTintText : NX.neutralTintText),
-          ],
-          const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
-          Tag(tr('Internet'), background: NX.raised, foreground: NX.tertiaryText),
-        ]),
+            Tag(tr('Internet'), background: NX.raised, foreground: NX.tertiaryText),
+          ]),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton(onPressed: () => state.selectAndConnect(target), child: Text(tr('Use'))),
@@ -110,7 +138,9 @@ class _ChainEditorState extends State<_ChainEditor> {
     final isNew = state.store.chain(chain.id) == null;
     return NxGlassDialog(
       maxWidth: 560,
-      title: Text(isNew ? tr('New chain') : tr('Edit chain'), style: NX.display(19)),
+      title: Text(
+          chain.isGroup ? (isNew ? tr('New group') : tr('Edit group')) : (isNew ? tr('New chain') : tr('Edit chain')),
+          style: NX.display(19)),
       content: SizedBox(
         width: 520,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -119,13 +149,39 @@ class _ChainEditorState extends State<_ChainEditor> {
             onChanged: (v) => chain.name = v.trim(),
             decoration: InputDecoration(labelText: tr('Name')),
           ),
+          if (chain.isGroup) ...[
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: Text(tr('Pick the server with'), style: const TextStyle(fontSize: 13, color: NX.secondaryText))),
+              NxDropdown<String>(
+                width: 200,
+                value: chain.strategy,
+                items: [for (final s in ProxyChain.strategies) (s, ProxyChain.strategyTitle(s))],
+                onChanged: (v) => setState(() => chain.strategy = v),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Text(
+              switch (chain.strategy) {
+                'leastPing' => tr('Uses the server with the lowest delay in the last check.'),
+                'leastLoad' => tr('Measures each server several times and uses the one with the steadiest delay.'),
+                'roundRobin' => tr('Uses the working servers one after another.'),
+                _ => tr('Uses any working server.'),
+              },
+              style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText),
+            ),
+          ],
           const SizedBox(height: 14),
-          SectionLabel(tr('Servers, in order')),
+          SectionLabel(chain.isGroup ? tr('Servers') : tr('Servers, in order')),
           const SizedBox(height: 8),
           if (chain.hops.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(tr('Add the entry server first, the exit server last.'), style: const TextStyle(color: NX.tertiaryText)),
+              child: Text(
+                  chain.isGroup
+                      ? tr('The first server is used until the first check finishes.')
+                      : tr('Add the entry server first, the exit server last.'),
+                  style: const TextStyle(color: NX.tertiaryText)),
             ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 320),
@@ -173,7 +229,10 @@ class _ChainEditorState extends State<_ChainEditor> {
           onPressed: chain.hops.length < 2
               ? null
               : () {
-                  if (chain.name.isEmpty) chain.name = tr('Chain {0}', [state.store.chains.length + 1]);
+                  if (chain.name.isEmpty) {
+                    final n = state.store.chains.where((c) => c.isGroup == chain.isGroup).length + 1;
+                    chain.name = chain.isGroup ? tr('Group {0}', [n]) : tr('Chain {0}', [n]);
+                  }
                   state.saveChain(chain);
                   Navigator.pop(context);
                 },

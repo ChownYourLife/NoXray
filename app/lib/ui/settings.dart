@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -34,6 +35,27 @@ class SettingsPage extends StatelessWidget {
           value: state.store.settings.autoReconnect,
           onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v),
         ),
+        if (NX.glass)
+          SettingSwitch(
+            title: tr('Plain look'),
+            subtitle: tr('No glass, blur or shaders. Use it if the window is blank, black or slow. If you can\'t reach this switch, start NoXray with --plain.'),
+            value: state.store.settings.plainLook,
+            onChanged: state.setPlainLook,
+          ),
+        if (Platform.isAndroid) ...[
+          SettingSwitch(
+            title: tr('Connect when the phone starts'),
+            subtitle: tr('Uses the server and settings of your last connection.'),
+            value: state.store.settings.startOnBoot,
+            onChanged: (v) => state.mutate((s) => s.settings.startOnBoot = v),
+          ),
+          SettingSwitch(
+            title: tr('Allow automation apps'),
+            subtitle: tr('Lets apps like Tasker connect and disconnect NoXray.'),
+            value: state.store.settings.allowAutomation,
+            onChanged: (v) => state.mutate((s) => s.settings.allowAutomation = v),
+          ),
+        ],
         if (isDesktop)
           SettingSwitch(
             title: tr('Open at login'),
@@ -276,8 +298,11 @@ class _TunSection extends StatelessWidget {
     final tun = state.store.settings.tun;
     return _Section(
       title: tr('TUN mode'),
-      note: tr(
-          "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper."),
+      note: Platform.isMacOS
+          ? tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper.")
+          : Platform.isWindows
+              ? tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Windows asks for administrator rights each time NoXray connects.")
+              : tr("Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Linux asks for your password (polkit) each time NoXray connects. With systemd-resolved, DNS goes through the TUN too."),
       children: [
         SettingRow(
           title: 'MTU',
@@ -288,7 +313,7 @@ class _TunSection extends StatelessWidget {
             onCommit: (v) => state.mutate((s) => s.settings.tun.mtu = (int.tryParse(v) ?? 1500).clamp(1280, 9000).toInt()),
           ),
         ),
-        SettingRow(
+        if (Platform.isMacOS) SettingRow(
           title: tr('Interface'),
           subtitle: tr('If this one is taken, NoXray uses the next free utunN.'),
           trailing: CommitField(
@@ -304,14 +329,16 @@ class _TunSection extends StatelessWidget {
         ),
         SettingRow(
           title: tr('DNS for server addresses'),
-          subtitle: tr("Plain DNS servers that look up your server addresses. Leave it empty to use the network's DNS."),
+          subtitle: Platform.isMacOS
+              ? tr("Plain DNS servers that look up your server addresses. Leave it empty to use the network's DNS.")
+              : tr('Plain DNS servers that look up your server addresses. Leave it empty to use 1.1.1.1 and 8.8.8.8.'),
           below: CommitField(
             value: tun.bootstrapDNS,
             hint: tr('e.g. 1.1.1.1, 8.8.8.8'),
             onCommit: (v) => state.mutate((s) => s.settings.tun.bootstrapDNS = v),
           ),
         ),
-        SettingRow(
+        if (Platform.isMacOS) SettingRow(
           title: tr('Protected Xray copy'),
           subtitle: switch ((state.tunCoreVersion, state.tunCoreOutdated)) {
             (null, _) => tr('Installed the first time TUN mode starts.'),
@@ -569,11 +596,47 @@ class _CoreSection extends StatelessWidget {
           title: tr('Geo files'),
           subtitle: tr('Country and category lists used by routing rules.'),
           trailing: OutlinedButton(onPressed: busy ? null : state.updateGeoFiles, child: Text(tr('Update'))),
-          below: NxDropdown<GeoSource>(
-            width: 320,
-            value: s.geoSource,
-            items: [for (final g in GeoSource.values) (g, tr(g.title))],
-            onChanged: (v) => state.mutate((x) => x.settings.geoSource = v),
+          below: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            NxDropdown<GeoSource>(
+              width: 320,
+              value: s.geoSource,
+              items: [for (final g in GeoSource.values) (g, tr(g.title))],
+              onChanged: (v) => state.mutate((x) => x.settings.geoSource = v),
+            ),
+            if (s.geoSource == GeoSource.custom) ...[
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: s.geoipURL,
+                onChanged: (v) => state.mutate((x) => x.settings.geoipURL = v.trim()),
+                decoration: InputDecoration(labelText: tr('geoip.dat address'), hintText: 'https://…/geoip.dat'),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                initialValue: s.geositeURL,
+                onChanged: (v) => state.mutate((x) => x.settings.geositeURL = v.trim()),
+                decoration: InputDecoration(labelText: tr('geosite.dat address'), hintText: 'https://…/geosite.dat'),
+              ),
+            ],
+          ]),
+        ),
+        SettingRow(
+          title: tr('Update geo files automatically'),
+          subtitle: tr('New files apply at the next connect.'),
+          trailing: NxDropdown<int>(
+            width: 140,
+            value: const [0, 1, 7, 30].contains(s.geoUpdateDays) ? s.geoUpdateDays : 7,
+            items: [(0, tr('Never')), (1, tr('Daily')), (7, tr('Weekly')), (30, tr('Monthly'))],
+            onChanged: (v) => state.mutate((x) => x.settings.geoUpdateDays = v),
+          ),
+        ),
+        SettingRow(
+          title: tr('Config template'),
+          subtitle: s.configTemplate.trim().isEmpty
+              ? tr('Your own JSON merged into every config: extra outbounds, rules, DNS or policy.')
+              : tr('On. Your JSON is merged into every config.'),
+          trailing: OutlinedButton(
+            onPressed: () => showNxDialog<void>(context: context, builder: (_) => const _TemplateEditor()),
+            child: Text(tr('Edit')),
           ),
         ),
         SettingRow(
@@ -600,4 +663,67 @@ class _CoreSection extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TemplateEditor extends StatefulWidget {
+  const _TemplateEditor();
+
+  @override
+  State<_TemplateEditor> createState() => _TemplateEditorState();
+}
+
+class _TemplateEditorState extends State<_TemplateEditor> {
+  late final _text = TextEditingController(text: AppScope.read(context).store.settings.configTemplate);
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final text = _text.text.trim();
+    if (text.isNotEmpty) {
+      try {
+        if (jsonDecode(text) is! Map) throw const FormatException('not an object');
+      } on FormatException catch (e) {
+        setState(() => _error = tr('Not a JSON object: {0}', [e.message]));
+        return;
+      }
+    }
+    AppScope.read(context).mutate((s) => s.settings.configTemplate = text);
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => NxGlassDialog(
+        maxWidth: 680,
+        title: Text(tr('Config template'), style: NX.display(19)),
+        content: SizedBox(
+          width: 640,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              tr('Its inbounds and outbounds are added after NoXray\'s, its routing rules go first, and every other key replaces or merges into the generated config. Leave it empty to turn it off.'),
+              style: const TextStyle(fontSize: 12.5, color: NX.secondaryText, height: 1.4),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _text,
+              minLines: 12,
+              maxLines: 20,
+              style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5),
+              decoration: InputDecoration(
+                hintText: '{\n  "outbounds": [{"tag": "tor", "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": 9050}]}}],\n  "routing": {"rules": [{"type": "field", "domain": ["domain:onion"], "outboundTag": "tor"}]}\n}',
+                errorText: _error,
+                errorMaxLines: 3,
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: _save, child: Text(tr('Save'))),
+        ],
+      );
 }

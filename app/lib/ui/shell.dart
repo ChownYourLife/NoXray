@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'chains.dart';
+import 'connections.dart';
 import 'dashboard.dart';
 import 'fox.dart';
 import 'liquid_glass.dart';
@@ -25,6 +26,7 @@ enum Section {
   subscriptions('Subscriptions', Icons.cloud_sync_outlined),
   chains('Chains', Icons.link_rounded),
   routing('Routing', Icons.alt_route_rounded),
+  connections('Connections', Icons.swap_vert_rounded),
   logs('Logs', Icons.receipt_long_outlined),
   settings('Settings', Icons.tune_rounded);
 
@@ -58,6 +60,7 @@ class _ShellState extends State<Shell> {
       Section.subscriptions => const SubscriptionsPage(),
       Section.chains => const ChainsPage(),
       Section.routing => const RoutingPage(),
+      Section.connections => const ConnectionsPage(),
       Section.logs => const LogsPage(),
       Section.settings => const SettingsPage(),
     };
@@ -86,8 +89,8 @@ class _ShellState extends State<Shell> {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final page = AnimatedSwitcher(
       duration: Duration(milliseconds: reduceMotion ? 150 : 240),
-      // Android: only the new page fades in. Fading both drew two whole pages offscreen each frame.
-      layoutBuilder: Platform.isAndroid ? (current, previous) => current! : AnimatedSwitcher.defaultLayoutBuilder,
+      // Android and Windows: only the new page fades in. Fading both drew two whole pages offscreen each frame.
+      layoutBuilder: NX.frugalGpu ? (current, previous) => current! : AnimatedSwitcher.defaultLayoutBuilder,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => FadeTransition(
@@ -181,10 +184,10 @@ class _ShellState extends State<Shell> {
           left: 14,
           right: 14,
           bottom: media.padding.bottom + 12,
-          // Android: the bar frosts a still copy of the window background, not the page scrolling
-          // under it. Reading back the screen for it took more than half of each frame.
+          // Android and Windows: the bar frosts a still copy of the window background, not the page
+          // scrolling under it. Reading back the screen for it took more than half of each frame.
           child: GlassStillBackdrop(
-            painter: Platform.isAndroid ? NxBackdrop.painter(context) : null,
+            painter: NX.frugalGpu ? NxBackdrop.painter(context) : null,
             child: GlassTabBar(
               items: [
                 for (final s in primary)

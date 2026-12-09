@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'custom_config.dart';
 import 'geo_index.dart';
 import 'models.dart';
@@ -59,8 +61,16 @@ class XrayConfigBuilder {
 
   final Map<String, Node> _nodes = {};
   final Map<String, ProxyChain> _chains = {};
+
+  /// Balancers for the groups built so far in this build, added to the routing by [_withBalancers].
+  final List<({String tag, List<String> members, String strategy})> _balancers = [];
   TunContext? _tun;
   bool _vpn = false;
+
+  /// Android: the folder for the Unix sockets that replace the local HTTP and metrics ports.
+  String? _socketDir;
+
+  static const metricsInboundTag = 'metrics-in';
 
   AppSettings get _settings => store.settings;
   RoutingSettings get _routing => store.routing;
@@ -79,10 +89,14 @@ class XrayConfigBuilder {
 
   /// The config used while connected. Pass [tun] while TUN mode is on. [vpn]: Android's VPN, whose
   /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
-  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false}) {
+  /// [socketDir] (with [vpn]): the local HTTP proxy and the metrics listen on Unix sockets there,
+  /// private to NoXray, so other apps can't find them by scanning 127.0.0.1's ports.
+  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false, String? socketDir}) {
     warnings.clear();
+    _balancers.clear();
     _tun = tun;
     _vpn = vpn;
+    _socketDir = vpn ? socketDir : null;
     try {
       final inbound = _settings.inbound;
       if (inbound.socksPort == inbound.httpPort) {
@@ -138,10 +152,13 @@ class XrayConfigBuilder {
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
       if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
 
-      return {
+      return _applyTemplate(_withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
-        if (metricsPort != null) 'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
+        if (_socketDir != null)
+          'metrics': {'tag': 'metrics'}
+        else if (metricsPort != null)
+          'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
         'policy': {
           'system': {
             'statsInboundUplink': true,
@@ -154,10 +171,11 @@ class XrayConfigBuilder {
         'inbounds': _inbounds(),
         'outbounds': outbounds,
         'routing': _routingObject(mode, ruleTags),
-      };
+      }));
     } finally {
       _tun = null;
       _vpn = false;
+      _socketDir = null;
     }
   }
 
@@ -166,6 +184,7 @@ class XrayConfigBuilder {
   /// mode is on, pass [tun] so the test connects around the TUN, not through it.
   ({Json config, Map<int, String> failures}) buildLatencyTest(List<(Target, int)> items, {TunContext? tun}) {
     warnings.clear();
+    _balancers.clear();
     _tun = tun;
     try {
       final inbounds = <Json>[];
@@ -208,7 +227,7 @@ class XrayConfigBuilder {
       root['inbounds'] = inbounds;
       root['outbounds'] = outbounds;
       root['routing'] = {'domainStrategy': 'AsIs', 'rules': rules};
-      return (config: root, failures: failures);
+      return (config: _withBalancers(root), failures: failures);
     } finally {
       _tun = null;
     }
@@ -226,6 +245,13 @@ class XrayConfigBuilder {
     if (chain == null) throw ConfigBuildError('The selected chain no longer exists.');
     if (chain.hops.isEmpty) throw ConfigBuildError('Chain “${chain.name}” has no servers.');
     final hops = chain.hops.map((id) => _nodes[id]).whereType<Node>().toList();
+    if (chain.isGroup) {
+      // Deleted members are left out; the group works while one remains.
+      if (hops.isEmpty) throw ConfigBuildError('Group “${chain.name}” has no servers left.');
+      final members = [for (var i = 0; i < hops.length; i++) '$tag.m$i'];
+      _balancers.add((tag: tag, members: members, strategy: chain.strategy));
+      return [for (var i = 0; i < hops.length; i++) ..._nodeOutbounds(hops[i], members[i], null, true, true)];
+    }
     if (hops.length != chain.hops.length) {
       throw ConfigBuildError('Chain “${chain.name}” uses a server that was deleted.');
     }
@@ -238,6 +264,85 @@ class XrayConfigBuilder {
       previousTag = hopTag;
     }
     return result;
+  }
+
+  /// Merges Settings › Core › Config template into [config]: its inbounds and outbounds come after
+  /// NoXray's (so the selected server stays the default), its routing rules come first, and
+  /// everything else merges key by key with the template winning (lists are replaced).
+  Json _applyTemplate(Json config) {
+    final text = _settings.configTemplate.trim();
+    if (text.isEmpty) return config;
+    final Object? template;
+    try {
+      template = jsonDecode(text);
+    } on FormatException catch (e) {
+      throw ConfigBuildError('The config template isn\'t valid JSON: ${e.message}.');
+    }
+    if (template is! Map) throw ConfigBuildError('The config template must be a JSON object.');
+    Json merge(Json base, Map<dynamic, dynamic> over) {
+      final result = Json.of(base);
+      over.forEach((key, value) {
+        final k = '$key';
+        final current = result[k];
+        result[k] = current is Map && value is Map ? merge(_obj(current), value) : value;
+      });
+      return result;
+    }
+
+    final over = Map<String, dynamic>.from(template);
+    List<dynamic> list(Object? v) => v is List ? v : const [];
+    final inbounds = [...list(config['inbounds']), ...list(over.remove('inbounds'))];
+    final outbounds = [...list(config['outbounds']), ...list(over.remove('outbounds'))];
+    final routingOver = _obj(over.remove('routing'));
+    final routing = _obj(config['routing']);
+    routing['rules'] = [...list(routingOver.remove('rules')), ...list(routing['rules'])];
+    if (routingOver['balancers'] is List) {
+      routing['balancers'] = [...list(routing['balancers']), ...list(routingOver.remove('balancers'))];
+    }
+    final result = merge(config, over)
+      ..['inbounds'] = inbounds
+      ..['outbounds'] = outbounds
+      ..['routing'] = merge(routing, routingOver);
+    return result;
+  }
+
+  /// Points routes at the groups' balancers instead of outbounds, and adds the health checks
+  /// that pick their servers: the burst observatory for leastLoad, the observatory for the rest.
+  Json _withBalancers(Json root) {
+    if (_balancers.isEmpty) return root;
+    final tags = {for (final b in _balancers) b.tag};
+    final routing = _obj(root['routing']);
+    routing['rules'] = [
+      for (final rule in (routing['rules'] as List).cast<Json>())
+        tags.contains(rule['outboundTag'])
+            ? ({...rule}
+              ..remove('outboundTag')
+              ..['balancerTag'] = rule['outboundTag'])
+            : rule,
+    ];
+    routing['balancers'] = [
+      for (final b in _balancers)
+        {
+          'tag': b.tag,
+          'selector': b.members,
+          'strategy': {'type': b.strategy},
+          'fallbackTag': b.members.first,
+        },
+    ];
+    root['routing'] = routing;
+    final url = _settings.latencyTestURL;
+    final burst = [for (final b in _balancers) if (b.strategy == 'leastLoad') ...b.members];
+    final plain = [for (final b in _balancers) if (b.strategy != 'leastLoad') ...b.members];
+    if (plain.isNotEmpty) {
+      root['observatory'] = {'subjectSelector': plain, 'probeURL': url, 'probeInterval': '1m', 'enableConcurrency': true};
+    }
+    if (burst.isNotEmpty) {
+      root['burstObservatory'] = {
+        'subjectSelector': burst,
+        'pingConfig': {'destination': url, 'interval': '1m', 'sampling': 3, 'timeout': '${_settings.latencyTimeout}s'},
+      };
+    }
+    return root;
   }
 
   List<Json> _nodeOutbounds(Node node, String tag, String? dialerProxy, bool isEntry, bool isExit) {
@@ -663,8 +768,9 @@ class XrayConfigBuilder {
       },
       {
         'tag': httpInboundTag,
-        'listen': listen,
-        'port': inbound.httpPort,
+        // Mode 0600 keeps the socket to NoXray's own user (its app sandbox on Android).
+        'listen': _socketDir == null ? listen : '$_socketDir/http.sock,0600',
+        'port': _socketDir == null ? inbound.httpPort : 0,
         'protocol': 'http',
         'settings': <String, dynamic>{
           if (_vpn) 'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
@@ -672,6 +778,16 @@ class XrayConfigBuilder {
         'sniffing': sniffing(),
       },
     ];
+    if (_socketDir != null) {
+      // Xray serves its metrics to connections routed to the "metrics" tag (see _routingObject).
+      result.add({
+        'tag': metricsInboundTag,
+        'listen': '$_socketDir/metrics.sock,0600',
+        'port': 0,
+        'protocol': 'dokodemo-door',
+        'settings': {'address': '127.0.0.1'},
+      });
+    }
     if (_vpn) {
       // Xray takes the VPN's file descriptor from XRAY_TUN_FD (set by android/xray/bridge.go). The
       // packets carry only IP addresses, so sniffing is always on, as below. The name is unused on
@@ -868,6 +984,12 @@ class XrayConfigBuilder {
     final rules = <Json>[];
     void add(Json rule) => rules.add({'type': 'field', ...rule});
 
+    if (_socketDir != null) {
+      add({
+        'inboundTag': [metricsInboundTag],
+        'outboundTag': 'metrics'
+      });
+    }
     if (_tun != null || _vpn) {
       // Every DNS query captured by the TUN (the system resolver points at 198.18.0.2, and apps
       // with their own resolvers use port 53 too) is answered by Xray's DNS.

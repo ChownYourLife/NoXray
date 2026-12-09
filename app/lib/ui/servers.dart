@@ -10,6 +10,7 @@ import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'chains.dart';
 import 'node_editor.dart';
+import 'import_menu.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -118,15 +119,17 @@ class _ServersPageState extends State<ServersPage> {
           store.chains.length == 1 ? tr('1 chain') : tr('{0} chains', [store.chains.length]),
         ].join(' · '),
         actions: [
-          _HeaderButton(
-            onPressed: state.importFromClipboard,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Import')),
-              if (shortcut != null) ...[
-                const SizedBox(width: 6),
-                Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
-              ],
-            ]),
+          Builder(
+            builder: (context) => _HeaderButton(
+              onPressed: () => showImportMenu(context, _rectOf(context)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(tr('Import')),
+                if (shortcut != null) ...[
+                  const SizedBox(width: 6),
+                  Text(shortcut, textDirection: TextDirection.ltr, style: const TextStyle(color: NX.tertiaryText)),
+                ],
+              ]),
+            ),
           ),
           _HeaderButton(onPressed: store.nodes.isEmpty || busy ? null : state.testAll, child: Text(tr('Test all'))),
         ],
@@ -232,11 +235,14 @@ class _Chips extends StatelessWidget {
 /// A rounded card: a header, then rows separated by hairlines. A sliver: only the rows on screen are
 /// built, so a 1000-server subscription costs no more to show or update than a short one.
 class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.header, required this.count, required this.row, this.empty});
+  const _GroupCard({required this.header, required this.count, required this.row, this.empty, this.onReorder});
   final Widget header;
   final int count;
   final IndexedWidgetBuilder row;
   final String? empty;
+
+  /// Rows can be dragged into a new order (press and hold, then drag) when set.
+  final ReorderCallback? onReorder;
 
   @override
   Widget build(BuildContext context) {
@@ -256,10 +262,22 @@ class _GroupCard extends StatelessWidget {
             padding: decoration.padding,
             sliver: SliverMainAxisGroup(slivers: [
               SliverToBoxAdapter(child: header),
-              SliverList.builder(
-                itemCount: count,
-                itemBuilder: (context, i) => DecoratedBox(decoration: divider, child: row(context, i)),
-              ),
+              if (onReorder case final onReorder?)
+                SliverReorderableList(
+                  itemCount: count,
+                  onReorder: onReorder,
+                  proxyDecorator: (child, _, __) => Material(color: Colors.transparent, child: child),
+                  itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
+                    key: ValueKey(i),
+                    index: i,
+                    child: DecoratedBox(decoration: divider, child: row(context, i)),
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: count,
+                  itemBuilder: (context, i) => DecoratedBox(decoration: divider, child: row(context, i)),
+                ),
               if (count == 0 && empty != null)
                 SliverToBoxAdapter(
                   child: Container(
@@ -407,6 +425,8 @@ class _SubscriptionGroup extends StatelessWidget {
       ),
       count: nodes.length,
       row: (context, i) => NodeRow(node: nodes[i]),
+      // Not while a search hides some of them.
+      onReorder: nodes.length == state.nodesIn(sub.id).length ? (a, b) => state.moveNode(sub.id, a, b) : null,
       empty: failed ? sub.lastError : tr('No servers yet. Press Update.'),
     );
   }
@@ -442,6 +462,7 @@ class _ManualGroup extends StatelessWidget {
       ),
       count: nodes.length,
       row: (context, i) => NodeRow(node: nodes[i]),
+      onReorder: nodes.length == count ? (a, b) => state.moveNode(null, a, b) : null,
       empty: tr('Servers you add by hand or import from a link appear here.'),
     );
   }
@@ -460,7 +481,7 @@ class _ChainGroup extends StatelessWidget {
     return _GroupCard(
       header: _GroupHeader(
         title: tr('Chains'),
-        meta: tr('Several servers in a row · {0}', [state.store.chains.length]),
+        meta: tr('Chains and groups · {0}', [state.store.chains.length]),
         buttons: [
           IconButton(
             tooltip: tr('Test delay'),
@@ -468,6 +489,12 @@ class _ChainGroup extends StatelessWidget {
                 chains.isEmpty || busy ? null : () => state.testLatency(chains.map((c) => Target.chain(c.id)).toList()),
             icon: const Icon(Icons.speed_rounded, size: 18),
           ),
+          const SizedBox(width: 6),
+          _groupAction(
+              tr('New group'),
+              state.store.nodes.length < 2
+                  ? null
+                  : () => showChainEditor(context, ProxyChain()..strategy = ProxyChain.strategies.first)),
           const SizedBox(width: 6),
           _groupAction(
               tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
@@ -595,8 +622,10 @@ class ChainRow extends StatelessWidget {
         NxMenuAction(
             value: () => showChainEditor(context, chain.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),
       ],
-      leading: const SizedBox(width: 28, child: Icon(Icons.link_rounded, size: 16, color: NX.secondaryText)),
-      title: chain.name.isEmpty ? tr('Chain') : chain.name,
+      leading: SizedBox(
+          width: 28,
+          child: Icon(chain.isGroup ? Icons.alt_route_rounded : Icons.link_rounded, size: 16, color: NX.secondaryText)),
+      title: chain.title,
       detail: state.detailOf(target),
       tags: [if (selected) const _InUse()],
       latency: LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
@@ -766,3 +795,8 @@ Future<void> _showQr(BuildContext context, String name, String link) => showNxDi
         ],
       ),
     );
+
+Rect _rectOf(BuildContext context) {
+  final box = context.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero) & box.size;
+}

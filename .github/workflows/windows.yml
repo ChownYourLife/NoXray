@@ -6,6 +6,10 @@ name: Windows build
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sign:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -18,7 +22,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Signing waits for someone to approve each request in SignPath.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -41,6 +46,30 @@ jobs:
         working-directory: app
         run: powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Arch x64
 
+      # Releases are signed through SignPath Foundation (see "Code signing policy" in README.md).
+      # Only noxray.exe is ours to sign: the Xray core in core\ is built from someone else's source.
+      - name: Upload noxray.exe for signing
+        if: inputs.sign
+        id: unsigned-exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: noxray-exe-unsigned
+          path: app/build/windows/x64/runner/Release/noxray.exe
+          if-no-files-found: error
+
+      - name: Sign noxray.exe
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: noxray
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: app/build/windows/x64/runner/Release
+
       - uses: actions/upload-artifact@v4
         with:
           name: NoXray-windows-x64
@@ -55,6 +84,28 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
           & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\build\windows\x64\runner\Release" windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Upload the installer for signing
+        if: inputs.sign
+        id: unsigned-installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: app/build/installer/NoXray-windows-x64-setup.exe
+          if-no-files-found: error
+
+      - name: Sign the installer
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: noxray
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: app/build/installer
 
       - uses: actions/upload-artifact@v4
         with:

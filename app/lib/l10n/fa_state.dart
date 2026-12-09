@@ -165,4 +165,10 @@ const faState = <String, String>{
   'NoXray is up to date.': 'NoXray به‌روز است.',
   "Couldn't check for updates: {0}": 'بررسی به‌روزرسانی انجام نشد: {0}',
   'Downloading NoXray {0}…': 'در حال دانلود NoXray {0}…',
+  'Connected, but nothing loads through {0}: {1}': 'وصل شد، اما از طریق {0} چیزی باز نمی‌شود: {1}',
+  'Removed server': 'سرور حذف‌شده',
+  'History': 'تاریخچه',
+  '{0} in 30 days': '{0} در ۳۰ روز',
+  'Last 14 days, through the proxy': '۱۴ روز گذشته، از طریق پروکسی',
+  'Clear history': 'پاک کردن تاریخچه',
 };
