@@ -74,6 +74,12 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "status" -> result.success(NoXrayVpnService.state)
+                "options" -> {
+                    val prefs = Controls.prefs(this).edit()
+                    (call.arguments as Map<*, *>).forEach { (key, value) -> prefs.putBoolean(key as String, value == true) }
+                    prefs.apply()
+                    result.success(null)
+                }
                 // Delay tests: Xray loads the config off the main thread.
                 "startTest" -> background({
                     Xray.missing ?: Xray.startTest(

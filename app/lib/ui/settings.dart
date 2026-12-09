@@ -34,6 +34,20 @@ class SettingsPage extends StatelessWidget {
           value: state.store.settings.autoReconnect,
           onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v),
         ),
+        if (Platform.isAndroid) ...[
+          SettingSwitch(
+            title: tr('Connect when the phone starts'),
+            subtitle: tr('Uses the server and settings of your last connection.'),
+            value: state.store.settings.startOnBoot,
+            onChanged: (v) => state.mutate((s) => s.settings.startOnBoot = v),
+          ),
+          SettingSwitch(
+            title: tr('Allow automation apps'),
+            subtitle: tr('Lets apps like Tasker connect and disconnect NoXray.'),
+            value: state.store.settings.allowAutomation,
+            onChanged: (v) => state.mutate((s) => s.settings.allowAutomation = v),
+          ),
+        ],
         if (isDesktop)
           SettingSwitch(
             title: tr('Open at login'),

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">NoXray</string>
+    <string name="state_connected">Connected</string>
+    <string name="state_connecting">Connecting…</string>
+    <string name="state_blocking">Blocked by kill switch</string>
+    <string name="state_disconnected">Not connected</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="widget_description">Connect or disconnect with one tap</string>
+    <string name="automation_off">Turn on “Allow automation apps” in NoXray’s settings first.</string>
+</resources>

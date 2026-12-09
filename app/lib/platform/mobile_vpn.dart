@@ -14,6 +14,8 @@ import 'package:flutter/services.dart';
 /// * `status` → 'disconnected' | 'connecting' | 'connected' | 'blocking'.
 /// * `startTest` {id, config: Xray JSON, assets} → String? (null, or why it failed): a delay-test
 ///   instance beside the VPN's. `stopTest` {id} ends it. Android only.
+/// * `options` {startOnBoot, allowAutomation, autoReconnect: bool}: settings the native side reads
+///   without Flutter (start on boot, automation intents, reconnect). Android only.
 /// * `apps` → [{package, label, system: bool}], `appIcon` {package} → PNG bytes or null,
 ///   `openVpnSettings`. Android only.
 /// * events: {state: same values or 'failed', message: String?}.
@@ -57,6 +59,8 @@ class MobileVpn {
 
   static Future<Uint8List?> appIcon(String package) =>
       _channel.invokeMethod<Uint8List>('appIcon', {'package': package});
+
+  static Future<void> options(Map<String, bool> options) => _channel.invokeMethod<void>('options', options);
 
   static Future<void> openVpnSettings() => _channel.invokeMethod<void>('openVpnSettings');
 
