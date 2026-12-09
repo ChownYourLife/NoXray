@@ -896,7 +896,8 @@ enum VpnAppMode {
 enum GeoSource {
   loyalsoldier('Loyalsoldier (global, enhanced)'),
   chocolate4u('Chocolate4U (optimized for Iran)'),
-  v2fly('v2fly (official)');
+  v2fly('v2fly (official)'),
+  custom('Custom URLs');
 
   const GeoSource(this.title);
   final String title;
@@ -925,6 +926,16 @@ class AppSettings {
 
   /// No glass, blur or shaders, for GPUs and drivers that draw a blank or black window.
   bool plainLook = false;
+
+  /// Geo files for [GeoSource.custom].
+  String geoipURL = '';
+  String geositeURL = '';
+
+  /// Download the geo files again once they are this many days old; 0 = only by hand.
+  int geoUpdateDays = 7;
+
+  /// JSON merged into the generated config (see XrayConfigBuilder.applyTemplate); empty = none.
+  String configTemplate = '';
   bool autoReconnect = true;
 
   /// Interface language: 'en' or 'fa' (Persian, right-to-left).
@@ -979,6 +990,10 @@ class AppSettings {
     ..vpnApps = jStrList(j, 'vpnApps')
     ..xrayPath = jStr(j, 'xrayPath')
     ..geoSource = GeoSource.parse(j['geoSource'])
+    ..geoipURL = jStr(j, 'geoipURL')
+    ..geositeURL = jStr(j, 'geositeURL')
+    ..geoUpdateDays = jInt(j, 'geoUpdateDays', 7)
+    ..configTemplate = jStr(j, 'configTemplate')
     ..includePrereleaseCores = jBool(j, 'includePrereleaseCores', false)
     ..legacyAllowInsecure = jBool(j, 'legacyAllowInsecure', false);
 
@@ -1003,6 +1018,10 @@ class AppSettings {
         'vpnApps': vpnApps,
         'xrayPath': xrayPath,
         'geoSource': geoSource.name,
+        'geoipURL': geoipURL,
+        'geositeURL': geositeURL,
+        'geoUpdateDays': geoUpdateDays,
+        'configTemplate': configTemplate,
         'includePrereleaseCores': includePrereleaseCores,
         'legacyAllowInsecure': legacyAllowInsecure,
       };

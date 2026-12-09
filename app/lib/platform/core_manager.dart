@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/models.dart';
 import '../core/util.dart';
+import '../l10n/l10n.dart';
 import 'system.dart';
 
 class CoreInfo {
@@ -112,7 +113,7 @@ class CoreManager {
   static bool get assetsPresent =>
       File(p.join(Paths.assetsDir, 'geoip.dat')).existsSync() && File(p.join(Paths.assetsDir, 'geosite.dat')).existsSync();
 
-  static List<(String, String)> geoUrls(GeoSource source) => switch (source) {
+  static List<(String, String)> geoUrls(AppSettings settings) => switch (settings.geoSource) {
         GeoSource.loyalsoldier => [
             ('geoip.dat', 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat'),
             ('geosite.dat', 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat'),
@@ -125,12 +126,26 @@ class CoreManager {
             ('geoip.dat', 'https://github.com/v2fly/geoip/releases/latest/download/geoip.dat'),
             ('geosite.dat', 'https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat'),
           ],
+        GeoSource.custom => [
+            ('geoip.dat', settings.geoipURL.trim()),
+            ('geosite.dat', settings.geositeURL.trim()),
+          ],
       };
 
-  static Future<void> updateGeoFiles(GeoSource source, {int? proxyPort, required void Function(String) log}) async {
-    for (final (file, url) in geoUrls(source)) {
-      log('Downloading $file from ${source.title}…');
-      final result = await httpGet(Uri.parse(url), proxyPort: proxyPort, timeout: const Duration(minutes: 3));
+  /// Age of the geo files on disk, or null when they're missing.
+  static Duration? geoFilesAge() {
+    final file = File(p.join(Paths.assetsDir, 'geosite.dat'));
+    return file.existsSync() ? DateTime.now().difference(file.lastModifiedSync()) : null;
+  }
+
+  static Future<void> updateGeoFiles(AppSettings settings, {int? proxyPort, required void Function(String) log}) async {
+    for (final (file, url) in geoUrls(settings)) {
+      final uri = Uri.tryParse(url);
+      if (uri == null || !uri.isScheme('http') && !uri.isScheme('https') || uri.host.isEmpty) {
+        throw NxError(tr('Enter an http(s) address for {0} in Settings › Core.', [file]));
+      }
+      log('Downloading $file from ${uri.host}…');
+      final result = await httpGet(uri, proxyPort: proxyPort, timeout: const Duration(minutes: 3));
       if (!result.ok) throw NxError('Couldn\'t download $file (HTTP ${result.status}).');
       if (result.body.length < 50000) throw NxError('$file looks incomplete (${result.body.length} bytes).');
       final target = p.join(Paths.assetsDir, file);

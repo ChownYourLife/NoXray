@@ -208,6 +208,29 @@ void main() {
       ('group in TUN', builder.buildMain(Target.chain(groups.first.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
+      (
+        'config template',
+        XrayConfigBuilder(AppStore()
+              ..nodes = nodes
+              ..settings.configTemplate = jsonEncode({
+                'outbounds': [
+                  {'tag': 'extra', 'protocol': 'freedom'}
+                ],
+                'routing': {
+                  'rules': [
+                    {
+                      'type': 'field',
+                      'domain': ['domain:example.net'],
+                      'outboundTag': 'extra'
+                    }
+                  ]
+                },
+                'dns': {
+                  'servers': ['1.1.1.1']
+                },
+              }))
+            .buildMain(first)
+      ),
       ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('latency test', latency.config),

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'custom_config.dart';
 import 'geo_index.dart';
 import 'models.dart';
@@ -150,7 +152,7 @@ class XrayConfigBuilder {
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
       if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
 
-      return _withBalancers({
+      return _applyTemplate(_withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
         if (_socketDir != null)
@@ -169,7 +171,7 @@ class XrayConfigBuilder {
         'inbounds': _inbounds(),
         'outbounds': outbounds,
         'routing': _routingObject(mode, ruleTags),
-      });
+      }));
     } finally {
       _tun = null;
       _vpn = false;
@@ -261,6 +263,46 @@ class XrayConfigBuilder {
       result.addAll(_nodeOutbounds(hops[index], hopTag, previousTag, index == 0, isExit));
       previousTag = hopTag;
     }
+    return result;
+  }
+
+  /// Merges Settings › Core › Config template into [config]: its inbounds and outbounds come after
+  /// NoXray's (so the selected server stays the default), its routing rules come first, and
+  /// everything else merges key by key with the template winning (lists are replaced).
+  Json _applyTemplate(Json config) {
+    final text = _settings.configTemplate.trim();
+    if (text.isEmpty) return config;
+    final Object? template;
+    try {
+      template = jsonDecode(text);
+    } on FormatException catch (e) {
+      throw ConfigBuildError('The config template isn\'t valid JSON: ${e.message}.');
+    }
+    if (template is! Map) throw ConfigBuildError('The config template must be a JSON object.');
+    Json merge(Json base, Map<dynamic, dynamic> over) {
+      final result = Json.of(base);
+      over.forEach((key, value) {
+        final k = '$key';
+        final current = result[k];
+        result[k] = current is Map && value is Map ? merge(_obj(current), value) : value;
+      });
+      return result;
+    }
+
+    final over = Map<String, dynamic>.from(template);
+    List<dynamic> list(Object? v) => v is List ? v : const [];
+    final inbounds = [...list(config['inbounds']), ...list(over.remove('inbounds'))];
+    final outbounds = [...list(config['outbounds']), ...list(over.remove('outbounds'))];
+    final routingOver = _obj(over.remove('routing'));
+    final routing = _obj(config['routing']);
+    routing['rules'] = [...list(routingOver.remove('rules')), ...list(routing['rules'])];
+    if (routingOver['balancers'] is List) {
+      routing['balancers'] = [...list(routing['balancers']), ...list(routingOver.remove('balancers'))];
+    }
+    final result = merge(config, over)
+      ..['inbounds'] = inbounds
+      ..['outbounds'] = outbounds
+      ..['routing'] = merge(routing, routingOver);
     return result;
   }
 

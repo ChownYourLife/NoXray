@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noxray/core/access_log.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/custom_config.dart';
 import 'package:noxray/core/models.dart';
@@ -114,6 +115,19 @@ void main() {
     test('one bad UTF-8 byte in a base64 list keeps the other servers', () {
       final bytes = [...utf8.encode('trojan://a@b.example:443#DE '), 0xF0, 0x9F, ...utf8.encode('\nvless://u@c.example:443#two\n')];
       expect(SubscriptionDecoder.decode(utf8.encode(base64.encode(bytes))).nodes.length, 2);
+    });
+  });
+
+  group('access log', () {
+    test('reads domains, IPv6, UDP and both arrow forms', () {
+      final a = ConnectionEntry.parse(
+          '2026/12/09 20:55:36.690355 from 127.0.0.1:53422 accepted tcp:www.example.com:443 [http-in -> proxy.m1]')!;
+      expect([a.network, a.host, a.port, a.inbound, a.outbound], ['tcp', 'www.example.com', 443, 'http-in', 'proxy.m1']);
+      final b = ConnectionEntry.parse('from 127.0.0.1:1 accepted udp:[2001:db8::1]:53 [tun-in >> direct]')!;
+      expect([b.network, b.host, b.port, b.outbound], ['udp', '2001:db8::1', 53, 'direct']);
+      final c = ConnectionEntry.parse('from 1.2.3.4:5 accepted tcp:10.0.0.1:80 [socks-in -> block] email: x')!;
+      expect([c.host, c.outbound], ['10.0.0.1', 'block']);
+      expect(ConnectionEntry.parse('[Warning] core: something else'), isNull);
     });
   });
 
@@ -270,6 +284,50 @@ void main() {
         'inboundTag': ['metrics-in'],
         'outboundTag': 'metrics'
       });
+    });
+
+    test('config template adds outbounds and rules, and overrides other settings', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final store = storeWith([a]);
+      store.settings.configTemplate = jsonEncode({
+        'dns': {
+          'servers': ['9.9.9.9']
+        },
+        'outbounds': [
+          {'tag': 'tor', 'protocol': 'socks'}
+        ],
+        'routing': {
+          'domainStrategy': 'IPOnDemand',
+          'rules': [
+            {
+              'type': 'field',
+              'domain': ['domain:onion'],
+              'outboundTag': 'tor'
+            }
+          ]
+        },
+        'policy': {
+          'levels': {
+            '0': {'handshake': 2}
+          }
+        },
+      });
+      final config = XrayConfigBuilder(store).buildMain(Target.node(a.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outbounds.first['tag'], 'proxy');
+      expect(outbounds.last['tag'], 'tor');
+      expect(at(config, ['routing', 'rules', 0, 'outboundTag']), 'tor');
+      expect(at(config, ['routing', 'domainStrategy']), 'IPOnDemand');
+      expect(at(config, ['dns', 'servers']), ['9.9.9.9']);
+      // Maps merge: the generated stats switches stay beside the template's levels.
+      expect(at(config, ['policy', 'system', 'statsOutboundUplink']), true);
+      expect(at(config, ['policy', 'levels', '0', 'handshake']), 2);
+    });
+
+    test('a broken config template stops the build with a clear error', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final store = storeWith([a])..settings.configTemplate = '{"dns": ';
+      expect(() => XrayConfigBuilder(store).buildMain(Target.node(a.id)), throwsA(isA<ConfigBuildError>()));
     });
 
     test('Hysteria2 port hopping comes before salamander', () {

@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 import '../l10n/l10n.dart';
 import '../state/app_state.dart';
 import 'chains.dart';
+import 'connections.dart';
 import 'dashboard.dart';
 import 'fox.dart';
 import 'liquid_glass.dart';
@@ -25,6 +26,7 @@ enum Section {
   subscriptions('Subscriptions', Icons.cloud_sync_outlined),
   chains('Chains', Icons.link_rounded),
   routing('Routing', Icons.alt_route_rounded),
+  connections('Connections', Icons.swap_vert_rounded),
   logs('Logs', Icons.receipt_long_outlined),
   settings('Settings', Icons.tune_rounded);
 
@@ -58,6 +60,7 @@ class _ShellState extends State<Shell> {
       Section.subscriptions => const SubscriptionsPage(),
       Section.chains => const ChainsPage(),
       Section.routing => const RoutingPage(),
+      Section.connections => const ConnectionsPage(),
       Section.logs => const LogsPage(),
       Section.settings => const SettingsPage(),
     };

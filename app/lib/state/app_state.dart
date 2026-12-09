@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/access_log.dart';
 import '../core/app_link.dart';
 import '../core/config_builder.dart';
 import '../core/custom_config.dart';
@@ -110,7 +111,15 @@ class AppState extends ChangeNotifier {
   bool _tunChecking = false;
 
   AppState() {
-    _core.onLine = (line) => logs.add(line);
+    _core.onLine = (line) {
+      final connection = ConnectionEntry.parse(line);
+      if (connection != null) {
+        _recordConnection(connection);
+        // The access log is always on (desktop) to feed Connections; Logs shows it only when asked.
+        if (!store.settings.inbound.accessLog) return;
+      }
+      logs.add(line);
+    };
     _core.onExit = (code, requested) => _coreDidExit(code, requested);
   }
 
@@ -553,6 +562,7 @@ class AppState extends ChangeNotifier {
   String _buildConfig(Target target) {
     final builder = XrayConfigBuilder(store, assets: _assets());
     final config = builder.buildMain(target, metricsPort: _metricsPort, tun: _tunContext);
+    (config['log'] as Map)['access'] = '';
     warnings = List.of(builder.warnings);
     for (final warning in builder.warnings) {
       logs.add('⚠️ $warning', LogLevel.warning);
@@ -1129,6 +1139,91 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // MARK: Connections (desktop, from Xray's access log)
+
+  /// The latest connections, oldest first.
+  final connections = <ConnectionEntry>[];
+
+  /// Bumped (at most twice a second) when [connections] changes; the Connections page listens.
+  final connectionsVersion = ValueNotifier<int>(0);
+  Timer? _connectionsTimer;
+
+  void _recordConnection(ConnectionEntry entry) {
+    connections.add(entry);
+    if (connections.length > 500) connections.removeRange(0, connections.length - 500);
+    _connectionsTimer ??= Timer(const Duration(milliseconds: 500), () {
+      _connectionsTimer = null;
+      connectionsVersion.value++;
+    });
+  }
+
+  void clearConnections() {
+    connections.clear();
+    connectionsVersion.value++;
+  }
+
+  /// What a connection's outbound tag means, in words: a group member's tag (proxy.m1) names the
+  /// server the group picked.
+  String routeOf(String tag) {
+    if (tag == XrayConfigBuilder.directTag) return tr('Direct');
+    if (tag == XrayConfigBuilder.blockTag) return tr('Blocked');
+    final member = RegExp(r'^(.+)\.m(\d+)$').firstMatch(tag);
+    if (member != null) {
+      final running = member[1] == XrayConfigBuilder.proxyTag ? _runningTarget : null;
+      final group = running == null ? null : store.chain(running.id);
+      final index = int.parse(member[2]!);
+      if (group != null && index < group.hops.length) {
+        return store.node(group.hops[index])?.displayName ?? tr('Proxy');
+      }
+      return tr('Proxy');
+    }
+    return tag == XrayConfigBuilder.proxyTag ? tr('Proxy') : tr('Rule');
+  }
+
+  static const quickRuleIds = {
+    RuleOutboundKind.direct: 'quick-direct',
+    RuleOutboundKind.proxy: 'quick-proxy',
+    RuleOutboundKind.block: 'quick-block',
+  };
+
+  /// Sends [host] (and its subdomains) direct, through the proxy or nowhere from now on: one rule
+  /// per choice, kept at the top of Routing. A host sits in one quick rule at a time.
+  void addQuickRule(String host, RuleOutbound outbound) {
+    final id = quickRuleIds[outbound.kind]!;
+    final isIp = InternetAddress.tryParse(host) != null;
+    final matcher = isIp ? host : 'domain:$host';
+    mutate((s) {
+      for (final rule in s.routing.rules.where((r) => quickRuleIds.containsValue(r.id))) {
+        rule.domains.remove(matcher);
+        rule.ips.remove(matcher);
+      }
+      var rule = s.routing.rules.where((r) => r.id == id).firstOrNull;
+      if (rule == null) {
+        rule = RoutingRule()
+          ..id = id
+          ..name = switch (outbound.kind) {
+            RuleOutboundKind.direct => tr('Quick: direct'),
+            RuleOutboundKind.block => tr('Quick: block'),
+            _ => tr('Quick: through the proxy'),
+          }
+          ..outbound = outbound;
+        s.routing.rules.insert(0, rule);
+      }
+      rule.enabled = true;
+      (isIp ? rule.ips : rule.domains).add(matcher);
+      // An emptied quick rule would match everything it has left: nothing, so drop it.
+      s.routing.rules.removeWhere(
+          (r) => quickRuleIds.containsValue(r.id) && r.domains.isEmpty && r.ips.isEmpty);
+    });
+    show(
+        switch (outbound.kind) {
+          RuleOutboundKind.direct => tr('{0} now goes direct.', [host]),
+          RuleOutboundKind.block => tr('{0} is now blocked.', [host]),
+          _ => tr('{0} now goes through the proxy.', [host]),
+        },
+        error: false);
+  }
+
   /// True while the plain look is on: from Settings, or forced by `--plain` / NOXRAY_PLAIN=1 at launch.
   final plainLook = ValueNotifier<bool>(false);
   bool plainLookForced = false;
@@ -1503,7 +1598,11 @@ class AppState extends ChangeNotifier {
     _autoUpdateTimer?.cancel();
     _autoUpdateTimer = Timer(const Duration(seconds: 8), () async {
       await _refreshDueSubscriptions();
-      _autoUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) => _refreshDueSubscriptions());
+      await _updateGeoFilesIfDue();
+      _autoUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) async {
+        await _refreshDueSubscriptions();
+        await _updateGeoFilesIfDue();
+      });
     });
   }
 
@@ -1831,10 +1930,25 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Settings › Core › Update geo files: downloads them again once they're older than that.
+  /// The new files apply at the next connect, so a running connection isn't cut.
+  Future<void> _updateGeoFilesIfDue() async {
+    final days = store.settings.geoUpdateDays;
+    final age = CoreManager.geoFilesAge();
+    if (days <= 0 || activity != null || (age != null && age < Duration(days: days))) return;
+    try {
+      await CoreManager.updateGeoFiles(store.settings, proxyPort: _downloadProxyPort, log: logs.add);
+      _assetIndex = null;
+      if (isConnected) logs.add('The new geo files apply at the next connect.');
+    } on Object catch (e) {
+      logs.add('Automatic geo update failed: ${_message(e)}', LogLevel.warning);
+    }
+  }
+
   Future<void> updateGeoFiles() => _withActivity(tr('Updating geo files…'), () async {
         final port = isConnected && isDesktop ? store.settings.inbound.httpPort : null;
         try {
-          await CoreManager.updateGeoFiles(store.settings.geoSource, proxyPort: port, log: logs.add);
+          await CoreManager.updateGeoFiles(store.settings, proxyPort: port, log: logs.add);
           _assetIndex = null;
           show(tr('Geo files updated.'), error: false);
           restartIfConnected();
