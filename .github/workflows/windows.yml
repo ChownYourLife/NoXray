@@ -6,6 +6,10 @@ name: Windows build
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      sign:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -18,9 +22,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      SIGN: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
+    # Signing waits for someone to approve each request in SignPath.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -43,20 +46,29 @@ jobs:
         working-directory: app
         run: powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Arch x64
 
-      # Azure Artifact Signing. Without the AZURE_* secrets the executables and the installer stay unsigned.
-      - name: Sign the executables
-        if: env.SIGN == 'true'
-        uses: azure/artifact-signing-action@v2
+      # Releases are signed through SignPath Foundation (see "Code signing policy" in README.md).
+      # Only noxray.exe is ours to sign: the Xray core in core\ is built from someone else's source.
+      - name: Upload noxray.exe for signing
+        if: inputs.sign
+        id: unsigned-exe
+        uses: actions/upload-artifact@v4
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
-          files-folder: ${{ github.workspace }}\app\build\windows\x64\runner\Release
-          files-folder-filter: exe
-          files-folder-recurse: true
+          name: noxray-exe-unsigned
+          path: app/build/windows/x64/runner/Release/noxray.exe
+          if-no-files-found: error
+
+      - name: Sign noxray.exe
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: noxray
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: app/build/windows/x64/runner/Release
 
       - uses: actions/upload-artifact@v4
         with:
@@ -73,17 +85,27 @@ jobs:
           & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\build\windows\x64\runner\Release" windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      - name: Sign the installer
-        if: env.SIGN == 'true'
-        uses: azure/artifact-signing-action@v2
+      - name: Upload the installer for signing
+        if: inputs.sign
+        id: unsigned-installer
+        uses: actions/upload-artifact@v4
         with:
-          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
-          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ secrets.AZURE_CERT_PROFILE }}
-          files: ${{ github.workspace }}\app\build\installer\NoXray-windows-x64-setup.exe
+          name: installer-unsigned
+          path: app/build/installer/NoXray-windows-x64-setup.exe
+          if-no-files-found: error
+
+      - name: Sign the installer
+        if: inputs.sign
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: noxray
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: app/build/installer
 
       - uses: actions/upload-artifact@v4
         with:

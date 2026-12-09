@@ -96,9 +96,9 @@ out of the VPN, so the core's own connections go straight to the network.
 ## Release secrets
 
 `.github/workflows/release.yml` builds every platform when you push a `v*` tag. Set these in the
-repository's Actions secrets. Apart from the Android keystore, each one is optional: without it
-that step is skipped and the build comes out as before (ad hoc signed on macOS, unsigned on
-Windows).
+repository's Actions secrets (one is a variable). Apart from the Android keystore, each one is
+optional: without it that step is skipped and the build comes out as before (ad hoc signed on
+macOS, unsigned on Windows).
 
 | Secret | Used for |
 | --- | --- |
@@ -106,8 +106,7 @@ Windows).
 | `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD` | A Developer ID Application certificate with its private key, exported as .p12 and base64 encoded, and its password. |
 | `MACOS_SIGN_IDENTITY` | The certificate's name, for example `Developer ID Application: Name (TEAMID)`. Passed to `tool/build_macos.sh` as `NOXRAY_SIGN_IDENTITY`. |
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, its team ID and an app-specific password for it. Needs the certificate above. |
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | An Azure app registration with the Artifact Signing Certificate Profile Signer role on the certificate profile: its tenant ID, client ID and a client secret. |
-| `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE` | The Azure Artifact Signing account's region endpoint (for example `https://eus.codesigning.azure.net/`), the account name and the certificate profile name. Set all six or none: once the client secret is there, the build signs every .exe and the installer and fails if the others are missing. |
+| `SIGNPATH_API_TOKEN` (secret), `SIGNPATH_ORGANIZATION_ID` (a repository variable, not a secret) | Windows signing through SignPath Foundation. Once the variable is set, a release sends `noxray.exe`, then the installer, to SignPath and waits up to two hours for each request to be approved. The SignPath project must be `noxray`, with a signing policy `release-signing` and artifact configurations `exe` and `installer`; otherwise change the slugs in `.github/workflows/windows.yml`. |
 | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | An armored private key (and its passphrase, if it has one) that signs `SHA256SUMS.txt` as `SHA256SUMS.txt.asc`. |
 
 Every release also gets `SHA256SUMS.txt` with the SHA-256 of each file. To check a download:

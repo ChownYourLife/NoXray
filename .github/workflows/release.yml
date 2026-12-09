@@ -23,6 +23,8 @@ jobs:
   windows:
     needs: version
     uses: ./.github/workflows/windows.yml
+    with:
+      sign: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
     secrets: inherit
 
   linux:
@@ -133,5 +135,5 @@ jobs:
             gpg --batch --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --armor --detach-sign SHA256SUMS.txt
           fi
           # Re-running for a tag that already has a release replaces its files.
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes * ||
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --notes "[Code signing policy](https://github.com/$GITHUB_REPOSITORY#-code-signing-policy) · [How to check a download](https://github.com/$GITHUB_REPOSITORY#-check-a-download)" * ||
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber *

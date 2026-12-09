@@ -65,6 +65,14 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 
 If you don't have a subscription yet, our bot [@NodelayVpNBot](https://t.me/NodelayVpNBot) can set you up.
 
+**First launch on macOS:** NoXray isn't notarized by Apple, so the first time macOS says it can't
+check the app and won't open it. Open System Settings → Privacy & Security, scroll down and click
+**Open Anyway** next to NoXray. You only do this once. You can also clear the warning in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/NoXray.app
+```
+
 ## 🔏 Check a download
 
 If you got NoXray from somewhere other than this page, check it before you run it. Every release has
@@ -99,6 +107,39 @@ bash tool/build_macos.sh --install
 ```
 
 This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and installs the app in `/Applications`. Building for Windows or Linux, and how the core build works, is covered in [app/README.md](app/README.md).
+
+## 📜 Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [ChownYourLife](https://github.com/ChownYourLife)
+- Approvers: [ChownYourLife](https://github.com/ChownYourLife)
+
+On Windows, `noxray.exe` and the installer are signed. The Xray core in the `core` folder
+(`xray.exe`, `wxray.exe`) is built from [NoDelay's Xray fork](https://github.com/T3ST3ST3R0N/Xray-core)
+and isn't signed. Every release also has GPG-signed checksums: see
+[Check a download](#-check-a-download).
+
+### Privacy
+
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it. In practice it connects only to:
+
+- the servers and subscription addresses you add;
+- GitHub, on Windows at startup, to see whether a newer NoXray release exists;
+- GitHub, once a week by default, to update the geo files (you can change their addresses or turn
+  the updates off in Settings);
+- `https://www.gstatic.com/generate_204`, through your server, right after you connect, to check
+  that traffic loads;
+- bash.ws, stat.ripe.net, check.torproject.org and proxycheck.io, only when you run the leak test.
+
+None of these get anything about you beyond what any web request carries, such as your IP address.
+
+## 📄 License
+
+NoXray is under the [MIT License](LICENSE). The Xray core it ships is under the Mozilla Public
+License 2.0 (its `LICENSE` file is next to it), and Wintun is under its own license.
 
 <div align="center">
 
