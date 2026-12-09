@@ -97,7 +97,10 @@ class _StatusStrip extends StatelessWidget {
             ? (tr('Kill switch on'), NX.blueText)
             : (tr('Kill switch off'), NX.secondaryText);
     return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      if (state.supportsSystemProxy) part(Icons.apps_rounded, apps, state.tunRunning ? NX.blueText : NX.secondaryText),
+      if (state.supportsSystemProxy)
+        part(Icons.apps_rounded, apps, state.tunRunning ? NX.blueText : NX.secondaryText)
+      else if (state.usesVpn)
+        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title), NX.secondaryText),
       part(Icons.alt_route_rounded, route, NX.secondaryText),
       if (state.supportsKillSwitch) part(Icons.shield_outlined, guard, guardColor),
       TextButton.icon(
@@ -118,7 +121,14 @@ class _DetailsCard extends StatelessWidget {
     final state = AppScope.of(context);
     final detail = state.detailOf(state.activeTarget);
     final blocks = [
-      if (state.supportsSystemProxy) const _CaptureBlock(),
+      if (state.supportsSystemProxy)
+        const _CaptureBlock()
+      else if (state.usesVpn)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SectionLabel(tr('Which apps go through NoXray')),
+          const SizedBox(height: 6),
+          Text(state.captureSummary, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
+        ]),
       const _RoutingBlock(),
       const _KillSwitchBlock(),
     ];
