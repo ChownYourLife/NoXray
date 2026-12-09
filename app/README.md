@@ -93,6 +93,26 @@ in `build/core/android/`. Gradle packs all of it into the APK. The app runs Xray
 process and hands it the VPN's file descriptor through Xray's tun inbound. NoXray itself is left
 out of the VPN, so the core's own connections go straight to the network.
 
+## Release secrets
+
+`.github/workflows/release.yml` builds every platform when you push a `v*` tag. Set these in the
+repository's Actions secrets. Apart from the Android keystore, each one is optional: without it
+that step is skipped and the build comes out as before (ad hoc signed on macOS, unsigned on
+Windows).
+
+| Secret | Used for |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` | The APK's release key (a PKCS#12 keystore, base64). A release fails without it. |
+| `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD` | A Developer ID Application certificate with its private key, exported as .p12 and base64 encoded, and its password. |
+| `MACOS_SIGN_IDENTITY` | The certificate's name, for example `Developer ID Application: Name (TEAMID)`. Passed to `tool/build_macos.sh` as `NOXRAY_SIGN_IDENTITY`. |
+| `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Notarization: the Apple ID, its team ID and an app-specific password for it. Needs the certificate above. |
+| `WINDOWS_CERT_PFX`, `WINDOWS_CERT_PASSWORD` | A code signing certificate as .pfx, base64 encoded, and its password. Signs every .exe and the installer. |
+| `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | An armored private key (and its passphrase, if it has one) that signs `SHA256SUMS.txt` as `SHA256SUMS.txt.asc`. |
+
+Every release also gets `SHA256SUMS.txt` with the SHA-256 of each file. To check a download:
+`sha256sum -c --ignore-missing SHA256SUMS.txt`, and with the public key imported,
+`gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`.
+
 ## NoDelay's Xray core
 
 The core is the NoDelay fork of Xray-core, the fork the NoDelay servers run
@@ -121,7 +141,10 @@ Linux. Settings › Xray core shows the version line, with the commit, of the co
   the app. `flutter test test/core_config_test.dart` then runs every kind of config NoXray writes
   through the new core (`xray run -test`) and fails on any it refuses. On macOS, TUN mode notices
   that its protected copy of the core is a different build and replaces it the next time it
-  starts (one administrator prompt).
+  starts (one administrator prompt). Every Monday `.github/workflows/core-update.yml` checks the
+  head of the fork's `dev` branch. If it moved, the workflow builds it for Linux, runs that test
+  and opens a pull request with the new pin, as a draft if the test fails. It needs "Allow GitHub Actions to create and approve pull
+  requests" turned on in the repository's Actions settings.
 - **Work on the core itself:** `XRAY_SRC=/path/to/your/Xray-core bash tool/build_core.sh` builds
   your checkout as it is (the version line then shows its commit, with `-dirty` for uncommitted
   changes). Debug builds of the app (`flutter run`) also take `NOXRAY_CORE=/path/to/xray`; release

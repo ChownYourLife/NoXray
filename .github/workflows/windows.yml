@@ -41,6 +41,22 @@ jobs:
         working-directory: app
         run: powershell -ExecutionPolicy Bypass -File tool\build_windows.ps1 -Arch x64
 
+      # Without the WINDOWS_CERT_PFX secret the executables and the installer stay unsigned.
+      - name: Sign the executables
+        working-directory: app
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX) { exit 0 }
+          $pfx = "$env:RUNNER_TEMP\cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $signtool = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          "SIGNTOOL=$signtool" >> $env:GITHUB_ENV
+          "PFX=$pfx" >> $env:GITHUB_ENV
+          & $signtool sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 (Get-ChildItem -Recurse build\windows\x64\runner\Release -Filter *.exe).FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: NoXray-windows-x64
@@ -54,6 +70,15 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit 1 } }
           & $iscc /Q "/DAppVersion=$version" "/DSourceDir=$PWD\build\windows\x64\runner\Release" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Sign the installer
+        working-directory: app
+        env:
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:PFX) { exit 0 }
+          & $env:SIGNTOOL sign /f $env:PFX /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 build\installer\NoXray-windows-x64-setup.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4

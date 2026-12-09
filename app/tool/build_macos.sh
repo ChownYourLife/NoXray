@@ -3,7 +3,7 @@
 # (kill switch, TUN) inside it. Usage: bash tool/build_macos.sh [--install]
 #   --install  replaces /Applications/NoXray.app and opens it.
 # Needs Flutter, Xcode and Go (brew install go): the core is compiled from source, see
-# tool/build_core.sh and tool/xray_core.env.
+# tool/build_core.sh and tool/xray_core.env. Set NOXRAY_SIGN_IDENTITY to sign with a Developer ID.
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_DIR="$(cd "$APP_DIR/.." && pwd)"
@@ -40,10 +40,15 @@ chmod 755 "$APP/Contents/Resources/core/xray"
 cp "$HELPER" "$APP/Contents/Resources/NoXrayHelper"
 chmod 755 "$APP/Contents/Resources/NoXrayHelper"
 
-echo "› Signing (ad hoc)…"
-codesign --force --sign - "$APP/Contents/Resources/core/xray"
-codesign --force --sign - "$APP/Contents/Resources/NoXrayHelper"
-codesign --force --deep --sign - "$APP"
+# NOXRAY_SIGN_IDENTITY: a Developer ID identity in the keychain. Without it the app is signed ad hoc.
+IDENTITY="${NOXRAY_SIGN_IDENTITY:--}"
+SIGN=(codesign --force --sign "$IDENTITY")
+# Notarization wants the hardened runtime and a secure timestamp on every binary.
+[[ "$IDENTITY" == - ]] || SIGN+=(--options runtime --timestamp)
+echo "› Signing ($IDENTITY)…"
+"${SIGN[@]}" "$APP/Contents/Resources/core/xray"
+"${SIGN[@]}" "$APP/Contents/Resources/NoXrayHelper"
+"${SIGN[@]}" --deep --entitlements "$APP_DIR/macos/Runner/Release.entitlements" "$APP"
 
 echo "Built: $APP"
 echo "Core:  $("$APP/Contents/Resources/core/xray" version | head -1)"
