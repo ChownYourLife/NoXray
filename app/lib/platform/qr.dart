@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:zxing2/qrcode.dart';
-import 'package:zxing2/zxing2.dart';
 
 import '../core/util.dart';
 import '../l10n/l10n.dart';
