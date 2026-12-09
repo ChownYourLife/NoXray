@@ -303,8 +303,12 @@ class AppState extends ChangeNotifier {
         _set(ConnStatus.connected);
       }
     }
-    final first = store.nodes.firstOrNull;
-    if (store.selected == null && first != null) store.selected = Target.node(first.id);
+    final first = store.nodes.where((n) => !SubscriptionDecoder.isNotice(n)).firstOrNull ?? store.nodes.firstOrNull;
+    final selected = store.selected;
+    // A provider notice (data used, days left) left selected by an older version: never a server to use.
+    final selectedNode = selected != null && selected.isNode ? store.node(selected.id) : null;
+    final onNotice = !isOn && selectedNode != null && SubscriptionDecoder.isNotice(selectedNode);
+    if ((store.selected == null || onNotice) && first != null) store.selected = Target.node(first.id);
     ready = true;
     plainLook.value = plainLookForced || store.settings.plainLook;
     notifyListeners();
@@ -1692,6 +1696,8 @@ class AppState extends ChangeNotifier {
       if (filtered.isEmpty) {
         throw NxError(decoded.failures.firstOrNull ?? tr('The subscription returned no servers.'));
       }
+      String? replaced;
+      var servers = <Node>[];
       mutate((s) {
         final old = s.nodes.where((n) => n.subscriptionID == id).toList();
         final merged = SubscriptionDecoder.reconcile(old, filtered, id);
@@ -1703,11 +1709,16 @@ class AppState extends ChangeNotifier {
           chain.hops.removeWhere((hop) => !remaining.contains(hop));
         }
         final selected = s.selected;
+        servers = merged.where((n) => !SubscriptionDecoder.isNotice(n)).toList();
         if (selected != null && selected.isNode && !remaining.contains(selected.id)) {
-          final first = merged.firstOrNull;
+          final gone = old.where((n) => n.id == selected.id).firstOrNull?.displayName;
+          final first = servers.firstOrNull ?? merged.firstOrNull;
           s.selected = first == null ? null : Target.node(first.id);
           logs.add('The selected server disappeared from ${latest.name}; switched to '
               '${first?.displayName ?? 'another server'}.', LogLevel.warning);
+          if (first != null && gone != null) {
+            replaced = tr('“{0}” is no longer in {1}. Switched to {2}.', [gone, latest.name, first.displayName]);
+          }
         }
         latest.lastUpdated = DateTime.now();
         latest.lastError = null;
@@ -1722,6 +1733,10 @@ class AppState extends ChangeNotifier {
         if (title != null && (latest.name.isEmpty || latest.name == url.host)) latest.name = title;
         logs.add('Updated ${latest.name}: ${merged.length} servers (${decoded.format}).');
       });
+      if (replaced != null) {
+        show(replaced!);
+        pickFastest(servers);
+      }
     } on Object catch (e) {
       final message = _message(e);
       mutate((_) => store.subscription(id)?.lastError = message);

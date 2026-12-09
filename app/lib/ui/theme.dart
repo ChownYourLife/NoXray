@@ -89,6 +89,19 @@ class NX {
 
   static const tabular = [FontFeature.tabularFigures()];
 
+  /// How a keyboard shortcut reads in tooltips: ⌘ on macOS, Ctrl+ on Windows and Linux, none on phones.
+  static String? shortcut(String key) => switch (defaultTargetPlatform) {
+        TargetPlatform.macOS => '⌘$key',
+        TargetPlatform.windows || TargetPlatform.linux => 'Ctrl+$key',
+        _ => null,
+      };
+
+  /// [text], followed by its shortcut where there is a keyboard.
+  static String withShortcut(String text, String key) {
+    final keys = shortcut(key);
+    return keys == null ? text : '$text   $keys';
+  }
+
   static double get bodyHeight => isPersian ? 1.52 : 1.38;
 
   /// Letter spacing pulls joined Persian letters apart, so Persian gets none.
