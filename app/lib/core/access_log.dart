@@ -22,7 +22,8 @@ class ConnectionEntry {
   final String outbound;
 
   static final _line = RegExp(
-      r'accepted (tcp|udp):(\[[^\]]+\]|[^\s\[]+?):(\d+) \[([^\]]*?)\s*(?:->|>>)\s*([^\]\s]+)\s*\]');
+      // HTTP CONNECT has no network part: `accepted //www.example.com:443 [http-in >> proxy]`.
+      r'accepted (?:(tcp|udp):)?(?://)?(\[[^\]]+\]|[^\s\[/]+?):(\d+) \[([^\]]*?)\s*(?:->|>>)\s*([^\]\s]+)\s*\]');
 
   /// Null for every other kind of log line.
   static ConnectionEntry? parse(String line, {DateTime? now}) {
@@ -32,7 +33,7 @@ class ConnectionEntry {
     if (host.startsWith('[')) host = host.substring(1, host.length - 1);
     return ConnectionEntry(
       time: now ?? DateTime.now(),
-      network: m[1]!,
+      network: m[1] ?? 'tcp',
       host: host,
       port: int.parse(m[3]!),
       inbound: m[4]!.trim(),

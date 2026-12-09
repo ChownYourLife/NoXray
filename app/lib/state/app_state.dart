@@ -1301,15 +1301,24 @@ class AppState extends ChangeNotifier {
     final wait = Duration(seconds: store.settings.latencyTimeout < 4 ? 4 : store.settings.latencyTimeout);
     String? problem;
     final watch = Stopwatch()..start();
-    try {
-      final result = await httpGet(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
-      if (result.status >= 400) problem = 'HTTP ${result.status}';
-    } on TimeoutException {
-      problem = tr('Timeout');
-    } on Object catch (e) {
-      problem = _message(e);
+    // A group uses its first server until its first health check is done, a few seconds in; a dead
+    // first server only means the group hasn't switched yet.
+    final attempts = store.chain(target.id)?.isGroup ?? false ? 3 : 1;
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      problem = null;
+      try {
+        final result = await httpGet(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
+        if (result.status >= 400) problem = 'HTTP ${result.status}';
+      } on TimeoutException {
+        problem = tr('Timeout');
+      } on Object catch (e) {
+        problem = _message(e);
+      }
+      if (!isConnected || _runningTarget != target) return;
+      if (problem == null || attempt == attempts) break;
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!isConnected || _runningTarget != target) return;
     }
-    if (!isConnected || _runningTarget != target) return;
     if (problem == null) {
       logs.add('Traffic check passed (${watch.elapsedMilliseconds} ms).');
       return;

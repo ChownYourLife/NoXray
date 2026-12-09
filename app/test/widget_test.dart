@@ -127,6 +127,9 @@ void main() {
       expect([b.network, b.host, b.port, b.outbound], ['udp', '2001:db8::1', 53, 'direct']);
       final c = ConnectionEntry.parse('from 1.2.3.4:5 accepted tcp:10.0.0.1:80 [socks-in -> block] email: x')!;
       expect([c.host, c.outbound], ['10.0.0.1', 'block']);
+      final d = ConnectionEntry.parse(
+          '2026/12/09 21:16:18.062337 from 127.0.0.1:59277 accepted //www.example.com:443 [http-in >> proxy]')!;
+      expect([d.network, d.host, d.port, d.inbound, d.outbound], ['tcp', 'www.example.com', 443, 'http-in', 'proxy']);
       expect(ConnectionEntry.parse('[Warning] core: something else'), isNull);
     });
   });
