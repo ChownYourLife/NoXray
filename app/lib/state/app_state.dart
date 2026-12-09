@@ -285,6 +285,7 @@ class AppState extends ChangeNotifier {
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
       if (Platform.isAndroid) {
+        _saveAndroidOptions();
         // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
         final file = p.join(Paths.runDir, 'proxy-password');
         final saved = File(file).existsSync() ? File(file).readAsStringSync().trim() : '';
@@ -444,6 +445,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveNow() {
     _saveTimer?.cancel();
+    if (Platform.isAndroid) _saveAndroidOptions();
     final text = prettyJson(store.toJson());
     _saving = _saving.then((_) async {
       try {
@@ -453,6 +455,16 @@ class AppState extends ChangeNotifier {
       }
     });
     return _saving;
+  }
+
+  /// The settings Android reads without Flutter: the boot receiver, automation intents and VPN restarts.
+  void _saveAndroidOptions() {
+    final s = store.settings;
+    unawaited(MobileVpn.options({
+      'startOnBoot': s.startOnBoot,
+      'allowAutomation': s.allowAutomation,
+      'autoReconnect': s.autoReconnect,
+    }).catchError((Object _) {}));
   }
 
   /// Changes the saved state; saves shortly after and applies it to a running core.

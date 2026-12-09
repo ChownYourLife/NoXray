@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the launcher icon. ActionActivity reruns the last connection (Controls.kt). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="connect"
+        android:shortcutShortLabel="@string/connect">
+        <intent
+            android:action="io.github.chownyourlife.noxray.action.CONNECT"
+            android:targetClass="io.github.chownyourlife.noxray.ActionActivity"
+            android:targetPackage="io.github.chownyourlife.noxray" />
+    </shortcut>
+    <shortcut
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="disconnect"
+        android:shortcutShortLabel="@string/disconnect">
+        <intent
+            android:action="io.github.chownyourlife.noxray.action.DISCONNECT"
+            android:targetClass="io.github.chownyourlife.noxray.ActionActivity"
+            android:targetPackage="io.github.chownyourlife.noxray" />
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="state_connected">متصل</string>
+    <string name="state_connecting">در حال اتصال…</string>
+    <string name="state_blocking">مسدودشده با کیل‌سوییچ</string>
+    <string name="state_disconnected">متصل نیست</string>
+    <string name="connect">اتصال</string>
+    <string name="disconnect">قطع اتصال</string>
+    <string name="widget_description">اتصال یا قطع اتصال با یک لمس</string>
+    <string name="automation_off">اول «اجازه به برنامه‌های خودکارسازی» را در تنظیمات NoXray روشن کنید.</string>
+</resources>

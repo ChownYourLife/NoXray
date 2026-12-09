@@ -2,6 +2,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The per-app VPN list shows every installed app. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- The VPN service follows the default network and restarts Xray when it changes. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <!-- "Connect when the phone starts" (Controls.kt). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:label="NoXray"
@@ -32,7 +37,51 @@
             </intent-filter>
             <!-- Otherwise Flutter would push the link as a route. -->
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <!-- Connect / disconnect / toggle without UI, for the widget and the shortcuts (Controls.kt). -->
+        <activity
+            android:name=".ActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The same for automation apps such as Tasker (Send Intent, target Activity, package
+             io.github.chownyourlife.noxray). Works only while "Allow automation apps" is on in the settings. -->
+        <activity-alias
+            android:name=".Automation"
+            android:targetActivity=".ActionActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.chownyourlife.noxray.action.CONNECT" />
+                <action android:name="io.github.chownyourlife.noxray.action.DISCONNECT" />
+                <action android:name="io.github.chownyourlife.noxray.action.TOGGLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <service
+            android:name=".VpnTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".VpnWidget" android:exported="false" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
+        <!-- Not exported: only Android itself (the system uid) delivers BOOT_COMPLETED. -->
+        <receiver android:name=".BootReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".NoXrayVpnService"
             android:exported="false"

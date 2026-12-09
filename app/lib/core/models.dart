@@ -938,6 +938,12 @@ class AppSettings {
   String configTemplate = '';
   bool autoReconnect = true;
 
+  /// Android: connect with the last settings when the phone starts.
+  bool startOnBoot = false;
+
+  /// Android: automation apps (Tasker) may connect and disconnect through NoXray's intents.
+  bool allowAutomation = false;
+
   /// Interface language: 'en' or 'fa' (Persian, right-to-left).
   String language = 'en';
 
@@ -985,6 +991,8 @@ class AppSettings {
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
     ..plainLook = jBool(j, 'plainLook', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
+    ..startOnBoot = jBool(j, 'startOnBoot', false)
+    ..allowAutomation = jBool(j, 'allowAutomation', false)
     ..language = jStr(j, 'language', 'en') == 'fa' ? 'fa' : 'en'
     ..vpnAppMode = VpnAppMode.parse(j['vpnAppMode'])
     ..vpnApps = jStrList(j, 'vpnApps')
@@ -1013,6 +1021,8 @@ class AppSettings {
         'autoConnectOnLaunch': autoConnectOnLaunch,
         'plainLook': plainLook,
         'autoReconnect': autoReconnect,
+        'startOnBoot': startOnBoot,
+        'allowAutomation': allowAutomation,
         'language': language,
         'vpnAppMode': vpnAppMode.name,
         'vpnApps': vpnApps,
