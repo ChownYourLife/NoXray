@@ -508,7 +508,7 @@ class AppState extends ChangeNotifier {
       }
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Connected — ${nameOf(target)}.');
       unawaited(_checkTraffic(target));
     } on _Cancelled {
@@ -628,9 +628,11 @@ class AppState extends ChangeNotifier {
   Future<void> _startVpn(Target target) async {
     // Before the build: on first use it puts the geo files in place, which the routing rules read.
     if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
-    _metricsPort = (await Net.freePorts(1)).firstOrNull;
+    _metricsPort = Platform.isAndroid ? null : (await Net.freePorts(1)).firstOrNull;
     final builder = XrayConfigBuilder(store, assets: _assets());
-    final config = builder.buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid);
+    final config = builder.buildMain(target,
+        metricsPort: _metricsPort, vpn: Platform.isAndroid, socketDir: Platform.isAndroid ? Paths.runDir : null);
+    if (Platform.isAndroid) Paths.deleteSockets();
     warnings = List.of(builder.warnings);
     for (final warning in builder.warnings) {
       logs.add('⚠️ $warning', LogLevel.warning);
@@ -836,7 +838,7 @@ class AppState extends ChangeNotifier {
       await _applyProtection();
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Reconnected.');
     } on _Cancelled {
       // disconnect() tears down.
@@ -1107,7 +1109,7 @@ class AppState extends ChangeNotifier {
       }
       _checkCancelled();
       _set(ConnStatus.connected);
-      traffic.start(_metricsPort);
+      traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Applied changes — ${nameOf(target)}.');
       unawaited(_checkTraffic(target));
     } on _Cancelled {

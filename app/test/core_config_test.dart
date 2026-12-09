@@ -208,6 +208,7 @@ void main() {
       ('group in TUN', builder.buildMain(Target.chain(groups.first.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
+      ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('latency test', latency.config),
       ('Windows TUN', WindowsTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),

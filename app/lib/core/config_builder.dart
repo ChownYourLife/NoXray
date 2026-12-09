@@ -65,6 +65,11 @@ class XrayConfigBuilder {
   TunContext? _tun;
   bool _vpn = false;
 
+  /// Android: the folder for the Unix sockets that replace the local HTTP and metrics ports.
+  String? _socketDir;
+
+  static const metricsInboundTag = 'metrics-in';
+
   AppSettings get _settings => store.settings;
   RoutingSettings get _routing => store.routing;
 
@@ -82,11 +87,14 @@ class XrayConfigBuilder {
 
   /// The config used while connected. Pass [tun] while TUN mode is on. [vpn]: Android's VPN, whose
   /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
-  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false}) {
+  /// [socketDir] (with [vpn]): the local HTTP proxy and the metrics listen on Unix sockets there,
+  /// private to NoXray, so other apps can't find them by scanning 127.0.0.1's ports.
+  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false, String? socketDir}) {
     warnings.clear();
     _balancers.clear();
     _tun = tun;
     _vpn = vpn;
+    _socketDir = vpn ? socketDir : null;
     try {
       final inbound = _settings.inbound;
       if (inbound.socksPort == inbound.httpPort) {
@@ -145,7 +153,10 @@ class XrayConfigBuilder {
       return _withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
-        if (metricsPort != null) 'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
+        if (_socketDir != null)
+          'metrics': {'tag': 'metrics'}
+        else if (metricsPort != null)
+          'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
         'policy': {
           'system': {
             'statsInboundUplink': true,
@@ -162,6 +173,7 @@ class XrayConfigBuilder {
     } finally {
       _tun = null;
       _vpn = false;
+      _socketDir = null;
     }
   }
 
@@ -714,8 +726,9 @@ class XrayConfigBuilder {
       },
       {
         'tag': httpInboundTag,
-        'listen': listen,
-        'port': inbound.httpPort,
+        // Mode 0600 keeps the socket to NoXray's own user (its app sandbox on Android).
+        'listen': _socketDir == null ? listen : '$_socketDir/http.sock,0600',
+        'port': _socketDir == null ? inbound.httpPort : 0,
         'protocol': 'http',
         'settings': <String, dynamic>{
           if (_vpn) 'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
@@ -723,6 +736,16 @@ class XrayConfigBuilder {
         'sniffing': sniffing(),
       },
     ];
+    if (_socketDir != null) {
+      // Xray serves its metrics to connections routed to the "metrics" tag (see _routingObject).
+      result.add({
+        'tag': metricsInboundTag,
+        'listen': '$_socketDir/metrics.sock,0600',
+        'port': 0,
+        'protocol': 'dokodemo-door',
+        'settings': {'address': '127.0.0.1'},
+      });
+    }
     if (_vpn) {
       // Xray takes the VPN's file descriptor from XRAY_TUN_FD (set by android/xray/bridge.go). The
       // packets carry only IP addresses, so sniffing is always on, as below. The name is unused on
@@ -919,6 +942,12 @@ class XrayConfigBuilder {
     final rules = <Json>[];
     void add(Json rule) => rules.add({'type': 'field', ...rule});
 
+    if (_socketDir != null) {
+      add({
+        'inboundTag': [metricsInboundTag],
+        'outboundTag': 'metrics'
+      });
+    }
     if (_tun != null || _vpn) {
       // Every DNS query captured by the TUN (the system resolver points at 198.18.0.2, and apps
       // with their own resolvers use port 53 too) is answered by Xray's DNS.

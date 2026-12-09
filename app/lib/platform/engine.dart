@@ -259,13 +259,14 @@ class TrafficMonitor extends ChangeNotifier {
   HttpClient? _client;
   ({DateTime date, int up, int down, int directUp, int directDown})? _previous;
 
-  void start(int? port) {
+  /// Polls 127.0.0.1:[port], or the Unix socket at [socket] (Android).
+  void start(int? port, {String? socket}) {
     stop();
-    if (port == null) return;
-    _client = HttpClient()
+    if (port == null && socket == null) return;
+    _client = (socket == null ? HttpClient() : Paths.unixClient(socket))
       ..connectionTimeout = const Duration(seconds: 2)
       ..findProxy = ((_) => 'DIRECT');
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll(port));
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll(port ?? 80));
   }
 
   void stop() {

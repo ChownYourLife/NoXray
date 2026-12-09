@@ -255,6 +255,23 @@ void main() {
       expect(at(http, ['settings', 'accounts', 0, 'pass']), localProxyPassword);
     });
 
+    test('Android VPN with a socket folder opens no 127.0.0.1 port at all', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final config =
+          XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id), metricsPort: 1234, vpn: true, socketDir: '/d');
+      final inbounds = (config['inbounds'] as List).cast<Map<String, dynamic>>();
+      expect(inbounds.where((i) => '${i['listen']}'.startsWith('127.') || '${i['listen']}'.startsWith('0.')), isEmpty);
+      expect(inbounds.firstWhere((i) => i['protocol'] == 'http')['listen'], '/d/http.sock,0600');
+      expect(inbounds.firstWhere((i) => i['tag'] == 'metrics-in')['listen'], '/d/metrics.sock,0600');
+      expect(config['metrics'], {'tag': 'metrics'});
+      final rules = (at(config, ['routing', 'rules']) as List).cast<Map<String, dynamic>>();
+      expect(rules.first, {
+        'type': 'field',
+        'inboundTag': ['metrics-in'],
+        'outboundTag': 'metrics'
+      });
+    });
+
     test('Hysteria2 port hopping comes before salamander', () {
       final h = ProxyLink.parse('hy2://secret@h.example:443,20000-30000?obfs=salamander&obfs-password=x&sni=h.example#hy');
       final config = XrayConfigBuilder(storeWith([h])).buildMain(Target.node(h.id));

@@ -31,6 +31,27 @@ class Paths {
 
   /// Generated configs contain credentials, so this folder is private (0700).
   static String get runDir => _ensure(p.join(base, 'run'), private: true);
+
+  /// Android: Xray's local HTTP proxy and metrics (see XrayConfigBuilder.buildMain's socketDir).
+  static String get httpSocket => p.join(runDir, 'http.sock');
+  static String get metricsSocket => p.join(runDir, 'metrics.sock');
+
+  /// Xray won't listen where a crashed run left a socket file.
+  static void deleteSockets() {
+    for (final path in [httpSocket, metricsSocket]) {
+      try {
+        File(path).deleteSync();
+      } on FileSystemException {
+        // Not there.
+      }
+    }
+  }
+
+  /// An HttpClient whose connections all go to the Unix socket at [path] (the proxy or server
+  /// address it is given is ignored).
+  static HttpClient unixClient(String path) => HttpClient()
+    ..connectionFactory = (uri, proxyHost, proxyPort) =>
+        Socket.startConnect(InternetAddress(path, type: InternetAddressType.unix), 0);
   static String get mainConfig => p.join(runDir, 'config.json');
   static String get pidFile => p.join(runDir, 'xray.pid');
 
@@ -173,7 +194,8 @@ Future<HttpResult> httpGet(
   Map<String, String> headers = const {},
   Duration timeout = const Duration(seconds: 60),
 }) async {
-  final client = HttpClient()
+  // Android's local proxy is a Unix socket (see Paths.httpSocket).
+  final client = (Platform.isAndroid && proxyPort != null ? Paths.unixClient(Paths.httpSocket) : HttpClient())
     ..connectionTimeout = const Duration(seconds: 20)
     ..userAgent = 'NoXray'
     ..findProxy = (_) => proxyPort == null
