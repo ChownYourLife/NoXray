@@ -439,19 +439,43 @@ class ProxySubscription {
 }
 
 /// An ordered proxy chain: traffic enters `hops.first` and leaves for the internet from `hops.last`.
+/// With a [strategy] it's a group instead: Xray's balancer sends traffic through one of `hops`
+/// and moves to another when its health checks fail.
 class ProxyChain {
   String id = newId();
   String name = '';
   List<String> hops = [];
+
+  /// Xray balancer strategy for a group, one of [strategies]; empty for a chain.
+  String strategy = '';
+
+  static const strategies = ['leastPing', 'leastLoad', 'roundRobin', 'random'];
+
+  bool get isGroup => strategy.isNotEmpty;
+
+  /// How a group picks its server, in words.
+  static String strategyTitle(String strategy) => switch (strategy) {
+        'leastPing' => tr('Lowest delay'),
+        'leastLoad' => tr('Most stable'),
+        'roundRobin' => tr('Take turns'),
+        'random' => tr('Random'),
+        _ => strategy,
+      };
+
+  String get title => name.isNotEmpty ? name : (isGroup ? tr('Group') : tr('Chain'));
+
+  /// ⇄ for a group, ⛓ for a chain.
+  String get symbol => isGroup ? '⇄' : '⛓';
 
   ProxyChain();
 
   factory ProxyChain.fromJson(Json j) => ProxyChain()
     ..id = jStr(j, 'id', newId())
     ..name = jStr(j, 'name')
-    ..hops = jStrList(j, 'hops');
+    ..hops = jStrList(j, 'hops')
+    ..strategy = jStr(j, 'strategy');
 
-  Json toJson() => {'id': id, 'name': name, 'hops': hops};
+  Json toJson() => {'id': id, 'name': name, 'hops': hops, if (isGroup) 'strategy': strategy};
 
   ProxyChain copy() => ProxyChain.fromJson(toJson());
 }

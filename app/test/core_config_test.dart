@@ -178,9 +178,22 @@ void main() {
     final chain = ProxyChain()
       ..name = 'chain'
       ..hops = [nodes[0].id, nodes[5].id];
+    final groups = [
+      for (final strategy in ProxyChain.strategies)
+        ProxyChain()
+          ..name = strategy
+          ..strategy = strategy
+          ..hops = [nodes[0].id, nodes[1].id, nodes[5].id],
+    ];
     final builder = XrayConfigBuilder(AppStore()
       ..nodes = nodes
-      ..chains = [chain]);
+      ..chains = [chain, ...groups]
+      ..routing.rules = [
+        RoutingRule()
+          ..name = 'to a group'
+          ..domains = ['example.org']
+          ..outbound = RuleOutbound.chain(groups.last.id)
+      ]);
     final muxBuilder = XrayConfigBuilder(AppStore()
       ..nodes = nodes
       ..settings.mux.enabled = true);
@@ -191,6 +204,9 @@ void main() {
       for (final n in nodes) (n.name, builder.buildMain(Target.node(n.id))),
       for (final n in nodes) ('${n.name} with Mux', muxBuilder.buildMain(Target.node(n.id))),
       ('chain', builder.buildMain(Target.chain(chain.id))),
+      for (final g in groups) ('${g.strategy} group', builder.buildMain(Target.chain(g.id))),
+      ('group in TUN', builder.buildMain(Target.chain(groups.first.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
+      ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('latency test', latency.config),

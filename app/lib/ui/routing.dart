@@ -246,7 +246,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       (RuleOutbound.proxy, tr('Proxy (selected server)')),
       (RuleOutbound.direct, tr('Direct')),
       (RuleOutbound.block, tr('Block')),
-      for (final c in state.store.chains) (RuleOutbound.chain(c.id), '⛓ ${c.name}'),
+      for (final c in state.store.chains) (RuleOutbound.chain(c.id), '${c.symbol} ${c.title}'),
       for (final n in state.store.nodes) (RuleOutbound.node(n.id), n.displayName),
     ];
     Widget area(String label, List<String> value, ValueChanged<List<String>> onChanged, String hint) => Padding(

@@ -134,6 +134,67 @@ void main() {
       expect(at(exit, ['streamSettings', 'sockopt', 'dialerProxy']), 'proxy-hop1');
     });
 
+    test('group becomes a balancer that the proxy and rule routes point at', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final b = ProxyLink.parse('trojan://p@b.example:443#B');
+      final store = storeWith([a, b]);
+      final group = ProxyChain()
+        ..name = 'AB'
+        ..strategy = 'leastPing'
+        ..hops = [a.id, b.id];
+      store.chains = [group];
+      store.routing.bypassIran = false;
+      store.routing.rules = [
+        RoutingRule()
+          ..name = 'r'
+          ..domains = ['example.org']
+          ..outbound = RuleOutbound.chain(group.id)
+      ];
+      final config = XrayConfigBuilder(store).buildMain(Target.chain(group.id));
+      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outbounds.map((o) => o['tag']), containsAll(['proxy.m0', 'proxy.m1']));
+      expect(outbounds.where((o) => o['tag'] == 'proxy'), isEmpty);
+      // The members carry no dialerProxy: a group isn't a chain.
+      expect(outbounds.where((o) => at(o, ['streamSettings', 'sockopt', 'dialerProxy']) != null), isEmpty);
+      final balancers = (at(config, ['routing', 'balancers']) as List).cast<Map<String, dynamic>>();
+      expect(balancers.single, {
+        'tag': 'proxy',
+        'selector': ['proxy.m0', 'proxy.m1'],
+        'strategy': {'type': 'leastPing'},
+        'fallbackTag': 'proxy.m0',
+      });
+      final rules = (at(config, ['routing', 'rules']) as List).cast<Map<String, dynamic>>();
+      expect(rules.where((r) => r['outboundTag'] == 'proxy'), isEmpty);
+      expect(rules.last['balancerTag'], 'proxy');
+      // The rule's target is the same group, so it shares the main balancer.
+      expect(rules.firstWhere((r) => r['domain'] != null)['balancerTag'], 'proxy');
+      expect(at(config, ['observatory', 'subjectSelector']), ['proxy.m0', 'proxy.m1']);
+      expect(config['burstObservatory'], isNull);
+    });
+
+    test('leastLoad groups are probed by the burst observatory', () {
+      final a = ProxyLink.parse('trojan://p@a.example:443#A');
+      final b = ProxyLink.parse('trojan://p@b.example:443#B');
+      final store = storeWith([a, b]);
+      final group = ProxyChain()
+        ..strategy = 'leastLoad'
+        ..hops = [a.id, b.id];
+      store.chains = [group];
+      final config = XrayConfigBuilder(store).buildMain(Target.chain(group.id));
+      expect(config['observatory'], isNull);
+      expect(at(config, ['burstObservatory', 'subjectSelector']), ['proxy.m0', 'proxy.m1']);
+      expect(at(config, ['burstObservatory', 'pingConfig', 'destination']), store.settings.latencyTestURL);
+    });
+
+    test('a group keeps its strategy through JSON and a chain stays a chain', () {
+      final group = ProxyChain.fromJson((ProxyChain()..strategy = 'roundRobin').toJson());
+      expect(group.isGroup, isTrue);
+      expect(group.strategy, 'roundRobin');
+      final chain = ProxyChain.fromJson(ProxyChain().toJson());
+      expect(chain.isGroup, isFalse);
+      expect(chain.toJson().containsKey('strategy'), isFalse);
+    });
+
     test('block outbound is freedom with a block firewall rule, not the deprecated blackhole', () {
       final a = ProxyLink.parse('trojan://p@a.example:443#A');
       final config = XrayConfigBuilder(storeWith([a])).buildMain(Target.node(a.id));

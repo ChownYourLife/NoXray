@@ -59,6 +59,9 @@ class XrayConfigBuilder {
 
   final Map<String, Node> _nodes = {};
   final Map<String, ProxyChain> _chains = {};
+
+  /// Balancers for the groups built so far in this build, added to the routing by [_withBalancers].
+  final List<({String tag, List<String> members, String strategy})> _balancers = [];
   TunContext? _tun;
   bool _vpn = false;
 
@@ -81,6 +84,7 @@ class XrayConfigBuilder {
   /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
   Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false}) {
     warnings.clear();
+    _balancers.clear();
     _tun = tun;
     _vpn = vpn;
     try {
@@ -138,7 +142,7 @@ class XrayConfigBuilder {
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
       if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
 
-      return {
+      return _withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
         if (metricsPort != null) 'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
@@ -154,7 +158,7 @@ class XrayConfigBuilder {
         'inbounds': _inbounds(),
         'outbounds': outbounds,
         'routing': _routingObject(mode, ruleTags),
-      };
+      });
     } finally {
       _tun = null;
       _vpn = false;
@@ -166,6 +170,7 @@ class XrayConfigBuilder {
   /// mode is on, pass [tun] so the test connects around the TUN, not through it.
   ({Json config, Map<int, String> failures}) buildLatencyTest(List<(Target, int)> items, {TunContext? tun}) {
     warnings.clear();
+    _balancers.clear();
     _tun = tun;
     try {
       final inbounds = <Json>[];
@@ -208,7 +213,7 @@ class XrayConfigBuilder {
       root['inbounds'] = inbounds;
       root['outbounds'] = outbounds;
       root['routing'] = {'domainStrategy': 'AsIs', 'rules': rules};
-      return (config: root, failures: failures);
+      return (config: _withBalancers(root), failures: failures);
     } finally {
       _tun = null;
     }
@@ -226,6 +231,13 @@ class XrayConfigBuilder {
     if (chain == null) throw ConfigBuildError('The selected chain no longer exists.');
     if (chain.hops.isEmpty) throw ConfigBuildError('Chain “${chain.name}” has no servers.');
     final hops = chain.hops.map((id) => _nodes[id]).whereType<Node>().toList();
+    if (chain.isGroup) {
+      // Deleted members are left out; the group works while one remains.
+      if (hops.isEmpty) throw ConfigBuildError('Group “${chain.name}” has no servers left.');
+      final members = [for (var i = 0; i < hops.length; i++) '$tag.m$i'];
+      _balancers.add((tag: tag, members: members, strategy: chain.strategy));
+      return [for (var i = 0; i < hops.length; i++) ..._nodeOutbounds(hops[i], members[i], null, true, true)];
+    }
     if (hops.length != chain.hops.length) {
       throw ConfigBuildError('Chain “${chain.name}” uses a server that was deleted.');
     }
@@ -238,6 +250,45 @@ class XrayConfigBuilder {
       previousTag = hopTag;
     }
     return result;
+  }
+
+  /// Points routes at the groups' balancers instead of outbounds, and adds the health checks
+  /// that pick their servers: the burst observatory for leastLoad, the observatory for the rest.
+  Json _withBalancers(Json root) {
+    if (_balancers.isEmpty) return root;
+    final tags = {for (final b in _balancers) b.tag};
+    final routing = _obj(root['routing']);
+    routing['rules'] = [
+      for (final rule in (routing['rules'] as List).cast<Json>())
+        tags.contains(rule['outboundTag'])
+            ? ({...rule}
+              ..remove('outboundTag')
+              ..['balancerTag'] = rule['outboundTag'])
+            : rule,
+    ];
+    routing['balancers'] = [
+      for (final b in _balancers)
+        {
+          'tag': b.tag,
+          'selector': b.members,
+          'strategy': {'type': b.strategy},
+          'fallbackTag': b.members.first,
+        },
+    ];
+    root['routing'] = routing;
+    final url = _settings.latencyTestURL;
+    final burst = [for (final b in _balancers) if (b.strategy == 'leastLoad') ...b.members];
+    final plain = [for (final b in _balancers) if (b.strategy != 'leastLoad') ...b.members];
+    if (plain.isNotEmpty) {
+      root['observatory'] = {'subjectSelector': plain, 'probeURL': url, 'probeInterval': '1m', 'enableConcurrency': true};
+    }
+    if (burst.isNotEmpty) {
+      root['burstObservatory'] = {
+        'subjectSelector': burst,
+        'pingConfig': {'destination': url, 'interval': '1m', 'sampling': 3, 'timeout': '${_settings.latencyTimeout}s'},
+      };
+    }
+    return root;
   }
 
   List<Json> _nodeOutbounds(Node node, String tag, String? dialerProxy, bool isEntry, bool isExit) {

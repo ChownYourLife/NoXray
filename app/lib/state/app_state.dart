@@ -166,7 +166,7 @@ class AppState extends ChangeNotifier {
     if (target.isNode) return store.node(target.id)?.displayName ?? tr('Deleted server');
     final chain = store.chain(target.id);
     if (chain == null) return tr('Deleted chain');
-    return '⛓ ${chain.name.isEmpty ? tr('Chain') : chain.name}';
+    return '${chain.symbol} ${chain.title}';
   }
 
   String detailOf(Target? target) {
@@ -174,7 +174,8 @@ class AppState extends ChangeNotifier {
     if (target.isNode) return store.node(target.id)?.summary ?? '';
     final chain = store.chain(target.id);
     if (chain == null) return '';
-    return chain.hops.map((id) => store.node(id)?.displayName ?? '?').join(' → ');
+    final names = chain.hops.map((id) => store.node(id)?.displayName ?? '?');
+    return chain.isGroup ? '${ProxyChain.strategyTitle(chain.strategy)} · ${names.join(', ')}' : names.join(' → ');
   }
 
   /// One line under the capture picker.

@@ -460,7 +460,7 @@ class _ChainGroup extends StatelessWidget {
     return _GroupCard(
       header: _GroupHeader(
         title: tr('Chains'),
-        meta: tr('Several servers in a row · {0}', [state.store.chains.length]),
+        meta: tr('Chains and groups · {0}', [state.store.chains.length]),
         buttons: [
           IconButton(
             tooltip: tr('Test delay'),
@@ -468,6 +468,12 @@ class _ChainGroup extends StatelessWidget {
                 chains.isEmpty || busy ? null : () => state.testLatency(chains.map((c) => Target.chain(c.id)).toList()),
             icon: const Icon(Icons.speed_rounded, size: 18),
           ),
+          const SizedBox(width: 6),
+          _groupAction(
+              tr('New group'),
+              state.store.nodes.length < 2
+                  ? null
+                  : () => showChainEditor(context, ProxyChain()..strategy = ProxyChain.strategies.first)),
           const SizedBox(width: 6),
           _groupAction(
               tr('New chain'), state.store.nodes.length < 2 ? null : () => showChainEditor(context, ProxyChain())),
@@ -595,8 +601,10 @@ class ChainRow extends StatelessWidget {
         NxMenuAction(
             value: () => showChainEditor(context, chain.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),
       ],
-      leading: const SizedBox(width: 28, child: Icon(Icons.link_rounded, size: 16, color: NX.secondaryText)),
-      title: chain.name.isEmpty ? tr('Chain') : chain.name,
+      leading: SizedBox(
+          width: 28,
+          child: Icon(chain.isGroup ? Icons.alt_route_rounded : Icons.link_rounded, size: 16, color: NX.secondaryText)),
+      title: chain.title,
       detail: state.detailOf(target),
       tags: [if (selected) const _InUse()],
       latency: LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
