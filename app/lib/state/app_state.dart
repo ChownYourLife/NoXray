@@ -16,6 +16,7 @@ import '../core/custom_config.dart';
 import '../core/geo_index.dart';
 import '../core/models.dart';
 import '../core/share_link.dart';
+import '../core/traffic_history.dart';
 import '../core/subscription.dart';
 import '../core/util.dart';
 import '../l10n/l10n.dart';
@@ -122,6 +123,43 @@ class AppState extends ChangeNotifier {
       logs.add(line);
     };
     _core.onExit = (code, requested) => _coreDidExit(code, requested);
+    traffic.addListener(_recordTraffic);
+  }
+
+  // MARK: Traffic history
+
+  var trafficHistory = TrafficHistory();
+  int _seenUp = 0, _seenDown = 0;
+  Timer? _historySaveTimer;
+
+  /// Adds what went through the proxy since the last poll to today's count for the running target.
+  void _recordTraffic() {
+    final up = traffic.totalUpload, down = traffic.totalDownload;
+    // Xray's counters start again at 0 with every core start.
+    final dUp = up >= _seenUp ? up - _seenUp : up;
+    final dDown = down >= _seenDown ? down - _seenDown : down;
+    _seenUp = up;
+    _seenDown = down;
+    final target = _runningTarget;
+    if (target == null || dUp + dDown == 0) return;
+    trafficHistory.add(target.id, dUp, dDown, DateTime.now());
+    _historySaveTimer ??= Timer(const Duration(minutes: 1), _saveTrafficHistory);
+  }
+
+  Future<void> _saveTrafficHistory() async {
+    _historySaveTimer?.cancel();
+    _historySaveTimer = null;
+    try {
+      await Paths.writePrivate(Paths.trafficFile, jsonEncode(trafficHistory.toJson()));
+    } on Object catch (e) {
+      logs.add('Couldn\'t save traffic history: $e', LogLevel.warning);
+    }
+  }
+
+  void clearTrafficHistory() {
+    trafficHistory = TrafficHistory();
+    _saveTrafficHistory();
+    notifyListeners();
   }
 
   // MARK: Derived data
@@ -381,6 +419,12 @@ class AppState extends ChangeNotifier {
   // MARK: Persistence
 
   Future<void> _load() async {
+    try {
+      final history = File(Paths.trafficFile);
+      if (history.existsSync()) trafficHistory = TrafficHistory.fromJson(jsonDecode(await history.readAsString()));
+    } on Object {
+      // A broken history only costs the old numbers.
+    }
     final file = File(Paths.stateFile);
     if (!file.existsSync()) return;
     try {
@@ -1389,8 +1433,26 @@ class AppState extends ChangeNotifier {
   }
 
   void sortByLatency(String? subscriptionId) {
-    final group = nodesIn(subscriptionId)
-      ..sort((a, b) => (latencies[a.id]?.milliseconds ?? 1 << 30).compareTo(latencies[b.id]?.milliseconds ?? 1 << 30));
+    _setGroupOrder(
+        subscriptionId,
+        nodesIn(subscriptionId)
+          ..sort((a, b) =>
+              (latencies[a.id]?.milliseconds ?? 1 << 30).compareTo(latencies[b.id]?.milliseconds ?? 1 << 30)));
+  }
+
+  /// Drag to reorder: moves the server at [from] in a group to [to] (ReorderableList's indexes,
+  /// where [to] counts the moved row as still in place).
+  void moveNode(String? subscriptionId, int from, int to) {
+    final group = nodesIn(subscriptionId);
+    if (from < 0 || from >= group.length) return;
+    final node = group.removeAt(from);
+    group.insert((to > from ? to - 1 : to).clamp(0, group.length), node);
+    _setGroupOrder(subscriptionId, group);
+  }
+
+  /// Puts [group] (every server of one subscription, or the manual ones) in that order, leaving
+  /// the other servers where they are.
+  void _setGroupOrder(String? subscriptionId, List<Node> group) {
     var next = 0;
     mutate((s) {
       for (var i = 0; i < s.nodes.length; i++) {
@@ -2110,7 +2172,7 @@ class AppState extends ChangeNotifier {
     }
     status = ConnStatus.disconnected;
     try {
-      await saveNow().timeout(const Duration(seconds: 3));
+      await Future.wait([saveNow(), _saveTrafficHistory()]).timeout(const Duration(seconds: 3));
     } on Object {
       // The state was saved on every change; losing the last write is better than not quitting.
     }
@@ -2118,7 +2180,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor]) {
+    for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor, _historySaveTimer]) {
       timer?.cancel();
     }
     _mobileEvents?.cancel();

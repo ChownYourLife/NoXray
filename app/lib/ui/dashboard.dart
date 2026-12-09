@@ -60,6 +60,8 @@ class DashboardPage extends StatelessWidget {
       const SizedBox(height: 18),
       _TrafficCard(traffic: state.traffic),
       const SizedBox(height: 18),
+      const _HistoryCard(),
+      const SizedBox(height: 18),
       const _LeakTestCard(),
       if (state.supportsSystemProxy) ...[const SizedBox(height: 18), const _EndpointsCard()],
       if (state.warnings.isNotEmpty) ...[const SizedBox(height: 18), const _WarningsCard()],
@@ -375,6 +377,77 @@ class _TrafficCard extends StatelessWidget {
         const SizedBox(width: 6),
         Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
       ]);
+}
+
+/// Traffic through the proxy over the last two weeks, and which servers carried it this month.
+class _HistoryCard extends StatelessWidget {
+  const _HistoryCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    return ListenableBuilder(
+      listenable: state.traffic,
+      builder: (context, _) {
+        final now = DateTime.now();
+        final days = state.trafficHistory.lastDays(14, now);
+        final servers = state.trafficHistory.byTarget(30, now);
+        final peak = days.fold<int>(1, (m, d) => d.bytes > m ? d.bytes : m);
+        final month = servers.fold<int>(0, (sum, s) => sum + s.up + s.down);
+        String name(String id) =>
+            state.store.node(id)?.displayName ?? state.store.chain(id)?.title ?? tr('Removed server');
+        return NxCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: Text(tr('History'), style: NX.cardTitle())),
+              Text(tr('{0} in 30 days', [Format.bytes(month)]),
+                  style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+            ]),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 64,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                for (final d in days)
+                  Expanded(
+                    child: Tooltip(
+                      message: '${d.day.month}/${d.day.day} · ${Format.bytes(d.bytes)}',
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        height: d.bytes == 0 ? 2 : 4 + 60 * d.bytes / peak,
+                        decoration: BoxDecoration(
+                          color: d.bytes == 0 ? NX.line : NX.proxyData,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 4),
+            Text(tr('Last 14 days, through the proxy'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+            if (servers.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              for (final s in servers.take(5))
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(name(s.target),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                    Text('↑ ${Format.bytes(s.up)}   ↓ ${Format.bytes(s.down)}',
+                        style: const TextStyle(fontSize: 12, color: NX.secondaryText, fontFeatures: NX.tabular)),
+                  ]),
+                ),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(onPressed: state.clearTrafficHistory, child: Text(tr('Clear history'))),
+              ),
+            ],
+          ]),
+        );
+      },
+    );
+  }
 }
 
 /// A number with a coloured marker for what it measures; the number itself stays in text colour.

@@ -235,11 +235,14 @@ class _Chips extends StatelessWidget {
 /// A rounded card: a header, then rows separated by hairlines. A sliver: only the rows on screen are
 /// built, so a 1000-server subscription costs no more to show or update than a short one.
 class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.header, required this.count, required this.row, this.empty});
+  const _GroupCard({required this.header, required this.count, required this.row, this.empty, this.onReorder});
   final Widget header;
   final int count;
   final IndexedWidgetBuilder row;
   final String? empty;
+
+  /// Rows can be dragged into a new order (press and hold, then drag) when set.
+  final ReorderCallback? onReorder;
 
   @override
   Widget build(BuildContext context) {
@@ -259,10 +262,22 @@ class _GroupCard extends StatelessWidget {
             padding: decoration.padding,
             sliver: SliverMainAxisGroup(slivers: [
               SliverToBoxAdapter(child: header),
-              SliverList.builder(
-                itemCount: count,
-                itemBuilder: (context, i) => DecoratedBox(decoration: divider, child: row(context, i)),
-              ),
+              if (onReorder case final onReorder?)
+                SliverReorderableList(
+                  itemCount: count,
+                  onReorder: onReorder,
+                  proxyDecorator: (child, _, __) => Material(color: Colors.transparent, child: child),
+                  itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
+                    key: ValueKey(i),
+                    index: i,
+                    child: DecoratedBox(decoration: divider, child: row(context, i)),
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: count,
+                  itemBuilder: (context, i) => DecoratedBox(decoration: divider, child: row(context, i)),
+                ),
               if (count == 0 && empty != null)
                 SliverToBoxAdapter(
                   child: Container(
@@ -410,6 +425,8 @@ class _SubscriptionGroup extends StatelessWidget {
       ),
       count: nodes.length,
       row: (context, i) => NodeRow(node: nodes[i]),
+      // Not while a search hides some of them.
+      onReorder: nodes.length == state.nodesIn(sub.id).length ? (a, b) => state.moveNode(sub.id, a, b) : null,
       empty: failed ? sub.lastError : tr('No servers yet. Press Update.'),
     );
   }
@@ -445,6 +462,7 @@ class _ManualGroup extends StatelessWidget {
       ),
       count: nodes.length,
       row: (context, i) => NodeRow(node: nodes[i]),
+      onReorder: nodes.length == count ? (a, b) => state.moveNode(null, a, b) : null,
       empty: tr('Servers you add by hand or import from a link appear here.'),
     );
   }

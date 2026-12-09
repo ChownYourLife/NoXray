@@ -27,6 +27,7 @@ class Paths {
   }
 
   static String get stateFile => p.join(base, 'state.json');
+  static String get trafficFile => p.join(base, 'traffic.json');
   static String get assetsDir => _ensure(p.join(base, 'assets'));
 
   /// Generated configs contain credentials, so this folder is private (0700).
