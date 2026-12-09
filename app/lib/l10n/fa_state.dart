@@ -165,4 +165,5 @@ const faState = <String, String>{
   'NoXray is up to date.': 'NoXray به‌روز است.',
   "Couldn't check for updates: {0}": 'بررسی به‌روزرسانی انجام نشد: {0}',
   'Downloading NoXray {0}…': 'در حال دانلود NoXray {0}…',
+  'Connected, but nothing loads through {0}: {1}': 'وصل شد، اما از طریق {0} چیزی باز نمی‌شود: {1}',
 };

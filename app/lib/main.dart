@@ -19,7 +19,10 @@ import 'ui/widgets.dart';
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState();
-  if (NX.glass) await GlassRefraction.load();
+  // The way out of a blank or black window, which hides Settings: `NoXray --plain`.
+  state.plainLookForced = arguments.contains('--plain') || Platform.environment['NOXRAY_PLAIN'] == '1';
+  state.plainLook.value = state.plainLookForced;
+  if (NX.glass && !state.plainLookForced) await GlassRefraction.load();
   final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
   if (isDesktop) await DesktopIntegration.instance.init(state, startHidden: hidden);
   // Log-out and shutdown send SIGTERM on Linux, which would otherwise kill Dart before cleanup.
@@ -77,9 +80,13 @@ class _NoXrayAppState extends State<NoXrayApp> {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               // The interface is always dark, so glass takes the dark tone whatever the system appearance.
               builder: NX.glass
-                  ? (context, child) => ValueListenableBuilder(
-                        valueListenable: displayOptions,
-                        builder: (context, display, _) => GlassTheme(
+                  ? (context, child) => ListenableBuilder(
+                        listenable: Listenable.merge([displayOptions, widget.state.plainLook]),
+                        builder: (context, _) {
+                          final display = displayOptions.value;
+                          // Plain: the high-contrast path, which draws no blur, readback or shader.
+                          final plain = widget.state.plainLook.value;
+                          return GlassTheme(
                           style: GlassStyle(
                             accent: NX.accent,
                             blurSigma: 10.0,
@@ -88,13 +95,14 @@ class _NoXrayAppState extends State<NoXrayApp> {
                             darkTint: const Color(0xFF131B2E),
                             tintAlpha: 0.14,
                             largeTintAlpha: 0.24,
-                            reduceTransparency: display.reduceTransparency,
+                            reduceTransparency: display.reduceTransparency || plain,
                             // Off here still lets Flutter's own high-contrast flag through.
-                            increaseContrast: display.increaseContrast ? true : null,
-                            liveBackdrop: !NX.frugalGpu,
+                            increaseContrast: display.increaseContrast || plain ? true : null,
+                            liveBackdrop: !NX.frugalGpu && !plain,
                           ),
                           child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
-                        ),
+                        );
+                        },
                       )
                   : null,
               home: const Shell(),

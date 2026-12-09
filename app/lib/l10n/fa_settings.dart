@@ -190,4 +190,6 @@ const faSettings = <String, String>{
   'NoXray {0} is available': 'NoXray {0} آماده است',
   'Installs it and reopens NoXray. The connection drops for a moment.': 'آن را نصب می‌کند و NoXray را دوباره باز می‌کند. اتصال لحظه‌ای قطع می‌شود.',
   "This copy wasn't installed with the setup, so download the new version from GitHub.": 'این نسخه با برنامهٔ نصب نصب نشده است؛ نسخهٔ جدید را از GitHub دانلود کنید.',
+  'Plain look': 'ظاهر ساده',
+  "No glass, blur or shaders. Use it if the window is blank, black or slow. If you can't reach this switch, start NoXray with --plain.": 'بدون شیشه، تاری یا شیدر. اگر پنجره خالی، سیاه یا کند است از آن استفاده کنید. اگر به این کلید دسترسی ندارید، NoXray را با --plain اجرا کنید.',
 };

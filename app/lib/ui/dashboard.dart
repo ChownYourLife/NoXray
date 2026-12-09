@@ -137,6 +137,10 @@ class _StatusBlock extends StatelessWidget {
         const SizedBox(height: 8),
         SelectableText(state.failureMessage!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
       ],
+      if (state.isConnected && state.trafficProblem != null) ...[
+        const SizedBox(height: 8),
+        SelectableText(state.trafficProblem!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
+      ],
       const SizedBox(height: 10),
       Wrap(
         alignment: centered ? WrapAlignment.center : WrapAlignment.start,

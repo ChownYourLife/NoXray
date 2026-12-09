@@ -922,6 +922,9 @@ class AppSettings {
   /// No longer used: each subscription has its own switch now (see [xrayPath] on why it's kept).
   bool updateSubscriptionsViaProxy = true;
   bool autoConnectOnLaunch = false;
+
+  /// No glass, blur or shaders, for GPUs and drivers that draw a blank or black window.
+  bool plainLook = false;
   bool autoReconnect = true;
 
   /// Interface language: 'en' or 'fa' (Persian, right-to-left).
@@ -969,6 +972,7 @@ class AppSettings {
     ..subscriptionsViaProxyByDefault = jBool(j, 'subscriptionsViaProxyByDefault', false)
     ..updateSubscriptionsViaProxy = jBool(j, 'updateSubscriptionsViaProxy', true)
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
+    ..plainLook = jBool(j, 'plainLook', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
     ..language = jStr(j, 'language', 'en') == 'fa' ? 'fa' : 'en'
     ..vpnAppMode = VpnAppMode.parse(j['vpnAppMode'])
@@ -992,6 +996,7 @@ class AppSettings {
         'subscriptionsViaProxyByDefault': subscriptionsViaProxyByDefault,
         'updateSubscriptionsViaProxy': updateSubscriptionsViaProxy,
         'autoConnectOnLaunch': autoConnectOnLaunch,
+        'plainLook': plainLook,
         'autoReconnect': autoReconnect,
         'language': language,
         'vpnAppMode': vpnAppMode.name,

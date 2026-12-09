@@ -34,6 +34,13 @@ class SettingsPage extends StatelessWidget {
           value: state.store.settings.autoReconnect,
           onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v),
         ),
+        if (NX.glass)
+          SettingSwitch(
+            title: tr('Plain look'),
+            subtitle: tr('No glass, blur or shaders. Use it if the window is blank, black or slow. If you can\'t reach this switch, start NoXray with --plain.'),
+            value: state.store.settings.plainLook,
+            onChanged: state.setPlainLook,
+          ),
         if (isDesktop)
           SettingSwitch(
             title: tr('Open at login'),

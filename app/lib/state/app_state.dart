@@ -257,6 +257,7 @@ class AppState extends ChangeNotifier {
     final first = store.nodes.firstOrNull;
     if (store.selected == null && first != null) store.selected = Target.node(first.id);
     ready = true;
+    plainLook.value = plainLookForced || store.settings.plainLook;
     notifyListeners();
     if (onLink != null) unawaited(AppLinks.listen(onLink));
     if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
@@ -441,6 +442,7 @@ class AppState extends ChangeNotifier {
   void _set(ConnStatus value, {String? failure}) {
     status = value;
     failureMessage = failure;
+    if (value != ConnStatus.connected) trafficProblem = null;
     connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
     if (value != ConnStatus.connecting && _applyPending) {
       _applyPending = false;
@@ -508,6 +510,7 @@ class AppState extends ChangeNotifier {
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Connected — ${nameOf(target)}.');
+      unawaited(_checkTraffic(target));
     } on _Cancelled {
       logs.add('Connect cancelled.');
       // disconnect() tears down.
@@ -1106,6 +1109,7 @@ class AppState extends ChangeNotifier {
       _set(ConnStatus.connected);
       traffic.start(_metricsPort);
       logs.add('Applied changes — ${nameOf(target)}.');
+      unawaited(_checkTraffic(target));
     } on _Cancelled {
       // disconnect() tears down.
     } on Object catch (e) {
@@ -1121,6 +1125,45 @@ class AppState extends ChangeNotifier {
       _set(ConnStatus.failed, failure: message);
       show(message, error: true);
     }
+  }
+
+  /// True while the plain look is on: from Settings, or forced by `--plain` / NOXRAY_PLAIN=1 at launch.
+  final plainLook = ValueNotifier<bool>(false);
+  bool plainLookForced = false;
+
+  void setPlainLook(bool on) {
+    mutate((s) => s.settings.plainLook = on);
+    plainLook.value = plainLookForced || on;
+  }
+
+  /// Set when the check after connecting found that nothing loads through the server.
+  String? trafficProblem;
+
+  /// Some servers accept the connection and then pass nothing, so the app would say "connected"
+  /// with no internet. One request through the running proxy tells the two apart.
+  Future<void> _checkTraffic(Target target) async {
+    trafficProblem = null;
+    final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
+    final wait = Duration(seconds: store.settings.latencyTimeout < 4 ? 4 : store.settings.latencyTimeout);
+    String? problem;
+    final watch = Stopwatch()..start();
+    try {
+      final result = await httpGet(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
+      if (result.status >= 400) problem = 'HTTP ${result.status}';
+    } on TimeoutException {
+      problem = tr('Timeout');
+    } on Object catch (e) {
+      problem = _message(e);
+    }
+    if (!isConnected || _runningTarget != target) return;
+    if (problem == null) {
+      logs.add('Traffic check passed (${watch.elapsedMilliseconds} ms).');
+      return;
+    }
+    trafficProblem = tr('Connected, but nothing loads through {0}: {1}', [nameOf(target), problem]);
+    logs.add(trafficProblem!, LogLevel.error);
+    show(trafficProblem!, error: true);
+    notifyListeners();
   }
 
   void restartIfConnected() {
