@@ -2,6 +2,7 @@ package io.github.chownyourlife.noxray
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.VpnService
@@ -25,15 +26,28 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Many phones keep an app at 60 Hz unless it asks for more: take the fastest mode at this resolution.
-        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
-        val now = display.mode
-        display.supportedModes
-            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .maxByOrNull { it.refreshRate }
-            ?.let { best -> window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId } }
+        preferFastestMode()
         // A recreated activity or one reopened from Recents carries the old link again.
         if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) takeLink(intent)
+    }
+
+    // Folding, moving to another display or changing the resolution doesn't recreate the activity
+    // (configChanges): the mode picked for the old display no longer applies and the phone drops to 60 Hz.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        preferFastestMode()
+    }
+
+    /** Many phones keep an app at 60 Hz unless it asks for more: take the fastest mode at this resolution. */
+    private fun preferFastestMode() {
+        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
+        val now = display.mode
+        val best = display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        if (window.attributes.preferredDisplayModeId != best.modeId) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = best.modeId }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

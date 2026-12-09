@@ -91,6 +91,7 @@ class _NoXrayAppState extends State<NoXrayApp> {
                             reduceTransparency: display.reduceTransparency,
                             // Off here still lets Flutter's own high-contrast flag through.
                             increaseContrast: display.increaseContrast ? true : null,
+                            liveBackdrop: !NX.frugalGpu,
                           ),
                           child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
                         ),

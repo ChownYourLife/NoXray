@@ -15,6 +15,14 @@ class NX {
   /// Liquid Glass is the default look; build the classic one with `--dart-define=LIQUID_GLASS=false`.
   static const glass = bool.fromEnvironment('LIQUID_GLASS', defaultValue: true);
 
+  /// Android and Windows: reading back the screen for glass each frame, or redrawing screen-sized
+  /// gradients, costs more than a 120 Hz (or a slow GPU's 60 Hz) frame allows. Glass frosts cached
+  /// copies of the window background there instead. `--dart-define=FRUGAL_GPU=true|false` forces it,
+  /// to compare both paths on one machine.
+  static bool get frugalGpu => bool.hasEnvironment('FRUGAL_GPU')
+      ? const bool.fromEnvironment('FRUGAL_GPU')
+      : defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows;
+
   // Interface surfaces
   static const background = glass ? Color(0xFF0E1528) : Color(0xFF151B28);
   static const sidebar = Color(0xFF182030);
@@ -287,13 +295,13 @@ class NxBackdrop extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => defaultTargetPlatform == TargetPlatform.android
+  Widget build(BuildContext context) => NX.frugalGpu
       ? _CachedBackdrop(painter: painter(context), devicePixelRatio: MediaQuery.devicePixelRatioOf(context), child: child)
       : CustomPaint(painter: painter(context), child: child);
 }
 
-/// The window background drawn once into an image and redrawn from it. On Android its gradient and
-/// three screen-sized glows filled the screen four times over every frame.
+/// The window background drawn once into an image and redrawn from it. Its gradient and three
+/// screen-sized glows filled the screen four times over every frame.
 class _CachedBackdrop extends SingleChildRenderObjectWidget {
   const _CachedBackdrop({required this.painter, required this.devicePixelRatio, super.child});
   final CustomPainter painter;

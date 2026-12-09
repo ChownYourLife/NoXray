@@ -62,6 +62,17 @@ void main() {
         1);
   });
 
+  testWidgets('with live backdrops off (Android, Windows) glass never reads the screen', (tester) async {
+    Widget frugal(Widget glass) =>
+        GlassTheme(style: const GlassStyle(liveBackdrop: false), child: glass);
+    expect(await backdropLayers(tester, frugal(const GlassSurface())), 0);
+    expect(await backdropLayers(tester, frugal(const GlassSurface(large: true))), 0);
+    expect(
+        await backdropLayers(
+            tester, frugal(const GlassStillBackdrop(painter: _Fill(), child: GlassSurface(child: GlassSurface())))),
+        0);
+  });
+
   testWidgets('on Android the window background is redrawn from a cached copy that looks the same', (tester) async {
     tester.view.physicalSize = const Size(240, 160);
     tester.view.devicePixelRatio = 1;
