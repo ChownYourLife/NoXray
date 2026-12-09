@@ -65,6 +65,29 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 
 If you don't have a subscription yet, our bot [@NodelayVpNBot](https://t.me/NodelayVpNBot) can set you up.
 
+## 🔏 Check a download
+
+If you got NoXray from somewhere other than this page, check it before you run it. Every release has
+`SHA256SUMS.txt`, signed with NoXray's release key as `SHA256SUMS.txt.asc`. The key is
+[`noxray-release-key.asc`](noxray-release-key.asc) and its fingerprint is:
+
+```
+BBFE 09CA C5C9 0BE3 5AE4  37D1 7EE2 CD3D 4DD2 DA6D
+```
+
+Download both files from the release into the folder with your download, then:
+
+```bash
+gpg --import noxray-release-key.asc
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+`gpg` should say `Good signature from "NoXray releases"` and show the fingerprint above. Its warning
+that the key isn't certified is normal. `sha256sum` should print `OK` next to your file; on macOS,
+use `shasum -a 256 -c --ignore-missing SHA256SUMS.txt`. Anything else means the file was changed:
+don't run it.
+
 ## 🛠️ Build it yourself
 
 You'll need [Flutter](https://flutter.dev), [Go](https://go.dev) and, on macOS, Xcode:
