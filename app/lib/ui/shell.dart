@@ -349,7 +349,7 @@ class _Sidebar extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [Color(0x2E6291F5), Color(0x16FFFFFF)],
+                          colors: [Color(0x2E62D5F5), Color(0x16FFFFFF)],
                         ),
                         borderRadius: BorderRadius.all(Radius.circular(12)),
                         border: Border.fromBorderSide(BorderSide(color: Color(0x2EFFFFFF), width: 0.8)),

@@ -19,6 +19,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -929,6 +930,12 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
 
   void _onMove(PointerMoveEvent e) {
     if (_down == null) return;
+    // A finger that moves past the touch slop is scrolling the page, not pressing this control:
+    // let go, so labels don't squash and stretch under every scroll.
+    if (e.kind == PointerDeviceKind.touch && (e.localPosition - _down!).distance > kTouchSlop) {
+      _onUp();
+      return;
+    }
     setState(() => _glowCenter = e.localPosition);
     if (!widget.stretch || GlassEnvironment.of(context).reduceMotion) return;
     final d = e.localPosition - _down!;

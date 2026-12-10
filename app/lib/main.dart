@@ -92,7 +92,7 @@ class _NoXrayAppState extends State<NoXrayApp> {
                             blurSigma: 10.0,
                             largeBlurSigma: 20.0,
                             saturation: 1.85,
-                            darkTint: const Color(0xFF131B2E),
+                            darkTint: const Color(0xFF192428),
                             tintAlpha: 0.14,
                             largeTintAlpha: 0.24,
                             reduceTransparency: display.reduceTransparency || plain,

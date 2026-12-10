@@ -242,18 +242,8 @@ class _HaloPainter extends CustomPainter {
       );
     }
 
-    switch (status) {
-      case ConnStatus.connected:
-        final dx = size.width * 0.14;
-        halo(center.translate(-dx, 0), NX.signalBlue.withValues(alpha: 0.24));
-        halo(center.translate(dx, 0), NX.blaze.withValues(alpha: 0.20));
-      case ConnStatus.connecting || ConnStatus.disconnecting:
-        halo(center, NX.signalBlue.withValues(alpha: 0.22));
-      case ConnStatus.failed:
-        halo(center, NX.alert.withValues(alpha: 0.20));
-      case ConnStatus.disconnected:
-        if (hover) halo(center, const Color(0x16FFFFFF));
-    }
+    // Only a faint hover cue: the ring already says the state, so no coloured glow around it.
+    if (status == ConnStatus.disconnected && hover) halo(center, const Color(0x16FFFFFF));
   }
 
   @override
@@ -280,19 +270,14 @@ class _RingPainter extends CustomPainter {
       ..isAntiAlias = true;
     switch (status) {
       case ConnStatus.connected:
-        ring.shader = const SweepGradient(
-          colors: [NX.blaze, NX.blaze, NX.signalBlue, NX.signalBlue],
-          stops: [0, 0.5, 0.5, 1],
-          transform: GradientRotation(-math.pi / 2),
-        ).createShader(rect);
-        canvas.drawOval(rect, ring);
+        canvas.drawOval(rect, ring..color = NX.proxyData);
       case ConnStatus.connecting || ConnStatus.disconnecting:
         canvas.drawOval(rect, ring..color = glass ? const Color(0x22FFFFFF) : NX.control);
         final arc = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
           ..strokeCap = StrokeCap.round
-          ..color = NX.signalBlue;
+          ..color = NX.proxyData;
         canvas.drawArc(rect, -math.pi / 2 + turn * 2 * math.pi, 0.28 * 2 * math.pi, false, arc);
       case ConnStatus.failed:
         canvas.drawOval(rect, ring..color = NX.alert.withValues(alpha: 0.75));

@@ -538,14 +538,11 @@ class StatTile extends StatelessWidget {
           Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
         ]),
         const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: AlignmentDirectional.centerStart,
-          child: Text(
-            value,
-            textDirection: TextDirection.ltr,
-            style: NX.display(20).copyWith(fontFeatures: NX.tabular),
-          ),
+        // One size always: scaling to fit made the figures grow and shrink as the values changed.
+        Text(
+          value,
+          textDirection: TextDirection.ltr,
+          style: NX.display(20).copyWith(fontFeatures: NX.tabular),
         ),
       ]);
 }
@@ -574,11 +571,7 @@ class ShareBar extends StatelessWidget {
                       Expanded(
                         flex: proxy,
                         child: Container(
-                          decoration: NX.glass
-                              ? const BoxDecoration(
-                                  gradient: LinearGradient(colors: [Color(0xFF2874FF), Color(0xFF5390FF)]),
-                                )
-                              : const BoxDecoration(color: NX.proxyData),
+                          decoration: const BoxDecoration(color: NX.proxyData),
                         ),
                       ),
                     if (proxy > 0 && direct > 0) const SizedBox(width: 2),
@@ -586,11 +579,7 @@ class ShareBar extends StatelessWidget {
                       Expanded(
                         flex: direct,
                         child: Container(
-                          decoration: NX.glass
-                              ? const BoxDecoration(
-                                  gradient: LinearGradient(colors: [Color(0xFFE87A00), Color(0xFFFF9B38)]),
-                                )
-                              : const BoxDecoration(color: NX.directData),
+                          decoration: const BoxDecoration(color: NX.directData),
                         ),
                       ),
                   ]),
