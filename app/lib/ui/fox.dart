@@ -270,14 +270,19 @@ class _RingPainter extends CustomPainter {
       ..isAntiAlias = true;
     switch (status) {
       case ConnStatus.connected:
-        canvas.drawOval(rect, ring..color = NX.proxyData);
+        ring.shader = const SweepGradient(
+          colors: [NX.blaze, NX.blaze, NX.signalBlue, NX.signalBlue],
+          stops: [0, 0.5, 0.5, 1],
+          transform: GradientRotation(-math.pi / 2),
+        ).createShader(rect);
+        canvas.drawOval(rect, ring);
       case ConnStatus.connecting || ConnStatus.disconnecting:
         canvas.drawOval(rect, ring..color = glass ? const Color(0x22FFFFFF) : NX.control);
         final arc = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = width
           ..strokeCap = StrokeCap.round
-          ..color = NX.proxyData;
+          ..color = NX.signalBlue;
         canvas.drawArc(rect, -math.pi / 2 + turn * 2 * math.pi, 0.28 * 2 * math.pi, false, arc);
       case ConnStatus.failed:
         canvas.drawOval(rect, ring..color = NX.alert.withValues(alpha: 0.75));

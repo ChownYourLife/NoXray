@@ -8,9 +8,9 @@ import 'package:flutter/rendering.dart';
 import '../l10n/l10n.dart';
 import 'liquid_glass.dart';
 
-/// NoXray's look: Sanzo Wada's combination #140 (Slate Color #34454c, Antwerp Blue #007190,
-/// Golden Yellow #f3a257). Darker steps of slate for the interface, Antwerp Blue for controls and
-/// "through the proxy", Golden Yellow for "direct". The fox alone keeps the logo's exact colours.
+/// NoXray's look, from the NoDelay identity: calm grey-navy for the interface (easy on the eyes
+/// in long sessions) and the logo's exact colours for the fox and for charts.
+/// Blue means "through the proxy", orange means "direct".
 class NX {
   /// Liquid Glass is the default look; build the classic one with `--dart-define=LIQUID_GLASS=false`.
   static const glass = bool.fromEnvironment('LIQUID_GLASS', defaultValue: true);
@@ -24,14 +24,14 @@ class NX {
       : defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows;
 
   // Interface surfaces
-  static const background = glass ? Color(0xFF151E21) : Color(0xFF192124);
-  static const sidebar = Color(0xFF1D272B);
-  static const card = Color(0xFF212A2E);
-  static const raised = Color(0xFF2B373C);
-  static const line = Color(0xFF2E3B40);
-  static const control = Color(0xFF38474D);
-  static const switchOff = Color(0xFF4D5D63);
-  static const selectedRow = Color(0xFF27353A);
+  static const background = glass ? Color(0xFF0E1528) : Color(0xFF151B28);
+  static const sidebar = Color(0xFF182030);
+  static const card = Color(0xFF1C2433);
+  static const raised = Color(0xFF252F42);
+  static const line = Color(0xFF283146);
+  static const control = Color(0xFF313C54);
+  static const switchOff = Color(0xFF46516A);
+  static const selectedRow = Color(0xFF212B40);
 
   /// Fills for things drawn on top of glass (glass never sits on glass).
   static const chromeFill = Color(0x14FFFFFF);
@@ -48,28 +48,28 @@ class NX {
       glass ? StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
 
   // Text (all at least 4.5:1 on cards)
-  static const text = Color(0xFFE9EEF0);
-  static const secondaryText = Color(0xFFADBBC0);
-  static const tertiaryText = Color(0xFF95A3A9);
-  static const blueText = Color(0xFF6CC6DE);
-  static const orangeText = Color(0xFFF3A257);
+  static const text = Color(0xFFE6EAF3);
+  static const secondaryText = Color(0xFFA7B1C6);
+  static const tertiaryText = Color(0xFF8E99B0);
+  static const blueText = Color(0xFF8FB0F5);
+  static const orangeText = Color(0xFFF0A458);
   static const alert = Color(0xFFF0848F);
 
-  /// Buttons, switches and checkboxes: Antwerp Blue, exact (white text on it is 5.6:1).
-  static const accent = Color(0xFF007190);
+  /// Buttons, switches and checkboxes: a calmer step of the logo blue.
+  static const accent = Color(0xFF3567D6);
 
   /// Selected segments get a tint instead of a solid accent block.
-  static const selectedFill = Color(0xFF12404D);
-  static const selectedText = Color(0xFFC6E9F2);
-  static const radio = Color(0xFF3FA6C4);
+  static const selectedFill = Color(0xFF263556);
+  static const selectedText = Color(0xFFC5D5FA);
+  static const radio = Color(0xFF6E95EB);
 
   // Badges: background tint and text
-  static const blueTint = Color(0xFF133947);
-  static const blueTintText = Color(0xFF9FD9EA);
-  static const orangeTint = Color(0xFF3A2E20);
+  static const blueTint = Color(0xFF22345A);
+  static const blueTintText = Color(0xFFA9C2F5);
+  static const orangeTint = Color(0xFF382D25);
   static const redTint = Color(0xFF3B252D);
   static const redTintText = Color(0xFFF09AA5);
-  static const neutralTintText = Color(0xFFC7D0D4);
+  static const neutralTintText = Color(0xFFC3CAD8);
 
   // The logo's colours, exact
   static const night = Color(0xFF0A1530);
@@ -77,10 +77,9 @@ class NX {
   static const blaze = Color(0xFFFF8A00);
   static const frost = Color(0xFFF4F7FF);
 
-  // Charts: a lighter step of Antwerp Blue (4.5:1 on cards) against Golden Yellow; blue and
-  // yellow stay apart for colour-blind eyes.
-  static const proxyData = Color(0xFF1A9BC2);
-  static const directData = Color(0xFFF3A257);
+  // Charts: a pair checked for colour-blind separation on cards
+  static const proxyData = signalBlue;
+  static const directData = Color(0xFFE87A00);
 
   /// Persian text uses the bundled Vazirmatn; English keeps the platform font.
   /// Styles that don't inherit from the theme (button and menu text) must set this themselves.
@@ -141,7 +140,7 @@ ThemeData buildTheme() {
     onPrimary: Colors.white,
     primaryContainer: NX.selectedFill,
     onPrimaryContainer: NX.selectedText,
-    secondary: NX.directData,
+    secondary: NX.blaze,
     onSecondary: NX.night,
     surface: NX.card,
     onSurface: NX.text,
@@ -194,7 +193,7 @@ ThemeData buildTheme() {
     radioTheme: RadioThemeData(fillColor: WidgetStateProperty.all(NX.radio)),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: NX.glass ? const Color(0x5A10171A) : NX.background,
+      fillColor: NX.glass ? const Color(0x5A0A1020) : NX.background,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       hintStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.tertiaryText),
@@ -246,7 +245,7 @@ ThemeData buildTheme() {
     ),
     popupMenuTheme: PopupMenuThemeData(
       // Large glass is the most opaque kind; Flutter menus can't blur, so they get the near-opaque end.
-      color: NX.glass ? const Color(0xE8192429) : NX.raised,
+      color: NX.glass ? const Color(0xE8141C2E) : NX.raised,
       elevation: NX.glass ? 12 : null,
       surfaceTintColor: Colors.transparent,
       textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.text, fontSize: 13),
@@ -256,13 +255,13 @@ ThemeData buildTheme() {
     ),
     dialogTheme: NX.glass
         ? DialogThemeData(
-            backgroundColor: const Color(0xEA192429),
+            backgroundColor: const Color(0xEA141C2E),
             shape: RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(28), side: const BorderSide(color: Color(0x24FFFFFF))))
         : null,
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-          color: NX.glass ? const Color(0xEA1E2C32) : NX.raised,
+          color: NX.glass ? const Color(0xEA182238) : NX.raised,
           borderRadius: BorderRadius.circular(NX.glass ? 10 : 6),
           border: Border.all(color: NX.glass ? const Color(0x24FFFFFF) : NX.line)),
       textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.text, fontSize: 12),
@@ -387,7 +386,7 @@ class _BackdropPainter extends CustomPainter {
         ..shader = ui.Gradient.linear(
           rect.topCenter,
           rect.bottomCenter,
-          const [Color(0xFF192429), Color(0xFF161F23), Color(0xFF0D1315)],
+          const [Color(0xFF101932), Color(0xFF0E162B), Color(0xFF080D1A)],
           const [0, 0.48, 1],
         ),
     );
@@ -406,12 +405,12 @@ class _BackdropPainter extends CustomPainter {
     }
 
     final w = size.width, h = size.height;
-    // Top-left Antwerp Blue pool behind the floating sidebar and hero card.
-    glow(Offset(w * 0.16, h * 0.14), math.max(w, h) * 0.62, NX.accent.withValues(alpha: 0.2));
-    // Upper-right lighter Antwerp pool behind floating header actions.
-    glow(Offset(w * 0.86, h * 0.08), math.max(w, h) * 0.48, NX.proxyData.withValues(alpha: 0.08));
-    // Lower-right faint Golden Yellow horizon.
-    glow(Offset(w * 0.84, h * 0.88), math.max(w, h) * 0.54, NX.directData.withValues(alpha: 0.06));
+    // Top-left Signal Blue pool behind the floating sidebar and hero card.
+    glow(Offset(w * 0.16, h * 0.14), math.max(w, h) * 0.62, NX.signalBlue.withValues(alpha: 0.17));
+    // Upper-right cool sapphire pool behind floating header actions.
+    glow(Offset(w * 0.86, h * 0.08), math.max(w, h) * 0.48, const Color(0xFF4F7DF2).withValues(alpha: 0.11));
+    // Lower-right subtle warm Blaze horizon echo of the NoDelay duality.
+    glow(Offset(w * 0.84, h * 0.88), math.max(w, h) * 0.54, NX.blaze.withValues(alpha: 0.07));
   }
 
   @override

@@ -571,7 +571,11 @@ class ShareBar extends StatelessWidget {
                       Expanded(
                         flex: proxy,
                         child: Container(
-                          decoration: const BoxDecoration(color: NX.proxyData),
+                          decoration: NX.glass
+                              ? const BoxDecoration(
+                                  gradient: LinearGradient(colors: [Color(0xFF2874FF), Color(0xFF5390FF)]),
+                                )
+                              : const BoxDecoration(color: NX.proxyData),
                         ),
                       ),
                     if (proxy > 0 && direct > 0) const SizedBox(width: 2),
@@ -579,7 +583,11 @@ class ShareBar extends StatelessWidget {
                       Expanded(
                         flex: direct,
                         child: Container(
-                          decoration: const BoxDecoration(color: NX.directData),
+                          decoration: NX.glass
+                              ? const BoxDecoration(
+                                  gradient: LinearGradient(colors: [Color(0xFFE87A00), Color(0xFFFF9B38)]),
+                                )
+                              : const BoxDecoration(color: NX.directData),
                         ),
                       ),
                   ]),

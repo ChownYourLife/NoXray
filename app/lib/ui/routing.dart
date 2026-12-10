@@ -152,7 +152,7 @@ class _RuleRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: NX.glass ? const Color(0x9E1C282D) : NX.card,
+        color: NX.glass ? const Color(0x9E161F33) : NX.card,
         borderRadius: BorderRadius.circular(NX.glass ? 14 : 10),
         child: InkWell(
           borderRadius: BorderRadius.circular(NX.glass ? 14 : 10),

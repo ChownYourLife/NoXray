@@ -97,7 +97,7 @@ class _SmokedGlassPainter extends BoxPainter {
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xB8212F34), Color(0xA8182327)],
+            colors: [Color(0xB81B253A), Color(0xA8131B2C)],
           ),
         ).createBoxPainter(onChanged);
 
@@ -460,7 +460,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
                 opacity: contentOpacity,
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
-                    color: NX.glass ? const Color(0xFF192429) : NX.raised,
+                    color: NX.glass ? const Color(0xFF141C2E) : NX.raised,
                     shape: shape.copyWith(side: BorderSide(color: NX.glass ? const Color(0x28FFFFFF) : NX.line)),
                     shadows: const [BoxShadow(color: Color(0x55000000), blurRadius: 24, offset: Offset(0, 10))],
                   ),
@@ -581,7 +581,7 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
     final fg = e.destructive ? NX.alert : (e.selected ? NX.selectedText : NX.text);
     final bg = _hover
         ? (e.destructive ? NX.alert.withValues(alpha: 0.14) : const Color(0x18FFFFFF))
-        : (e.selected ? const Color(0x224DD1F5) : Colors.transparent);
+        : (e.selected ? const Color(0x224D82F5) : Colors.transparent);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -889,7 +889,7 @@ class SegmentedChoice<T> extends StatelessWidget {
               gradient: const LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Color(0x523EBDE0), Color(0x36287D94)],
+                colors: [Color(0x523E6FE0), Color(0x36284794)],
               ),
               borderRadius: BorderRadius.circular(height / 2),
               border: Border.all(color: const Color(0x38FFFFFF), width: 0.8),
@@ -903,7 +903,7 @@ class SegmentedChoice<T> extends StatelessWidget {
       height: height,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: NX.glass ? const Color(0x6610171A) : NX.background,
+        color: NX.glass ? const Color(0x660A1020) : NX.background,
         borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 9),
         border: Border.all(color: NX.glass ? const Color(0x16FFFFFF) : NX.line),
       ),
@@ -1084,7 +1084,7 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
   Widget build(BuildContext context) {
     final current = widget.items.where((i) => i.$1 == widget.value).firstOrNull?.$2 ?? '';
     final bg = NX.glass
-        ? (_hover || _open ? const Color(0x701C292E) : const Color(0x5A10171A))
+        ? (_hover || _open ? const Color(0x70141E36) : const Color(0x5A0A1020))
         : (_hover || _open ? NX.raised : NX.background);
     final border = NX.glass
         ? (_open
@@ -1165,7 +1165,7 @@ class BannerView extends StatelessWidget {
               child: NX.glass
                   ? GlassSurface(
                       shape: const StadiumBorder(),
-                      tint: banner.isError ? const Color(0xFF9E2E3D) : const Color(0xFF2197B8),
+                      tint: banner.isError ? const Color(0xFF9E2E3D) : const Color(0xFF2152B8),
                       child: Material(
                         type: MaterialType.transparency,
                         child: InkWell(
@@ -1229,7 +1229,7 @@ Future<T?> showNxDialog<T>({
 }) =>
     showDialog<T>(
       context: context,
-      barrierColor: NX.glass ? const Color(0x660A0E10) : null,
+      barrierColor: NX.glass ? const Color(0x66060A14) : null,
       builder: builder,
     );
 
@@ -1311,7 +1311,7 @@ class NxGlassDialog extends StatelessWidget {
       child: env.reduceTransparency || env.increaseContrast
           ? DecoratedBox(
               decoration: ShapeDecoration(
-                color: const Color(0xFF192429),
+                color: const Color(0xFF141C2E),
                 shape: shape.copyWith(side: const BorderSide(color: Color(0x28FFFFFF))),
               ),
               child: Material(type: MaterialType.transparency, child: body),
@@ -1383,7 +1383,7 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: NX.glass ? const Color(0x6610171A) : NX.background,
+                  color: NX.glass ? const Color(0x660A1020) : NX.background,
                   borderRadius: BorderRadius.circular(12),
                   border: NX.glass ? Border.all(color: const Color(0x16FFFFFF)) : null,
                 ),

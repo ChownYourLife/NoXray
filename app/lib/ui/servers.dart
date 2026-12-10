@@ -97,7 +97,7 @@ class _ServersPageState extends State<ServersPage> {
           hintText: tr('Search servers'),
           prefixIcon: const Icon(Icons.search_rounded, size: 17, color: NX.tertiaryText),
           prefixIconConstraints: const BoxConstraints(minWidth: 38),
-          fillColor: NX.glass ? const Color(0x5A10171A) : NX.sidebar,
+          fillColor: NX.glass ? const Color(0x5A0A1020) : NX.sidebar,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
           enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(NX.glass ? 20 : 9),
@@ -212,12 +212,12 @@ class _Chips extends StatelessWidget {
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   backgroundColor: on
-                      ? (NX.glass ? const Color(0x3835B3D6) : NX.selectedFill)
+                      ? (NX.glass ? const Color(0x383567D6) : NX.selectedFill)
                       : (NX.glass ? NX.chromeFill : Colors.transparent),
                   foregroundColor: on ? NX.selectedText : NX.secondaryText,
                   side: BorderSide(
                     color: on
-                        ? (NX.glass ? const Color(0x557EDEF8) : const Color(0xFF496976))
+                        ? (NX.glass ? const Color(0x557EA6F8) : const Color(0xFF3A5285))
                         : (NX.glass ? const Color(0x1AFFFFFF) : NX.control),
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -664,7 +664,7 @@ class _Radio extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(color: selected ? NX.radio : const Color(0xFF516066), width: 2),
+              border: Border.all(color: selected ? NX.radio : const Color(0xFF4A556D), width: 2),
             ),
             child: Container(
               width: 10,
