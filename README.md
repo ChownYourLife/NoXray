@@ -108,20 +108,7 @@ bash tool/build_macos.sh --install
 
 This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and installs the app in `/Applications`. Building for Windows or Linux, and how the core build works, is covered in [app/README.md](app/README.md).
 
-## 📜 Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
-
-- Committers and reviewers: [ChownYourLife](https://github.com/ChownYourLife)
-- Approvers: [ChownYourLife](https://github.com/ChownYourLife)
-
-On Windows, `noxray.exe` and the installer are signed. The Xray core in the `core` folder
-(`xray.exe`, `wxray.exe`) is built from [NoDelay's Xray fork](https://github.com/T3ST3ST3R0N/Xray-core)
-and isn't signed. Every release also has GPG-signed checksums: see
-[Check a download](#-check-a-download).
-
-### Privacy
+## 🔒 Privacy
 
 This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it. In practice it connects only to:
