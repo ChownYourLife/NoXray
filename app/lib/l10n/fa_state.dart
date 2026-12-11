@@ -69,6 +69,7 @@ const faState = <String, String>{
       'تست تأخیر در این پلتفرم به سرویس VPN نیاز دارد که هنوز اضافه نشده است.',
   'None of these servers responded.': 'هیچ‌کدام از این سرورها پاسخ ندادند.',
   'Fastest: {0} ({1} ms).': 'سریع‌ترین: {0} ({1} میلی‌ثانیه).',
+  '“{0}” is no longer in {1}. Switched to {2}.': '«{0}» دیگر در {1} نیست. به {2} تغییر کرد.',
   'On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.':
       'در گوشی‌ها از تنظیم سیستمی «VPN همیشه روشن» همراه با «مسدود کردن اتصال‌های بدون VPN» استفاده کنید.',
   "The kill switch isn't available on this platform yet.":

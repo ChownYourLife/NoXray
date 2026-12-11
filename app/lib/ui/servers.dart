@@ -90,6 +90,7 @@ class _ServersPageState extends State<ServersPage> {
     final search = SizedBox(
       height: 38,
       child: TextField(
+        focusNode: serverSearchFocus,
         onChanged: (v) => setState(() => _query = v),
         style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
@@ -323,7 +324,10 @@ class _GroupHeader extends StatelessWidget {
       );
 }
 
-/// Test delay · spam ping · use fastest · sort by delay (icon buttons) for a list of servers.
+/// The server search field, so ⌘F (Ctrl+F) can focus it from anywhere.
+final serverSearchFocus = FocusNode();
+
+/// Test delay · test delay 5 times · use fastest · sort by delay (icon buttons) for a list of servers.
 List<Widget> _speedButtons(AppState state, List<Node> nodes, {required VoidCallback onSort}) {
   final busy = nodes.any((n) => state.testing.contains(n.id));
   final enabled = nodes.isNotEmpty && !busy;
@@ -334,7 +338,7 @@ List<Widget> _speedButtons(AppState state, List<Node> nodes, {required VoidCallb
       icon: const Icon(Icons.speed_rounded, size: 18),
     ),
     IconButton(
-      tooltip: tr('Spam ping'),
+      tooltip: tr('Test delay 5 times'),
       onPressed: enabled ? () => state.testLatency(nodes.map((n) => Target.node(n.id)).toList(), rounds: 5) : null,
       icon: const Icon(Icons.repeat_rounded, size: 18),
     ),
@@ -576,7 +580,7 @@ class NodeRow extends StatelessWidget {
         NxMenuAction(
             value: () => state.testLatency([Target.node(node.id)], rounds: 5),
             icon: Icons.repeat_rounded,
-            label: tr('Spam ping')),
+            label: tr('Test delay 5 times')),
         const NxMenuDivider(),
         NxMenuAction(
             value: () => showNodeEditor(context, node.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),

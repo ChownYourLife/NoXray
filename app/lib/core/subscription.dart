@@ -136,6 +136,13 @@ class SubscriptionDecoder {
     }).toList();
   }
 
+  /// Entries some panels add to show data used, days left or a support contact. They carry a
+  /// placeholder server, so NoXray never switches to one on its own.
+  static bool isNotice(Node node) => _notice.hasMatch(node.name);
+
+  static final _notice = RegExp(r'حجم|مصرف|باقی\s*مانده|انقضا|منقضی|@\w*bot\b|channel:|remaining|expire|traffic left|days? left',
+      caseSensitive: false);
+
   /// Keeps node IDs stable across refreshes so selections, chains and rules keep working.
   static List<Node> reconcile(List<Node> old, List<Node> incoming, String subscriptionID) {
     final byIdentity = <String, Node>{};

@@ -96,6 +96,22 @@ const faRouting = <String, String>{
       'ترافیک طبق قوانین شما می‌رود. هر چه با آن‌ها منطبق نباشد از پروکسی عبور می‌کند.',
   'Everything goes through the proxy, except the local network when Bypass LAN is on.':
       'همه چیز از پروکسی می‌رود، جز شبکهٔ محلی وقتی «دور زدن شبکهٔ محلی» روشن است.',
+  'Everything goes through the proxy, except the local network when Bypass local network is on.':
+      'همه چیز از پروکسی می‌رود، جز شبکهٔ محلی وقتی «دور زدن شبکهٔ محلی» روشن است.',
+
+  // Dashboard: status strip and details
+  'Apps that use the system proxy': 'برنامه‌هایی که از پروکسی سیستم استفاده می‌کنند',
+  'All apps (TUN)': 'همهٔ برنامه‌ها (TUN)',
+  'Only apps set up by hand': 'فقط برنامه‌هایی که دستی تنظیم شده‌اند',
+  'Kill switch on': 'کیل‌سوییچ روشن',
+  'Kill switch off': 'کیل‌سوییچ خاموش',
+  'Kill switch blocking': 'کیل‌سوییچ در حال مسدودسازی',
+  'Details': 'جزئیات',
+  'Hide details': 'پنهان کردن جزئیات',
+  'Server: {0}': 'سرور: {0}',
+  'Which apps go through NoXray': 'کدام برنامه‌ها از NoXray عبور کنند',
+  'Nothing yet. Each day you connect shows up here, with the servers you used most.':
+      'هنوز چیزی نیست. هر روزی که وصل شوید اینجا نشان داده می‌شود، همراه با سرورهایی که بیشتر استفاده کرده‌اید.',
   'Nothing goes through the proxy. The local ports stay open for testing.':
       'هیچ چیز از پروکسی نمی‌رود. پورت‌های محلی برای آزمایش باز می‌مانند.',
   'Bypass LAN': 'دور زدن شبکهٔ محلی',

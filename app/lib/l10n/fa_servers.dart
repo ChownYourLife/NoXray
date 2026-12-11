@@ -12,6 +12,7 @@ const faServers = <String, String>{
   '{0} chains': '{0} زنجیره',
   'Use fastest': 'استفاده از سریع‌ترین',
   'Spam ping': 'پینگ پشت‌سرهم',
+  'Test delay 5 times': 'تست تأخیر ۵ بار',
   'Sort by delay': 'مرتب‌سازی بر اساس تأخیر',
   'update failed': 'به‌روزرسانی ناموفق بود',
   'not updated yet': 'هنوز به‌روزرسانی نشده',

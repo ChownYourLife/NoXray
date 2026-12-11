@@ -143,7 +143,9 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
     final label = widget.status == ConnStatus.connecting ? tr('Cancel') : (on ? tr('Disconnect') : tr('Connect'));
     // Pressing it while connecting cancels; only a disconnect in progress can't be interrupted.
     final locked = widget.status == ConnStatus.disconnecting;
-    final markTint = connected ? null : NX.text.withValues(alpha: _busy ? 0.72 : (_hover ? 0.56 : 0.34));
+    // Off: the logo's own colours, dimmed, so the fox reads as ready to press rather than disabled.
+    final idle = !connected && !_busy;
+    final fox = FoxMark(size: widget.size * 0.5, tint: _busy ? NX.text.withValues(alpha: 0.72) : null);
     // Its own layer: the spinning arc repaints alone, not the card around it.
     final ring = RepaintBoundary(
       child: AnimatedBuilder(
@@ -152,13 +154,33 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
           painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover, glass: NX.glass),
           child: child,
         ),
-        child: Center(child: FoxMark(size: widget.size * 0.56, tint: markTint)),
+        child: Stack(alignment: Alignment.center, children: [
+          AnimatedOpacity(
+            opacity: idle ? (_hover ? 0.9 : 0.72) : 1,
+            duration: const Duration(milliseconds: 160),
+            child: fox,
+          ),
+          // The button's own name under the fox; screen readers already get it from the button.
+          if (idle)
+            Align(
+              alignment: const Alignment(0, 0.7),
+              child: ExcludeSemantics(
+                child: Text(label,
+                    style: TextStyle(
+                        fontFamily: NX.font,
+                        fontFamilyFallback: NX.fontFallback,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: _hover ? NX.text : NX.secondaryText)),
+              ),
+            ),
+        ]),
       ),
     );
 
     if (NX.glass) {
       return Tooltip(
-        message: label,
+        message: NX.withShortcut(label, '↩'),
         child: MouseRegion(
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
@@ -188,7 +210,7 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
       button: true,
       label: label,
       child: Tooltip(
-        message: label,
+        message: NX.withShortcut(label, '↩'),
         child: MouseRegion(
           cursor: locked ? SystemMouseCursors.basic : SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hover = true),
@@ -220,18 +242,8 @@ class _HaloPainter extends CustomPainter {
       );
     }
 
-    switch (status) {
-      case ConnStatus.connected:
-        final dx = size.width * 0.14;
-        halo(center.translate(-dx, 0), NX.signalBlue.withValues(alpha: 0.24));
-        halo(center.translate(dx, 0), NX.blaze.withValues(alpha: 0.20));
-      case ConnStatus.connecting || ConnStatus.disconnecting:
-        halo(center, NX.signalBlue.withValues(alpha: 0.22));
-      case ConnStatus.failed:
-        halo(center, NX.alert.withValues(alpha: 0.20));
-      case ConnStatus.disconnected:
-        if (hover) halo(center, const Color(0x16FFFFFF));
-    }
+    // Only a faint hover cue: the ring already says the state, so no coloured glow around it.
+    if (status == ConnStatus.disconnected && hover) halo(center, const Color(0x16FFFFFF));
   }
 
   @override

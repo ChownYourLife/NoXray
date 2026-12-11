@@ -69,10 +69,27 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
+    // ⌘ on macOS, Ctrl elsewhere.
+    SingleActivator key(LogicalKeyboardKey k) => SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS);
+    const digits = [
+      LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+    ];
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true): state.importFromClipboard,
         const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): state.importFromClipboard,
+        for (var i = 0; i < Section.values.length; i++) key(digits[i]): () => _go(Section.values[i]),
+        key(LogicalKeyboardKey.enter): () {
+          if (state.ready && state.status != ConnStatus.disconnecting) state.toggleConnection();
+        },
+        key(LogicalKeyboardKey.keyT): () {
+          if (state.ready && state.store.nodes.isNotEmpty) state.testAll();
+        },
+        key(LogicalKeyboardKey.keyF): () {
+          _go(Section.servers);
+          WidgetsBinding.instance.addPostFrameCallback((_) => serverSearchFocus.requestFocus());
+        },
       },
       child: Focus(autofocus: true, child: _layout(context, state)),
     );
@@ -277,13 +294,23 @@ class _Sidebar extends StatelessWidget {
       child: Row(children: [
         const FoxMark(size: 30),
         const SizedBox(width: 11),
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('NoXray', style: NX.display(17, weight: FontWeight.w700)),
-          Text(tr('by NoDelay'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
-        ]),
-        const Spacer(),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('NoXray', maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: NX.display(17, weight: FontWeight.w700)),
+            Text(tr('by NoDelay'),
+                maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+          ]),
+        ),
+        IconButton(
+          tooltip: tr('Telegram channel'),
+          onPressed: _openTelegramChannel,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.telegram, size: 19, color: _telegramBlue),
+        ),
+        const SizedBox(width: 2),
         Tooltip(
-          message: tr('Language'),
+          // Names the language a tap switches to, in that language.
+          message: isPersian ? 'English' : 'فارسی',
           child: OutlinedButton.icon(
             onPressed: state.switchLanguage,
             style: OutlinedButton.styleFrom(
@@ -341,23 +368,6 @@ class _Sidebar extends StatelessWidget {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: _openTelegramChannel,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 36),
-                foregroundColor: NX.secondaryText,
-                backgroundColor: NX.glass ? NX.chromeFill : null,
-                side: BorderSide(color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
-              ),
-              icon: const Icon(Icons.telegram, size: 18, color: _telegramBlue),
-              label: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 13)),
-            ),
-          ),
-        ),
         const _SidebarStatus(),
       ]);
     if (!NX.glass) return Container(width: width, color: NX.sidebar, child: body);
@@ -394,7 +404,9 @@ class _NavItem extends StatelessWidget {
             borderRadius: BorderRadius.circular(NX.glass ? 12 : 8),
             hoverColor: NX.glass ? const Color(0x10FFFFFF) : null,
             onTap: onTap,
-            child: Padding(
+            child: _shortcutHint(
+              NX.shortcut('${Section.values.indexOf(section) + 1}'),
+              Padding(
               padding: EdgeInsets.symmetric(horizontal: 10, vertical: NX.glass ? 0 : 9),
               child: Row(children: [
                 Icon(section.icon, size: 18, color: selected ? NX.blueText : NX.tertiaryText),
@@ -412,9 +424,13 @@ class _NavItem extends StatelessWidget {
                       style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText, fontFeatures: NX.tabular)),
               ]),
             ),
+            ),
           ),
         ),
       );
+
+  static Widget _shortcutHint(String? keys, Widget child) =>
+      keys == null ? child : Tooltip(message: keys, waitDuration: const Duration(milliseconds: 700), child: child);
 }
 
 const _telegramBlue = Color(0xFF26A5E4);
@@ -446,8 +462,12 @@ class _SidebarStatus extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
             const SizedBox(height: 2),
-            Text(state.nameOf(state.activeTarget),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: NX.secondaryText)),
+            Tooltip(
+              message: state.nameOf(state.activeTarget),
+              waitDuration: const Duration(milliseconds: 500),
+              child: Text(state.nameOf(state.activeTarget),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: NX.secondaryText)),
+            ),
           ]),
         ),
         Transform.scale(
