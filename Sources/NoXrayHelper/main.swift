@@ -21,7 +21,7 @@ import Foundation
 import Darwin
 #endif
 
-let helperVersion = "1.2"
+let helperVersion = "1.3"
 let installPath = "/Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper"
 let sudoersDirectory = "/private/etc/sudoers.d"
 let sudoersPath = "/private/etc/sudoers.d/noxray"
@@ -510,7 +510,7 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
         "outbounds": [[
             "tag": "noxray",
             "protocol": "socks",
-            "settings": ["servers": [["address": "127.0.0.1", "port": socksPort] as [String: Any]]],
+            "settings": ["address": "127.0.0.1", "port": socksPort] as [String: Any],
         ] as [String: Any]],
     ]
     if !apps.isEmpty {

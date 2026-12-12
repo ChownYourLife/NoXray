@@ -11,6 +11,7 @@ import 'package:noxray/core/models.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
 import 'package:noxray/platform/core_manager.dart';
+import 'package:noxray/platform/mac_helper.dart';
 import 'package:noxray/platform/system.dart';
 import 'package:noxray/platform/xray_tun.dart';
 
@@ -247,6 +248,95 @@ void main() {
       final run = Process.runSync(core.path, ['run', '-test', '-c', file.path],
           environment: {'XRAY_LOCATION_ASSET': core.parent.path});
       expect(run.exitCode, 0, reason: '$name: ${run.stdout}${run.stderr}');
+    }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('macOS helper version matches MacHelper and uses flat SOCKS config', () {
+    final helperFile = File('../Sources/NoXrayHelper/main.swift');
+    if (!helperFile.existsSync()) return;
+    final src = helperFile.readAsStringSync();
+    final verMatch = RegExp(r'let helperVersion = "([^"]+)"').firstMatch(src);
+    expect(verMatch, isNotNull);
+    expect(verMatch!.group(1), MacHelper.bundledVersion);
+
+    final start = src.indexOf('func tunConfig(');
+    expect(start, greaterThanOrEqualTo(0));
+    final end = src.indexOf('return try? JSONSerialization', start);
+    expect(end, greaterThan(start));
+    final body = src.substring(start, end);
+    expect(body, contains('"address": "127.0.0.1"'));
+    expect(body, contains('"port": socksPort'));
+    expect(body, isNot(contains('"servers"')));
+  });
+
+  test('flat socks outbound dials without panicking in the bundled core', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final inPort = probe.port;
+    await probe.close();
+
+    final tmpDir = Directory.systemTemp.createTempSync('noxray-socks-');
+    Process? proc;
+    Socket? client;
+    Socket? peer;
+    try {
+      final tunCfg = XrayTun.config(socksPort: server.port, mtu: 1500, logLevel: 'warning', apps: const []);
+      final socksOutbound = (tunCfg['outbounds'] as List).first;
+      final cfgFile = File('${tmpDir.path}/config.json')
+        ..writeAsStringSync(jsonEncode({
+          'log': {'loglevel': 'warning', 'access': 'none'},
+          'inbounds': [
+            {
+              'tag': 'in',
+              'listen': '127.0.0.1',
+              'port': inPort,
+              'protocol': 'dokodemo-door',
+              'settings': {'address': '1.1.1.1', 'port': 443, 'network': 'tcp'},
+            },
+          ],
+          'outbounds': [socksOutbound],
+        }));
+
+      proc = await Process.start(core.path, ['run', '-c', cfgFile.path],
+          environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+      final output = StringBuffer();
+      proc.stdout.transform(utf8.decoder).listen(output.write);
+      proc.stderr.transform(utf8.decoder).listen(output.write);
+      var exited = false;
+      proc.exitCode.then((_) => exited = true);
+
+      final nextConn = server.first.timeout(const Duration(seconds: 5));
+      for (var i = 0; i < 30 && !exited; i++) {
+        try {
+          client = await Socket.connect(InternetAddress.loopbackIPv4, inPort);
+          break;
+        } on SocketException {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      expect(exited, isFalse, reason: 'xray exited early: $output');
+      expect(client, isNotNull, reason: 'xray did not bind port $inPort: $output');
+
+      client!.add(const [0x00]);
+      await client.flush();
+
+      peer = await nextConn;
+      final greeting = <int>[];
+      await for (final chunk in peer.timeout(const Duration(seconds: 5))) {
+        greeting.addAll(chunk);
+        if (greeting.length >= 3) break;
+      }
+      expect(greeting.take(3).toList(), [0x05, 0x01, 0x00]);
+      expect(exited, isFalse, reason: 'xray exited after dial: $output');
+    } finally {
+      await client?.close();
+      await peer?.close();
+      await server.close();
+      if (proc != null) {
+        proc.kill();
+        await proc.exitCode;
+      }
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 }

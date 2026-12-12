@@ -714,7 +714,7 @@ class _TemplateEditorState extends State<_TemplateEditor> {
               maxLines: 20,
               style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5),
               decoration: InputDecoration(
-                hintText: '{\n  "outbounds": [{"tag": "tor", "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": 9050}]}}],\n  "routing": {"rules": [{"type": "field", "domain": ["domain:onion"], "outboundTag": "tor"}]}\n}',
+                hintText: '{\n  "outbounds": [{"tag": "tor", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": 9050}}],\n  "routing": {"rules": [{"type": "field", "domain": ["domain:onion"], "outboundTag": "tor"}]}\n}',
                 errorText: _error,
                 errorMaxLines: 3,
               ),
