@@ -308,9 +308,8 @@ class NxBackdrop extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => NX.frugalGpu
-      ? _CachedBackdrop(painter: painter(context), devicePixelRatio: MediaQuery.devicePixelRatioOf(context), child: child)
-      : CustomPaint(painter: painter(context), child: child);
+  Widget build(BuildContext context) =>
+      _CachedBackdrop(painter: painter(context), devicePixelRatio: MediaQuery.devicePixelRatioOf(context), child: child);
 }
 
 /// The window background drawn once into an image and redrawn from it. Its gradient and three

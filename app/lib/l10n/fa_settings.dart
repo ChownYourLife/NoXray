@@ -201,4 +201,13 @@ const faSettings = <String, String>{
   "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Linux asks for your password (polkit) each time NoXray connects. With systemd-resolved, DNS goes through the TUN too.": 'ترافیک IPv4 همهٔ برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. لینوکس هر بار که NoXray وصل می‌شود رمز شما را می‌پرسد (polkit). با systemd-resolved، DNS هم از TUN می‌گذرد.',
   "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. Windows asks for administrator rights each time NoXray connects.": 'ترافیک IPv4 همهٔ برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. ویندوز هر بار که NoXray وصل می‌شود دسترسی مدیر می‌خواهد.',
   'Plain DNS servers that look up your server addresses. Leave it empty to use 1.1.1.1 and 8.8.8.8.': 'سرورهای DNS ساده‌ای که نشانی سرورهای شما را پیدا می‌کنند. برای استفاده از 1.1.1.1 و 8.8.8.8 خالی بگذارید.',
+  'Extra mixed ports': 'پورت‌های ترکیبی اضافه',
+  'Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server.': 'هر پورت هم SOCKS5 و هم HTTP را پشتیبانی می‌کند و ترافیک را مستقیم به سرور تعیین‌شده می‌فرستد.',
+  'Add port': 'افزودن پورت',
+  'Port {0} is already used in Local proxy.': 'پورت {0} از قبل در پروکسی محلی استفاده شده است.',
+  'Hide leak test & history': 'پنهان کردن آزمایش نشت و تاریخچه',
+  'Leak test & history': 'آزمایش نشت و تاریخچه',
+  'Local addresses': 'نشانی‌های محلی',
+  'Switch servers and rules without disconnecting': 'تغییر سرور و قوانین بدون قطع اتصال',
+  'Updates the running Xray core live so active calls and downloads stay open. Only new connections use the change.': 'هستهٔ در حال اجرا را زنده به‌روزرسانی می‌کند تا تماس‌ها و دانلودهای فعال قطع نشوند. فقط اتصال‌های جدید تغییر را می‌گیرند.',
 };

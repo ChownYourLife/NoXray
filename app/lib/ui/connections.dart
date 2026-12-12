@@ -4,6 +4,7 @@ import '../core/access_log.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/system.dart';
+import '../state/app_state.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -33,12 +34,18 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.status, AppAspect.servers});
     return ValueListenableBuilder<int>(
       valueListenable: state.connectionsVersion,
       builder: (context, _, __) {
         final q = _query.trim().toLowerCase();
-        final rows = state.connections.reversed.where((c) => q.isEmpty || c.host.toLowerCase().contains(q)).toList();
+        final rows = state.connections.reversed.where((c) {
+          if (q.isEmpty) return true;
+          return c.host.toLowerCase().contains(q) ||
+              (c.rawIp?.toLowerCase().contains(q) ?? false) ||
+              (c.app?.toLowerCase().contains(q) ?? false) ||
+              state.routeOf(c.outbound).toLowerCase().contains(q);
+        }).toList();
         return PageBody(children: [
           PageHeader(
             title: tr('Connections'),
@@ -84,11 +91,27 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                                 style: const TextStyle(fontSize: 12, color: NX.tertiaryText, fontFeatures: NX.tabular)),
                           ),
                           Expanded(
-                            child: Text(
-                              '${entry.host}:${entry.port}${entry.network == 'udp' ? ' · UDP' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${entry.host}:${entry.port}${entry.network == 'udp' ? ' · UDP' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                if (entry.app != null || entry.rawIp != null)
+                                  Text(
+                                    [
+                                      if (entry.app != null) entry.app!,
+                                      if (entry.rawIp != null) entry.rawIp!,
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11, color: NX.tertiaryText),
+                                  ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 10),

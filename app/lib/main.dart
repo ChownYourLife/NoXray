@@ -11,6 +11,7 @@ import 'platform/launch_at_login.dart';
 import 'platform/system.dart';
 import 'state/app_state.dart';
 import 'ui/desktop.dart';
+import 'ui/gpu_guard.dart';
 import 'ui/liquid_glass.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -22,12 +23,15 @@ Future<void> main(List<String> arguments) async {
   // The way out of a blank or black window, which hides Settings: `NoXray --plain`.
   state.plainLookForced = arguments.contains('--plain') || Platform.environment['NOXRAY_PLAIN'] == '1';
   state.plainLook.value = state.plainLookForced;
-  if (NX.glass && !state.plainLookForced) await GlassRefraction.load();
   final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
-  if (isDesktop) await DesktopIntegration.instance.init(state, startHidden: hidden);
+  await Future.wait([
+    if (NX.glass && !state.plainLookForced) GlassRefraction.load(),
+    if (isDesktop) DesktopIntegration.instance.init(state, startHidden: hidden),
+  ]);
   // Log-out and shutdown send SIGTERM on Linux, which would otherwise kill Dart before cleanup.
   if (Platform.isLinux) ProcessSignal.sigterm.watch().listen((_) => DesktopIntegration.instance.quit());
   runApp(NoXrayApp(state: state));
+  GpuFrameGuard().attach(state);
   await state.start(
     launchedAtLogin: hidden,
     onLink: (link) {
@@ -52,10 +56,13 @@ class _NoXrayAppState extends State<NoXrayApp> {
   void initState() {
     super.initState();
     // Quit from the Dock, ⌘Q, log out or shut down: undo the system proxy, kill switch and TUN first.
-    _lifecycle = AppLifecycleListener(onExitRequested: () async {
-      await widget.state.prepareForQuit();
-      return ui.AppExitResponse.exit;
-    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () => widget.state.checkClipboard(),
+      onExitRequested: () async {
+        await widget.state.prepareForQuit();
+        return ui.AppExitResponse.exit;
+      },
+    );
   }
 
   @override

@@ -15,6 +15,7 @@ import '../core/util.dart';
 import 'core_manager.dart';
 import 'mobile_vpn.dart';
 import 'system.dart';
+import 'xray_api.dart';
 
 /// Owns the long-running Xray process and streams its output line by line.
 class CoreProcess {
@@ -81,11 +82,20 @@ class LatencyResult {
 }
 
 class LatencyTester {
-  /// "Real delay": a temporary Xray with one HTTP inbound per server, and a timed request
-  /// through each of them. This measures the full path (handshake, TLS, upstream), like v2rayN.
-  /// [tun]: set while TUN mode runs, so the test connects around the TUN. On Android the test core
-  /// runs inside the app (MobileVpn.startTest) and [xrayPath] is unused. [timeout] overrides the
-  /// per-request timeout from the settings.
+  static final _persistent = _PersistentTestCore();
+
+  /// Stops the long-lived desktop latency-test core if running (called on quit and in tests).
+  static Future<void> shutdown() => _persistent.shutdown();
+
+  @visibleForTesting
+  static int? get persistentPid => _persistent.pid;
+
+  static bool _isBalancerTarget(AppStore store, Target target) =>
+      target.isAuto || (target.isChain && (store.chain(target.id)?.isGroup ?? false));
+
+  /// "Real delay": measures the full path (handshake, TLS, upstream) through Xray.
+  /// On desktop, plain servers and chains reuse a single long-lived Xray core via its live API;
+  /// balancer groups and Android use the one-shot test path.
   static Future<Map<String, LatencyResult>> realDelay({
     required AppStore store,
     required List<Target> targets,
@@ -96,9 +106,88 @@ class LatencyTester {
     int rounds = 1,
     Duration? timeout,
   }) async {
-    final results = <String, LatencyResult>{};
+    if (targets.isEmpty) return {};
     final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
     final wait = timeout ?? Duration(seconds: store.settings.latencyTimeout < 2 ? 2 : store.settings.latencyTimeout);
+
+    if (Platform.isAndroid) {
+      return _realDelayOneShot(
+        store: store,
+        targets: targets,
+        xrayPath: xrayPath,
+        launchThroughHelper: launchThroughHelper,
+        tun: tun,
+        log: log,
+        url: url,
+        wait: wait,
+        rounds: rounds,
+      );
+    }
+
+    final plain = <Target>[];
+    final balancers = <Target>[];
+    for (final t in targets) {
+      (_isBalancerTarget(store, t) ? balancers : plain).add(t);
+    }
+
+    final results = <String, LatencyResult>{};
+    await Future.wait([
+      if (plain.isNotEmpty)
+        _persistent
+            .measure(
+              store: store,
+              targets: plain,
+              xrayPath: xrayPath,
+              launchThroughHelper: launchThroughHelper,
+              tun: tun,
+              log: log,
+              url: url,
+              wait: wait,
+              rounds: rounds,
+            )
+            .then(results.addAll)
+            .catchError((Object e) async {
+          log('Persistent test core fallback: $e');
+          results.addAll(await _realDelayOneShot(
+            store: store,
+            targets: plain,
+            xrayPath: xrayPath,
+            launchThroughHelper: launchThroughHelper,
+            tun: tun,
+            log: log,
+            url: url,
+            wait: wait,
+            rounds: rounds,
+          ));
+        }),
+      if (balancers.isNotEmpty)
+        _realDelayOneShot(
+          store: store,
+          targets: balancers,
+          xrayPath: xrayPath,
+          launchThroughHelper: launchThroughHelper,
+          tun: tun,
+          log: log,
+          url: url,
+          wait: wait,
+          rounds: rounds,
+        ).then(results.addAll),
+    ]);
+    return results;
+  }
+
+  static Future<Map<String, LatencyResult>> _realDelayOneShot({
+    required AppStore store,
+    required List<Target> targets,
+    required String xrayPath,
+    required bool launchThroughHelper,
+    TunContext? tun,
+    required void Function(String) log,
+    required Uri url,
+    required Duration wait,
+    required int rounds,
+  }) async {
+    final results = <String, LatencyResult>{};
     // All ports at once, so batches running side by side never get the same one.
     final allPorts = await Net.freePorts(targets.length);
     if (allPorts.length != targets.length) {
@@ -236,6 +325,187 @@ class LatencyTester {
       return LatencyResult.failure('Failed');
     } finally {
       client.close(force: true);
+    }
+  }
+}
+
+/// Keeps one desktop latency-test Xray core warm across tests, swapping outbounds & rules via Xray API.
+class _PersistentTestCore {
+  static const _initialSlots = 64;
+  static const _idleTimeout = Duration(minutes: 5);
+
+  Process? _process;
+  bool _exited = false;
+  int? _apiPort;
+  List<int> _ports = [];
+  String? _envSignature;
+  String? _configPath;
+  int _runSeq = 0;
+  Timer? _idleTimer;
+  Future<void> _queue = Future.value();
+
+  int? get pid => _process != null && !_exited ? _process!.pid : null;
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _queue = _queue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<Map<String, LatencyResult>> measure({
+    required AppStore store,
+    required List<Target> targets,
+    required String xrayPath,
+    required bool launchThroughHelper,
+    required TunContext? tun,
+    required void Function(String) log,
+    required Uri url,
+    required Duration wait,
+    required int rounds,
+  }) =>
+      _serialized(() async {
+        _idleTimer?.cancel();
+        _idleTimer = null;
+        await _ensureRunning(
+          store: store,
+          xrayPath: xrayPath,
+          launchThroughHelper: launchThroughHelper,
+          tun: tun,
+        );
+        final api = XrayApi(xrayPath, _apiPort!);
+        if (targets.length > _ports.length && _ports.length < 128) {
+          final need = (targets.length < 128 ? targets.length : 128) - _ports.length;
+          final extra = await Net.freePorts(need);
+          if (extra.isNotEmpty) {
+            final startIdx = _ports.length;
+            await api.addInbounds([
+              for (var i = 0; i < extra.length; i++)
+                {
+                  'tag': 'in${startIdx + i}',
+                  'listen': '127.0.0.1',
+                  'port': extra[i],
+                  'protocol': 'http',
+                  'settings': <String, dynamic>{},
+                },
+            ]);
+            _ports = [..._ports, ...extra];
+          }
+        }
+        final results = <String, LatencyResult>{};
+        final chunkSize = _ports.length;
+        try {
+          for (var start = 0; start < targets.length; start += chunkSize) {
+            final end = start + chunkSize > targets.length ? targets.length : start + chunkSize;
+            final chunk = targets.sublist(start, end);
+            final slotItems = [for (var i = 0; i < chunk.length; i++) (chunk[i], i)];
+            final built = XrayConfigBuilder(store).buildPersistentTestBatch(
+              slotItems,
+              prefix: 't${++_runSeq}',
+              tun: tun,
+            );
+            built.failures.forEach((index, message) => results[chunk[index].id] = LatencyResult.failure(message));
+            final testable = [for (var i = 0; i < chunk.length; i++) if (!built.failures.containsKey(i)) i];
+            if (testable.isEmpty) continue;
+            try {
+              await api.addOutbounds(built.outbounds);
+              await api.replaceRules({'domainStrategy': 'AsIs', 'rules': built.rules});
+              final measured = await Future.wait(testable.map((i) => LatencyTester.burst(url, _ports[i], wait, rounds)));
+              for (var k = 0; k < testable.length; k++) {
+                results[chunk[testable[k]].id] = measured[k];
+              }
+            } finally {
+              unawaited(api.removeOutbounds(built.tags).catchError((Object _) {}));
+            }
+          }
+        } catch (e) {
+          // If the persistent process died or refused API calls, reset so next call or fallback recovers cleanly.
+          await _stopProcess();
+          rethrow;
+        } finally {
+          if (_process != null && !_exited) {
+            _idleTimer = Timer(_idleTimeout, () => unawaited(shutdown()));
+          }
+        }
+        return results;
+      });
+
+  Future<void> _ensureRunning({
+    required AppStore store,
+    required String xrayPath,
+    required bool launchThroughHelper,
+    required TunContext? tun,
+  }) async {
+    final sig = '$xrayPath|$launchThroughHelper|${tun?.bindInterface}|${tun?.bootstrapDNS.join(',')}';
+    if (_process != null && !_exited && _envSignature == sig && _apiPort != null && _ports.isNotEmpty) {
+      return;
+    }
+    await _stopProcess();
+
+    final free = await Net.freePorts(_initialSlots + 1);
+    if (free.length < 2) throw NxError('No free local ports');
+    final apiPort = free.first;
+    final ports = free.sublist(1);
+
+    final configPath = p.join(Paths.runDir, 'test-persistent.json');
+    final config = XrayConfigBuilder(store).buildPersistentTestBase(ports, apiPort: apiPort, tun: tun);
+    await Paths.writePrivate(configPath, jsonEncode(config));
+
+    final process = launchThroughHelper
+        ? await Process.start('/usr/bin/sudo',
+            ['-n', Paths.helperInstallPath, 'launch-core', xrayPath, configPath, Paths.assetsDir])
+        : await Process.start(CoreManager.runnable(xrayPath), ['run', '-c', configPath],
+            environment: {'XRAY_LOCATION_ASSET': Paths.assetsDir});
+
+    _process = process;
+    _exited = false;
+    _apiPort = apiPort;
+    _ports = ports;
+    _envSignature = sig;
+    _configPath = configPath;
+
+    final output = StringBuffer();
+    process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
+    unawaited(process.exitCode.then((_) {
+      if (identical(_process, process)) _exited = true;
+    }));
+
+    final ready = await Net.waitForPort(apiPort, const Duration(seconds: 5));
+    if (!ready || _exited) {
+      final err = output.toString().trim();
+      await _stopProcess();
+      throw NxError(err.isEmpty ? 'Test core failed to start' : err);
+    }
+  }
+
+  Future<void> shutdown() => _serialized(_stopProcess);
+
+  Future<void> _stopProcess() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final process = _process;
+    final configPath = _configPath;
+    _process = null;
+    _exited = true;
+    _apiPort = null;
+    _ports = [];
+    _envSignature = null;
+    _configPath = null;
+    if (process != null && configPath != null) {
+      await LatencyTester._stop(process, configPath);
+    }
+    if (configPath != null) {
+      try {
+        File(configPath).deleteSync();
+      } on FileSystemException {
+        // ignore
+      }
     }
   }
 }

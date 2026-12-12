@@ -43,7 +43,7 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.read(context);
     final logs = state.logs;
     final compact = isCompact(context);
     return Padding(

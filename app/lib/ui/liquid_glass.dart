@@ -467,6 +467,7 @@ class GlassSurface extends StatelessWidget {
               : null,
           blurReach: 3 * sigma * m,
           stillBackdrop: still,
+          backdropKey: still == null ? BackdropGroup.of(context)?.backdropKey : null,
           windowSize: still == null ? null : MediaQuery.sizeOf(context),
           cornerRadius: _cornerRadius(shape),
           // Lensing fades out under Reduce Transparency, like the system's.
@@ -628,6 +629,7 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
     required this.frost,
     required this.blurReach,
     required this.stillBackdrop,
+    required this.backdropKey,
     required this.windowSize,
     required this.cornerRadius,
     required this.depth,
@@ -641,6 +643,7 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
   /// How far around the glass the frost's blur samples.
   final double blurReach;
   final CustomPainter? stillBackdrop;
+  final BackdropKey? backdropKey;
   final Size? windowSize;
   final double? cornerRadius;
   final double depth;
@@ -648,12 +651,13 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
 
   @override
   _RenderGlassBackdrop createRenderObject(BuildContext context) =>
-      _RenderGlassBackdrop(frost, stillBackdrop, blurReach, windowSize, cornerRadius, depth, devicePixelRatio);
+      _RenderGlassBackdrop(frost, stillBackdrop, backdropKey, blurReach, windowSize, cornerRadius, depth, devicePixelRatio);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGlassBackdrop renderObject) => renderObject
     ..frost = frost
     ..stillBackdrop = stillBackdrop
+    ..backdropKey = backdropKey
     ..blurReach = blurReach
     ..windowSize = windowSize
     ..cornerRadius = cornerRadius
@@ -663,8 +667,8 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
 }
 
 class _RenderGlassBackdrop extends RenderProxyBox {
-  _RenderGlassBackdrop(this._frost, this._still, this.blurReach, this.windowSize, this.cornerRadius, this.lensDepth,
-      this.devicePixelRatio);
+  _RenderGlassBackdrop(this._frost, this._still, this._backdropKey, this.blurReach, this.windowSize, this.cornerRadius,
+      this.lensDepth, this.devicePixelRatio);
 
   ui.ImageFilter? _frost;
   set frost(ui.ImageFilter? value) {
@@ -678,6 +682,11 @@ class _RenderGlassBackdrop extends RenderProxyBox {
     final was = _readsScreen;
     _still = value;
     if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+  }
+
+  BackdropKey? _backdropKey;
+  set backdropKey(BackdropKey? value) {
+    _backdropKey = value;
   }
 
   double blurReach;
@@ -730,7 +739,9 @@ class _RenderGlassBackdrop extends RenderProxyBox {
       return super.paint(context, offset);
     }
     final frostLayer = (layer as BackdropFilterLayer?) ?? BackdropFilterLayer();
-    frostLayer.filter = frost;
+    frostLayer
+      ..filter = frost
+      ..backdropKey = _backdropKey;
     layer = frostLayer;
     final lens = _lens();
     context.pushLayer(frostLayer, (context, offset) {

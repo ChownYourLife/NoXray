@@ -1,9 +1,82 @@
 import 'dart:convert';
 
+import '../l10n/l10n.dart';
 import 'custom_config.dart';
 import 'models.dart';
 import 'share_link.dart';
 import 'util.dart';
+
+final renewBotUrl = Uri.parse('https://t.me/NodelayVpNBot');
+
+class AccountAlert {
+  const AccountAlert({
+    required this.subscriptionId,
+    required this.subscriptionName,
+    required this.key,
+    required this.message,
+    required this.urgent,
+  });
+
+  final String subscriptionId;
+  final String subscriptionName;
+  final String key;
+  final String message;
+  final bool urgent;
+}
+
+/// Alerts for subscriptions that are at >= 80% quota, within 3 days of expiry, exhausted, or expired.
+List<AccountAlert> computeAccountAlerts(List<ProxySubscription> subscriptions, [DateTime? now]) {
+  final current = now ?? DateTime.now();
+  final alerts = <AccountAlert>[];
+  for (final sub in subscriptions) {
+    if (!sub.enabled) continue;
+    final name = sub.name.isEmpty ? (Uri.tryParse(sub.url)?.host ?? tr('Subscription')) : sub.name;
+    final expiresAt = sub.expiresAt;
+    final expired = expiresAt != null && !expiresAt.isAfter(current);
+    final remaining = expiresAt?.difference(current);
+    final lowDays = expiresAt != null && !expired && remaining! <= const Duration(days: 3);
+    final daysLeft = remaining == null ? 0 : (remaining.inHours / 24).ceil().clamp(0, 3);
+
+    final used = sub.usedBytes;
+    final total = sub.totalBytes;
+    final hasQuota = used != null && total != null && total > 0;
+    final exhausted = hasQuota && used >= total;
+    final pct = hasQuota ? ((used / total) * 100).floor().clamp(0, 100) : 0;
+    final highUsage = hasQuota && !exhausted && (used / total) >= 0.80;
+
+    if (!expired && !exhausted && !lowDays && !highUsage) continue;
+
+    final pctBucket = exhausted ? 100 : (pct >= 90 ? 90 : (pct >= 80 ? 80 : 0));
+    final expiryTag = expired ? 'expired' : (lowDays ? 'd$daysLeft' : 'ok');
+    final key = '${sub.id}|q$pctBucket|$expiryTag';
+
+    final String message;
+    if (expired && exhausted) {
+      message = tr('{0} has expired and used all its data.', [name]);
+    } else if (expired) {
+      message = tr('{0} has expired.', [name]);
+    } else if (exhausted) {
+      message = tr('{0} has used all its data.', [name]);
+    } else if (highUsage && lowDays) {
+      final dayText = daysLeft <= 1 ? tr('1 day left') : tr('{0} days left', [daysLeft]);
+      message = tr('{0}: {1}% data used · {2}.', [name, pct, dayText]);
+    } else if (highUsage) {
+      message = tr('{0}: {1}% of data used.', [name, pct]);
+    } else {
+      final dayText = daysLeft <= 1 ? tr('1 day left') : tr('{0} days left', [daysLeft]);
+      message = tr('{0}: {1}.', [name, dayText]);
+    }
+
+    alerts.add(AccountAlert(
+      subscriptionId: sub.id,
+      subscriptionName: name,
+      key: key,
+      message: message,
+      urgent: expired || exhausted,
+    ));
+  }
+  return alerts;
+}
 
 class SubscriptionResult {
   List<Node> nodes = [];

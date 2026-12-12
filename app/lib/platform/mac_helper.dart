@@ -31,7 +31,7 @@ class HelperState {
 
 class MacHelper {
   /// Must match `helperVersion` in the helper.
-  static const bundledVersion = '1.3';
+  static const bundledVersion = '1.4';
   static String get path => Paths.helperInstallPath;
 
   static Future<HelperState> status() async {

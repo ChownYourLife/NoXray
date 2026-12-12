@@ -1,8 +1,10 @@
 // Every kind of config NoXray writes has to load in the core it ships. The second test runs
 // `xray run -test` from build/core/ (skipped when it isn't built): run it after moving the pin in
 // tool/xray_core.env.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
@@ -234,6 +236,10 @@ void main() {
       ),
       ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
       ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
+      ('Auto balancer', builder.buildMain(const Target.auto())),
+      ('Auto single node', XrayConfigBuilder(AppStore()..nodes = [nodes.first]).buildMain(const Target.auto())),
+      ('Hot-swap API config', builder.buildMain(first, apiPort: 19999, proxyOutboundTag: 'proxy-g1')),
+      ('Persistent test base', builder.buildPersistentTestBase(const [43000, 43001], apiPort: 19998)),
       ('latency test', latency.config),
       ('Windows TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
       ('Windows full TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [])),
@@ -259,6 +265,11 @@ void main() {
     expect(verMatch, isNotNull);
     expect(verMatch!.group(1), MacHelper.bundledVersion);
 
+    final swiftService = File('../Sources/NoXray/Services/PrivilegedHelper.swift');
+    if (swiftService.existsSync()) {
+      expect(swiftService.readAsStringSync(), contains('bundledVersion = "${MacHelper.bundledVersion}"'));
+    }
+
     final start = src.indexOf('func tunConfig(');
     expect(start, greaterThanOrEqualTo(0));
     final end = src.indexOf('return try? JSONSerialization', start);
@@ -266,6 +277,9 @@ void main() {
     final body = src.substring(start, end);
     expect(body, contains('"address": "127.0.0.1"'));
     expect(body, contains('"port": socksPort'));
+    expect(body, contains('"sniffing"'));
+    expect(body, contains('"ipsExcluded"'));
+    expect(body, contains('"domainsExcluded"'));
     expect(body, isNot(contains('"servers"')));
   });
 
@@ -332,6 +346,333 @@ void main() {
       await client?.close();
       await peer?.close();
       await server.close();
+      if (proc != null) {
+        proc.kill();
+        await proc.exitCode;
+      }
+      if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('TUN DNS uses tag-based routing, strips +local://, and orders proxied domains before bypassIran', () {
+    final node = Node()
+      ..name = 'edge'
+      ..proto = ProxyProtocol.vless
+      ..address = 'example.com'
+      ..port = 443
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    final store = AppStore()
+      ..nodes = [node]
+      ..routing.mode = RoutingMode.rule
+      ..routing.bypassIran = true
+      ..routing.rules = [
+        RoutingRule()
+          ..name = 'proxy-ir'
+          ..domains = ['claude.ir', 'full:sanjesh.ir']
+          ..outbound = RuleOutbound.proxy,
+        RoutingRule()
+          ..name = 'disabled-ir'
+          ..enabled = false
+          ..domains = ['disabled.ir']
+          ..outbound = RuleOutbound.proxy,
+        RoutingRule()
+          ..name = 'direct-ir'
+          ..domains = ['bank.ir']
+          ..outbound = RuleOutbound.direct,
+      ]
+      ..settings.dns.remoteServer = 'https+local://8.8.8.8/dns-query'
+      ..settings.dns.directServer = 'udp+local://8.8.8.8';
+
+    final cfg = XrayConfigBuilder(store).buildMain(
+      Target.node(node.id),
+      tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['8.8.8.8']),
+    );
+    final servers = at(cfg, ['dns', 'servers']) as List;
+    expect(servers.first, {'address': 'https://8.8.8.8/dns-query', 'tag': XrayConfigBuilder.dnsRemoteTag});
+
+    final bootstrapIdx = servers.indexWhere(
+      (s) => s is Map && s['tag'] == XrayConfigBuilder.dnsDirectTag && (s['domains'] as List).contains('full:example.com'),
+    );
+    final proxiedIdx = servers.indexWhere((s) => s is Map && (s['domains'] as List?)?.contains('domain:claude.ir') == true);
+    final iranIdx = servers.indexWhere((s) => s is Map && s['address'] == 'udp://8.8.8.8');
+    expect(bootstrapIdx, greaterThan(0));
+    expect(proxiedIdx, greaterThan(bootstrapIdx));
+    expect(iranIdx, greaterThan(proxiedIdx));
+    expect((servers[proxiedIdx] as Map)['tag'], XrayConfigBuilder.dnsRemoteTag);
+    expect((servers[proxiedIdx] as Map)['domains'], ['domain:claude.ir', 'full:sanjesh.ir']);
+    expect((servers[iranIdx] as Map)['tag'], XrayConfigBuilder.dnsDirectTag);
+
+    final rules = at(cfg, ['routing', 'rules']) as List;
+    expect(rules.first['outboundTag'], XrayConfigBuilder.dnsTag);
+    expect(rules, contains(equals({'type': 'field', 'inboundTag': [XrayConfigBuilder.dnsDirectTag], 'outboundTag': XrayConfigBuilder.directTag})));
+    expect(rules, contains(equals({'type': 'field', 'inboundTag': [XrayConfigBuilder.dnsRemoteTag], 'outboundTag': XrayConfigBuilder.proxyTag})));
+    expect(rules.any((r) => r is Map && (r['ip'] as List?)?.contains('8.8.8.8') == true && r['port'] == '53'), isFalse);
+
+    final qCfg = XrayConfigBuilder(AppStore()
+      ..nodes = [node]
+      ..settings.dns.remoteServer = 'quic+local://dns.adguard.com')
+        .buildMain(Target.node(node.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']));
+    expect((at(qCfg, ['dns', 'servers']) as List).first, {'address': 'quic://dns.adguard.com', 'tag': XrayConfigBuilder.dnsRemoteTag});
+
+    if (core.existsSync()) {
+      final dir = Directory.systemTemp.createTempSync('noxray-dns-test-');
+      try {
+        final f = File('${dir.path}/config.json')..writeAsStringSync(prettyJson(cfg));
+        final run = Process.runSync(core.path, ['run', '-test', '-c', f.path],
+            environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+        expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('MixedPort JSON round-trips and stays backwards-compatible when absent', () {
+    final legacy = InboundSettings.fromJson({'socksPort': 10808, 'httpPort': 10809});
+    expect(legacy.mixedPorts, isEmpty);
+    expect(legacy.listeningPorts, [10808, 10809]);
+    expect(legacy.toJson().containsKey('mixedPorts'), isFalse);
+
+    final p1 = MixedPort()
+      ..port = 10810
+      ..target = const Target.node('n1')
+      ..enabled = true;
+    final p2 = MixedPort()
+      ..port = 10811
+      ..target = const Target.chain('c1')
+      ..enabled = false;
+    final parsed = InboundSettings.fromJson(
+      (InboundSettings()..mixedPorts = [p1, p2]).toJson(),
+    );
+    expect(parsed.mixedPorts.length, 2);
+    expect(parsed.mixedPorts[0].id, p1.id);
+    expect(parsed.mixedPorts[0].port, 10810);
+    expect(parsed.mixedPorts[0].target, const Target.node('n1'));
+    expect(parsed.mixedPorts[0].enabled, isTrue);
+    expect(parsed.mixedPorts[1].target, const Target.chain('c1'));
+    expect(parsed.mixedPorts[1].enabled, isFalse);
+    expect(parsed.listeningPorts, [10808, 10809, 10810]);
+  });
+
+  test('extra mixed ports emit isolated mixed inbounds, route overrides, TUN bindings, and group balancers', () {
+    final mainNode = Node()
+      ..id = 'aaaa1111-0000-0000-0000-000000000001'
+      ..name = 'Main'
+      ..proto = ProxyProtocol.vless
+      ..address = 'main.example.com'
+      ..port = 443
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    final extraNode = Node()
+      ..id = 'bbbb2222-0000-0000-0000-000000000002'
+      ..name = 'Extra'
+      ..proto = ProxyProtocol.vless
+      ..address = 'extra.example.com'
+      ..port = 443
+      ..uuid = '00000000-0000-0000-0000-000000000002';
+    final groupNode = Node()
+      ..id = 'cccc3333-0000-0000-0000-000000000003'
+      ..name = 'GroupHop'
+      ..proto = ProxyProtocol.trojan
+      ..address = 'group.example.com'
+      ..port = 443
+      ..password = 'pw';
+    final group = ProxyChain()
+      ..id = 'dddd4444-0000-0000-0000-000000000004'
+      ..name = 'Multi'
+      ..strategy = 'leastPing'
+      ..hops = [extraNode.id, groupNode.id];
+
+    final store = AppStore()
+      ..nodes = [mainNode, extraNode, groupNode]
+      ..chains = [group]
+      ..routing.mode = RoutingMode.direct
+      ..settings.inbound.mixedPorts = [
+        MixedPort()
+          ..port = 10810
+          ..target = Target.node(extraNode.id),
+        MixedPort()
+          ..port = 10811
+          ..target = Target.node(mainNode.id),
+        MixedPort()
+          ..port = 10812
+          ..target = Target.chain(group.id),
+        MixedPort()
+          ..port = 10813
+          ..target = Target.node(groupNode.id)
+          ..enabled = false,
+        MixedPort()
+          ..port = 10814
+          ..target = const Target.node(''),
+      ];
+
+    final builder = XrayConfigBuilder(store);
+    final cfg = builder.buildMain(
+      Target.node(mainNode.id),
+      tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']),
+    );
+    expect(builder.warnings, anyElement(contains('Port 10814')));
+
+    final inbounds = (cfg['inbounds'] as List).cast<Map>();
+    for (final tag in [XrayConfigBuilder.socksInboundTag, XrayConfigBuilder.httpInboundTag]) {
+      expect(inbounds.firstWhere((i) => i['tag'] == tag)['protocol'], 'mixed', reason: tag);
+    }
+    final mixed10 = inbounds.firstWhere((i) => i['tag'] == 'mixed-10810');
+    expect(mixed10['protocol'], 'mixed');
+    expect(mixed10['port'], 10810);
+    expect(mixed10['settings'], {'auth': 'noauth', 'udp': true});
+    expect(inbounds.any((i) => i['tag'] == 'mixed-10811'), isTrue);
+    expect(inbounds.any((i) => i['tag'] == 'mixed-10812'), isTrue);
+    expect(inbounds.any((i) => i['port'] == 10813 || i['port'] == 10814), isFalse);
+
+    final outbounds = (cfg['outbounds'] as List).cast<Map>();
+    final portExtra = outbounds.firstWhere((o) => o['tag'] == 'port-bbbb2222');
+    expect(at(portExtra, ['streamSettings', 'sockopt', 'interface']), 'en0');
+    // Port 10811 points at the main target, so it reuses `proxy` rather than cloning it.
+    expect(outbounds.any((o) => o['tag'] == 'port-aaaa1111'), isFalse);
+
+    final servers = at(cfg, ['dns', 'servers']) as List;
+    final bootDomains = (servers.whereType<Map>().firstWhere((s) => s['tag'] == 'dns-direct')['domains'] as List);
+    expect(bootDomains, containsAll(['full:main.example.com', 'full:extra.example.com', 'full:group.example.com']));
+
+    final rules = (cfg['routing']['rules'] as List).cast<Map>();
+    expect(rules.first['outboundTag'], XrayConfigBuilder.dnsTag);
+    final r10 = rules.firstWhere((r) => (r['inboundTag'] as List?)?.contains('mixed-10810') == true);
+    expect(r10['outboundTag'], 'port-bbbb2222');
+    final r11 = rules.firstWhere((r) => (r['inboundTag'] as List?)?.contains('mixed-10811') == true);
+    expect(r11['outboundTag'], XrayConfigBuilder.proxyTag);
+    final r12 = rules.firstWhere((r) => (r['inboundTag'] as List?)?.contains('mixed-10812') == true);
+    expect(r12['balancerTag'], 'port-dddd4444');
+    // Mixed port rules sit ahead of Direct mode's catch-all rule.
+    final directCatchAll = rules.indexWhere((r) => r['network'] == 'tcp,udp' && r['outboundTag'] == 'direct');
+    expect(rules.indexOf(r10), lessThan(directCatchAll));
+
+    // Duplicate port check rejects overlaps with main or sibling enabled ports.
+    store.settings.inbound.mixedPorts.add(MixedPort()
+      ..port = 10808
+      ..target = Target.node(extraNode.id));
+    expect(() => XrayConfigBuilder(store).buildMain(Target.node(mainNode.id)), throwsA(isA<ConfigBuildError>()));
+
+    if (core.existsSync()) {
+      final dir = Directory.systemTemp.createTempSync('noxray-mixed-test-');
+      try {
+        store.settings.inbound.mixedPorts.removeLast();
+        final validCfg = XrayConfigBuilder(store).buildMain(
+          Target.node(mainNode.id),
+          tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']),
+        );
+        final f = File('${dir.path}/config.json')..writeAsStringSync(prettyJson(validCfg));
+        final run = Process.runSync(core.path, ['run', '-test', '-c', f.path],
+            environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+        expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('bundled core serves both SOCKS5 and HTTP CONNECT on a mixed inbound port', () async {
+    final echo = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    echo.listen((client) {
+      client.listen(client.add, onDone: client.close, onError: (_) => client.close());
+    });
+    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final mixPort = probe.port;
+    await probe.close();
+
+    final tmpDir = Directory.systemTemp.createTempSync('noxray-live-mixed-');
+    Process? proc;
+    Socket? s5;
+    Socket? httpSock;
+    try {
+      final cfgFile = File('${tmpDir.path}/config.json')
+        ..writeAsStringSync(jsonEncode({
+          'log': {'loglevel': 'warning', 'access': 'none'},
+          'inbounds': [
+            {
+              'tag': 'mixed-test',
+              'listen': '127.0.0.1',
+              'port': mixPort,
+              'protocol': 'mixed',
+              'settings': {'auth': 'noauth', 'udp': true},
+            },
+          ],
+          'outbounds': [
+            {'tag': 'direct', 'protocol': 'freedom'},
+          ],
+          'routing': {
+            'rules': [
+              {
+                'type': 'field',
+                'inboundTag': ['mixed-test'],
+                'outboundTag': 'direct',
+              },
+            ],
+          },
+        }));
+
+      proc = await Process.start(core.path, ['run', '-c', cfgFile.path],
+          environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+      final output = StringBuffer();
+      proc.stdout.transform(utf8.decoder).listen(output.write);
+      proc.stderr.transform(utf8.decoder).listen(output.write);
+      var exited = false;
+      proc.exitCode.then((_) => exited = true);
+
+      for (var i = 0; i < 40 && !exited; i++) {
+        try {
+          s5 = await Socket.connect(InternetAddress.loopbackIPv4, mixPort);
+          break;
+        } on SocketException {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      expect(exited, isFalse, reason: 'xray exited early: $output');
+      expect(s5, isNotNull, reason: 'mixed port $mixPort never opened: $output');
+
+      Future<List<int>> readUntil(StreamIterator<Uint8List> it, bool Function(List<int>) done) async {
+        final buf = <int>[];
+        while (!done(buf)) {
+          expect(await it.moveNext().timeout(const Duration(seconds: 3)), isTrue);
+          buf.addAll(it.current);
+        }
+        return buf;
+      }
+
+      // 1) SOCKS5 handshake + CONNECT to echo server
+      final s5It = StreamIterator(s5!);
+      s5.add(const [0x05, 0x01, 0x00]);
+      await s5.flush();
+      final authReply = await readUntil(s5It, (b) => b.length >= 2);
+      expect(authReply.take(2).toList(), [0x05, 0x00]);
+
+      s5.add([0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, (echo.port >> 8) & 0xff, echo.port & 0xff]);
+      await s5.flush();
+      final connectReply = await readUntil(s5It, (b) => b.length >= 10);
+      expect(connectReply.take(2).toList(), [0x05, 0x00]);
+
+      s5.add(utf8.encode('hello-socks'));
+      await s5.flush();
+      final socksEcho = await readUntil(s5It, (b) => utf8.decode(b, allowMalformed: true).contains('hello-socks'));
+      expect(utf8.decode(socksEcho), contains('hello-socks'));
+      await s5It.cancel();
+
+      // 2) HTTP CONNECT on the exact same port
+      httpSock = await Socket.connect(InternetAddress.loopbackIPv4, mixPort);
+      final httpIt = StreamIterator(httpSock);
+      httpSock.write('CONNECT 127.0.0.1:${echo.port} HTTP/1.1\r\nHost: 127.0.0.1:${echo.port}\r\n\r\n');
+      await httpSock.flush();
+      final httpHeaders = await readUntil(httpIt, (b) => utf8.decode(b, allowMalformed: true).contains('\r\n\r\n'));
+      expect(utf8.decode(httpHeaders), contains('200'));
+
+      httpSock.add(utf8.encode('hello-http'));
+      await httpSock.flush();
+      final httpEcho = await readUntil(httpIt, (b) => utf8.decode(b, allowMalformed: true).contains('hello-http'));
+      expect(utf8.decode(httpEcho), contains('hello-http'));
+      await httpIt.cancel();
+    } finally {
+      await s5?.close();
+      await httpSock?.close();
+      await echo.close();
       if (proc != null) {
         proc.kill();
         await proc.exitCode;

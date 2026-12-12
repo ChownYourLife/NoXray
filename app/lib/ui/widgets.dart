@@ -5,20 +5,74 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/app_link.dart';
 import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../state/app_state.dart';
 import 'liquid_glass.dart';
 import 'theme.dart';
 
-/// Gives every widget below it the app state; widgets that call [AppScope.of] rebuild on changes.
-class AppScope extends InheritedNotifier<AppState> {
-  const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
+/// Gives every widget below it the app state; widgets can subscribe to a single [AppAspect]
+/// or a small set via [AppScope.watch] so latency tests, banners, and status ticks don't rebuild
+/// the whole app.
+class AppScope extends StatelessWidget {
+  const AppScope({super.key, required this.state, required this.child});
+  final AppState state;
+  final Widget child;
 
-  static AppState of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+  static AppState of(BuildContext context, {AppAspect? aspect}) {
+    if (aspect != null) {
+      return InheritedModel.inheritFrom<_AppScopeModel>(context, aspect: aspect)!.state;
+    }
+    return context.dependOnInheritedWidgetOfExactType<_AppScopeModel>()!.state;
+  }
+
+  static AppState watch(BuildContext context, Set<AppAspect> aspects) {
+    assert(aspects.isNotEmpty);
+    late AppState state;
+    for (final a in aspects) {
+      state = InheritedModel.inheritFrom<_AppScopeModel>(context, aspect: a)!.state;
+    }
+    return state;
+  }
 
   /// Without subscribing to changes (for callbacks).
-  static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+  static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<_AppScopeModel>()!.state;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: state,
+        builder: (context, child) => _AppScopeModel(
+          state: state,
+          revisions: [for (final a in AppAspect.values) state.revisionOf(a)],
+          child: child!,
+        ),
+        child: child,
+      );
+}
+
+class _AppScopeModel extends InheritedModel<AppAspect> {
+  const _AppScopeModel({required this.state, required this.revisions, required super.child});
+  final AppState state;
+  final List<int> revisions;
+
+  @override
+  bool updateShouldNotify(_AppScopeModel old) {
+    if (!identical(state, old.state)) return true;
+    for (var i = 0; i < revisions.length; i++) {
+      if (revisions[i] != old.revisions[i]) return true;
+    }
+    return false;
+  }
+
+  @override
+  bool updateShouldNotifyDependent(_AppScopeModel old, Set<AppAspect> dependencies) {
+    if (!identical(state, old.state)) return true;
+    for (final dep in dependencies) {
+      if (revisions[dep.index] != old.revisions[dep.index]) return true;
+    }
+    return false;
+  }
 }
 
 bool isCompact(BuildContext context) => MediaQuery.sizeOf(context).width < 720;
@@ -217,11 +271,15 @@ class PageHeader extends StatelessWidget {
           : Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
               Expanded(child: titleBlock),
               if (NX.glass) ...[
-                if (actions.isNotEmpty)
-                  Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions)),
-                // A fixed space between groups: the primary action never shares the secondary glass.
-                if (primary != null)
-                  Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: GlassPrimary(child: primary!)),
+                BackdropGroup(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (actions.isNotEmpty)
+                      Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions)),
+                    // A fixed space between groups: the primary action never shares the secondary glass.
+                    if (primary != null)
+                      Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: GlassPrimary(child: primary!)),
+                  ]),
+                ),
               ] else
                 for (final action in all)
                   Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: action),
@@ -828,6 +886,135 @@ class LatencyBadge extends StatelessWidget {
   }
 }
 
+/// Compact server-row latency meter: a coloured quality bar with a micro sparkline of recent checks.
+class LatencyMeter extends StatelessWidget {
+  const LatencyMeter({super.key, this.result, this.history = const [], this.testing = false});
+  final LatencyResult? result;
+  final List<int?> history;
+  final bool testing;
+
+  @override
+  Widget build(BuildContext context) {
+    if (testing) {
+      return const SizedBox(
+        width: 72,
+        child: Center(child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6))),
+      );
+    }
+    final r = result;
+    if (r == null) return const SizedBox(width: 72);
+    final ms = r.milliseconds;
+    final samples = history.isNotEmpty ? history : <int?>[ms];
+    final histText = samples.map((v) => v == null ? '×' : '$v').join(' → ');
+    if (ms == null) {
+      final err = r.error != null ? tr(r.error!) : tr('Failed');
+      return Tooltip(
+        message: histText,
+        child: SizedBox(
+          width: 72,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Container(
+              width: 56,
+              height: 5,
+              decoration: BoxDecoration(color: NX.glass ? const Color(0x18FFFFFF) : NX.control, borderRadius: BorderRadius.circular(3)),
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: 0.22,
+                child: Container(decoration: BoxDecoration(color: NX.alert, borderRadius: BorderRadius.circular(3))),
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(err, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: NX.redTintText, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      );
+    }
+    final color = ms < 300 ? NX.blueText : (ms < 800 ? NX.orangeText : NX.alert);
+    final fill = ((1200 - ms.clamp(60, 1200)) / 1140).clamp(0.18, 1.0);
+    return Semantics(
+      label: '$ms ms',
+      child: Tooltip(
+        message: '$ms ms · $histText',
+        child: SizedBox(
+          width: 72,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Container(
+              width: 56,
+              height: 5,
+              decoration: BoxDecoration(color: NX.glass ? const Color(0x18FFFFFF) : NX.control, borderRadius: BorderRadius.circular(3)),
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: fill,
+                child: Container(decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+              ),
+            ),
+            const SizedBox(height: 3),
+            SizedBox(
+              width: 56,
+              height: 12,
+              child: CustomPaint(painter: _LatencySparkPainter(samples: samples, color: color)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _LatencySparkPainter extends CustomPainter {
+  const _LatencySparkPainter({required this.samples, required this.color});
+  final List<int?> samples;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (samples.isEmpty) return;
+    final okValues = [for (final v in samples) if (v != null) v];
+    final minMs = okValues.isEmpty ? 0 : okValues.reduce(math.min);
+    final maxMs = okValues.isEmpty ? 1000 : math.max(minMs + 50, okValues.reduce(math.max));
+    final count = samples.length;
+    final path = Path();
+    var hasPrev = false;
+    final dotPaint = Paint()..style = PaintingStyle.fill;
+    for (var i = 0; i < count; i++) {
+      final x = count == 1 ? size.width / 2 : (i / (count - 1)) * (size.width - 4) + 2;
+      final v = samples[i];
+      if (v == null) {
+        hasPrev = false;
+        dotPaint.color = NX.alert;
+        canvas.drawCircle(Offset(x, size.height - 2), 1.6, dotPaint);
+        continue;
+      }
+      final norm = ((v - minMs) / (maxMs - minMs)).clamp(0.0, 1.0);
+      final y = 2 + norm * (size.height - 4);
+      if (!hasPrev) {
+        path.moveTo(x, y);
+        hasPrev = true;
+      } else {
+        path.lineTo(x, y);
+      }
+      if (i == count - 1 || count == 1) {
+        dotPaint.color = color;
+        canvas.drawCircle(Offset(x, y), 1.8, dotPaint);
+      }
+    }
+    if (okValues.length >= 2) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..color = color.withValues(alpha: 0.8),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LatencySparkPainter old) => old.color != color || old.samples != samples;
+}
+
 /// A row of mutually exclusive choices; the selected one gets a tint.
 class SegmentedChoice<T> extends StatelessWidget {
   const SegmentedChoice(
@@ -1150,7 +1337,7 @@ class BannerView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.banner);
     final banner = state.banner;
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 200),
@@ -1172,9 +1359,9 @@ class BannerView extends StatelessWidget {
                           borderRadius: BorderRadius.circular(999),
                           onTap: state.dismissBanner,
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 560),
+                            constraints: const BoxConstraints(maxWidth: 620),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                               child: Row(mainAxisSize: MainAxisSize.min, children: [
                                 Icon(banner.isError ? Icons.error_outline : Icons.check_circle_outline,
                                     size: 18, color: Colors.white),
@@ -1184,6 +1371,22 @@ class BannerView extends StatelessWidget {
                                       style: const TextStyle(
                                           fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white)),
                                 ),
+                                if (banner.actionLabel != null && banner.onAction != null) ...[
+                                  const SizedBox(width: 12),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white,
+                                      backgroundColor: const Color(0x2EFFFFFF),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      minimumSize: const Size(0, 28),
+                                    ),
+                                    onPressed: () {
+                                      state.dismissBanner();
+                                      banner.onAction!();
+                                    },
+                                    child: Text(banner.actionLabel!),
+                                  ),
+                                ],
                               ]),
                             ),
                           ),
@@ -1199,9 +1402,9 @@ class BannerView extends StatelessWidget {
                         borderRadius: BorderRadius.circular(10),
                         onTap: state.dismissBanner,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 560),
+                          constraints: const BoxConstraints(maxWidth: 620),
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                             child: Row(mainAxisSize: MainAxisSize.min, children: [
                               Icon(banner.isError ? Icons.error_outline : Icons.check_circle_outline,
                                   size: 18, color: banner.isError ? NX.redTintText : NX.blueTintText),
@@ -1211,6 +1414,21 @@ class BannerView extends StatelessWidget {
                                     style: TextStyle(
                                         fontSize: 13, color: banner.isError ? NX.redTintText : NX.blueTintText)),
                               ),
+                              if (banner.actionLabel != null && banner.onAction != null) ...[
+                                const SizedBox(width: 12),
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: banner.isError ? NX.redTintText : NX.blueTintText,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    minimumSize: const Size(0, 28),
+                                  ),
+                                  onPressed: () {
+                                    state.dismissBanner();
+                                    banner.onAction!();
+                                  },
+                                  child: Text(banner.actionLabel!),
+                                ),
+                              ],
                             ]),
                           ),
                         ),
@@ -1218,6 +1436,72 @@ class BannerView extends StatelessWidget {
                     ),
             ),
             ),
+    );
+  }
+}
+
+/// One-step clipboard import prompt shown when the clipboard holds a subscription or share link.
+class ClipboardOfferBar extends StatelessWidget {
+  const ClipboardOfferBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context, aspect: AppAspect.banner);
+    final offer = state.clipboardOffer;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 200),
+      child: offer == null
+          ? const SizedBox.shrink()
+          : Padding(
+              key: ValueKey(offer.rawText),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: NX.glass
+                    ? GlassSurface(
+                        shape: const StadiumBorder(),
+                        tint: const Color(0xFF1A2A4D),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: _offerContent(state, offer),
+                        ),
+                      )
+                    : Material(
+                        color: NX.raised,
+                        borderRadius: BorderRadius.circular(12),
+                        elevation: 6,
+                        child: _offerContent(state, offer),
+                      ),
+              ),
+            ),
+    );
+  }
+
+  Widget _offerContent(AppState state, ClipboardOffer offer) {
+    final label = offer.isSubscription
+        ? tr('Clipboard has subscription {0}. Add and connect?', [offer.title])
+        : tr('Clipboard has {0}. Add and connect?', [offer.title]);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.content_paste_go_rounded, size: 18, color: NX.blueText),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+        ),
+        const SizedBox(width: 12),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 14)),
+          onPressed: () => state.acceptClipboardOffer(autoConnect: true),
+          child: Text(tr('Add & connect')),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: tr('Dismiss'),
+          onPressed: state.dismissClipboardOffer,
+          icon: const Icon(Icons.close_rounded, size: 17),
+        ),
+      ]),
     );
   }
 }

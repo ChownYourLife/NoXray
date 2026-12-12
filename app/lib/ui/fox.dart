@@ -97,10 +97,19 @@ class FoxMark extends StatelessWidget {
 }
 
 /// The connect button: the fox in a ring. Connected, the ring is split like the logo
-/// (orange right half, blue left half); while connecting, a blue arc runs around it.
+/// (orange right half, blue left half); while connecting, a 3-stage ring fills step by step.
 class FoxConnectButton extends StatefulWidget {
-  const FoxConnectButton({super.key, required this.status, required this.onPressed, this.size = 148});
+  const FoxConnectButton({
+    super.key,
+    required this.status,
+    required this.onPressed,
+    this.stage,
+    this.failedStage,
+    this.size = 148,
+  });
   final ConnStatus status;
+  final ConnectStage? stage;
+  final ConnectStage? failedStage;
   final VoidCallback onPressed;
   final double size;
 
@@ -112,7 +121,10 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
   late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
   bool _hover = false;
 
-  bool get _busy => widget.status == ConnStatus.connecting || widget.status == ConnStatus.disconnecting;
+  bool get _busy =>
+      widget.status == ConnStatus.connecting ||
+      widget.status == ConnStatus.disconnecting ||
+      widget.stage != null;
 
   @override
   void initState() {
@@ -143,20 +155,27 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
     final label = widget.status == ConnStatus.connecting ? tr('Cancel') : (on ? tr('Disconnect') : tr('Connect'));
     // Pressing it while connecting cancels; only a disconnect in progress can't be interrupted.
     final locked = widget.status == ConnStatus.disconnecting;
-    // Off: the logo's own colours, dimmed, so the fox reads as ready to press rather than disabled.
+    // Always keep the NoDelay fox colours; disconnected stays crisp and inviting, never greyed out.
     final idle = !connected && !_busy;
-    final fox = FoxMark(size: widget.size * 0.5, tint: _busy ? NX.text.withValues(alpha: 0.72) : null);
+    final fox = FoxMark(size: widget.size * 0.5);
     // Its own layer: the spinning arc repaints alone, not the card around it.
     final ring = RepaintBoundary(
       child: AnimatedBuilder(
         animation: _spin,
         builder: (context, child) => CustomPaint(
-          painter: _RingPainter(status: widget.status, turn: _spin.value, hover: _hover, glass: NX.glass),
+          painter: _RingPainter(
+            status: widget.status,
+            stage: widget.stage,
+            failedStage: widget.failedStage,
+            turn: _spin.value,
+            hover: _hover,
+            glass: NX.glass,
+          ),
           child: child,
         ),
         child: Stack(alignment: Alignment.center, children: [
           AnimatedOpacity(
-            opacity: idle ? (_hover ? 0.9 : 0.72) : 1,
+            opacity: idle ? (_hover ? 1.0 : 0.88) : 1.0,
             duration: const Duration(milliseconds: 160),
             child: fox,
           ),
@@ -251,11 +270,61 @@ class _HaloPainter extends CustomPainter {
 }
 
 class _RingPainter extends CustomPainter {
-  _RingPainter({required this.status, required this.turn, required this.hover, this.glass = false});
+  _RingPainter({
+    required this.status,
+    this.stage,
+    this.failedStage,
+    required this.turn,
+    required this.hover,
+    this.glass = false,
+  });
   final ConnStatus status;
+  final ConnectStage? stage;
+  final ConnectStage? failedStage;
   final double turn;
   final bool hover;
   final bool glass;
+
+  void _paintSegments(Canvas canvas, Rect rect, double width, {required int activeIndex, required bool isFailure}) {
+    const gap = 14.0 * math.pi / 180;
+    const sweep = (2 * math.pi / 3) - gap;
+    final trackColor = glass ? const Color(0x22FFFFFF) : NX.control;
+    for (var i = 0; i < 3; i++) {
+      final start = -math.pi / 2 + gap / 2 + i * (2 * math.pi / 3);
+      final track = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..isAntiAlias = true
+        ..color = trackColor;
+      if (isFailure) {
+        if (i < activeIndex) {
+          track.color = NX.signalBlue.withValues(alpha: 0.45);
+        } else if (i == activeIndex) {
+          track.color = NX.alert;
+        }
+        canvas.drawArc(rect, start, sweep, false, track);
+        continue;
+      }
+      if (i < activeIndex) {
+        track.color = NX.signalBlue;
+        canvas.drawArc(rect, start, sweep, false, track);
+      } else if (i == activeIndex) {
+        canvas.drawArc(rect, start, sweep, false, track);
+        final pulse = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..strokeCap = StrokeCap.round
+          ..isAntiAlias = true
+          ..color = NX.signalBlue;
+        const head = sweep * 0.58;
+        final offset = (sweep - head) * (0.5 - 0.5 * math.cos(turn * 2 * math.pi));
+        canvas.drawArc(rect, start + offset, head, false, pulse);
+      } else {
+        canvas.drawArc(rect, start, sweep, false, track);
+      }
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -268,30 +337,63 @@ class _RingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
       ..isAntiAlias = true;
-    switch (status) {
-      case ConnStatus.connected:
-        ring.shader = const SweepGradient(
-          colors: [NX.blaze, NX.blaze, NX.signalBlue, NX.signalBlue],
-          stops: [0, 0.5, 0.5, 1],
-          transform: GradientRotation(-math.pi / 2),
-        ).createShader(rect);
-        canvas.drawOval(rect, ring);
-      case ConnStatus.connecting || ConnStatus.disconnecting:
-        canvas.drawOval(rect, ring..color = glass ? const Color(0x22FFFFFF) : NX.control);
-        final arc = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = width
-          ..strokeCap = StrokeCap.round
-          ..color = NX.signalBlue;
-        canvas.drawArc(rect, -math.pi / 2 + turn * 2 * math.pi, 0.28 * 2 * math.pi, false, arc);
-      case ConnStatus.failed:
+    if (status == ConnStatus.connected && stage == null && failedStage == null) {
+      ring.shader = const SweepGradient(
+        colors: [NX.blaze, NX.blaze, NX.signalBlue, NX.signalBlue],
+        stops: [0, 0.5, 0.5, 1],
+        transform: GradientRotation(-math.pi / 2),
+      ).createShader(rect);
+      canvas.drawOval(rect, ring);
+      return;
+    }
+    if (status == ConnStatus.connecting || (status == ConnStatus.connected && stage != null)) {
+      _paintSegments(canvas, rect, width, activeIndex: stage?.index ?? 0, isFailure: false);
+      return;
+    }
+    if (status == ConnStatus.disconnecting) {
+      canvas.drawOval(rect, ring..color = glass ? const Color(0x22FFFFFF) : NX.control);
+      final arc = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width
+        ..strokeCap = StrokeCap.round
+        ..color = NX.orangeText;
+      canvas.drawArc(rect, -math.pi / 2 + turn * 2 * math.pi, 0.28 * 2 * math.pi, false, arc);
+      return;
+    }
+    if (status == ConnStatus.failed || failedStage != null) {
+      if (failedStage != null) {
+        _paintSegments(canvas, rect, width, activeIndex: failedStage!.index, isFailure: true);
+      } else {
         canvas.drawOval(rect, ring..color = NX.alert.withValues(alpha: 0.75));
-      case ConnStatus.disconnected:
-        canvas.drawOval(
-            rect, ring..color = glass ? (hover ? const Color(0x36FFFFFF) : const Color(0x1EFFFFFF)) : (hover ? NX.switchOff : NX.control));
+      }
+      return;
+    }
+    if (hover) {
+      ring.shader = SweepGradient(
+        colors: [
+          NX.blaze.withValues(alpha: 0.55),
+          NX.blaze.withValues(alpha: 0.55),
+          NX.signalBlue.withValues(alpha: 0.55),
+          NX.signalBlue.withValues(alpha: 0.55),
+        ],
+        stops: const [0, 0.5, 0.5, 1],
+        transform: const GradientRotation(-math.pi / 2),
+      ).createShader(rect);
+      canvas.drawOval(rect, ring);
+    } else {
+      canvas.drawOval(
+        rect,
+        ring..color = glass ? const Color(0x28FFFFFF) : NX.control,
+      );
     }
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) => old.status != status || old.turn != turn || old.hover != hover || old.glass != glass;
+  bool shouldRepaint(_RingPainter old) =>
+      old.status != status ||
+      old.stage != stage ||
+      old.failedStage != failedStage ||
+      old.turn != turn ||
+      old.hover != hover ||
+      old.glass != glass;
 }

@@ -20,8 +20,11 @@ import Foundation
 #if canImport(Darwin)
 import Darwin
 #endif
+#if canImport(SystemConfiguration)
+import SystemConfiguration
+#endif
 
-let helperVersion = "1.3"
+let helperVersion = "1.4"
 let installPath = "/Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper"
 let sudoersDirectory = "/private/etc/sudoers.d"
 let sudoersPath = "/private/etc/sudoers.d/noxray"
@@ -506,6 +509,15 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
                 // Loopback connections aren't bound, so the SOCKS hop stays local.
                 "autoOutboundsInterface": "auto",
             ] as [String: Any],
+            "sniffing": [
+                "enabled": true,
+                "destOverride": ["http", "tls", "quic"],
+                "domainsExcluded": ["local", "lan", "localhost"],
+                "ipsExcluded": [
+                    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+                    "169.254.0.0/16", "100.64.0.0/10", "198.18.0.0/15", "fc00::/7", "fe80::/10",
+                ],
+            ] as [String: Any],
         ] as [String: Any]],
         "outbounds": [[
             "tag": "noxray",
@@ -956,6 +968,77 @@ func enabledNetworkServices() -> [String] {
     }
 }
 
+func setProxySCPreferences(host: String, httpPort: Int, socksPort: Int?, bypass: [String]) -> Bool {
+#if canImport(SystemConfiguration)
+    guard let prefs = SCPreferencesCreate(nil, "NoXrayHelper" as CFString, nil),
+          SCPreferencesLock(prefs, true) else {
+        return false
+    }
+    defer { SCPreferencesUnlock(prefs) }
+    guard let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] else {
+        return false
+    }
+    for service in services where SCNetworkServiceGetEnabled(service) {
+        guard let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) else {
+            continue
+        }
+        var dict = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
+        dict[kSCPropNetProxiesHTTPEnable as String] = 1
+        dict[kSCPropNetProxiesHTTPProxy as String] = host
+        dict[kSCPropNetProxiesHTTPPort as String] = httpPort
+        dict[kSCPropNetProxiesHTTPSEnable as String] = 1
+        dict[kSCPropNetProxiesHTTPSProxy as String] = host
+        dict[kSCPropNetProxiesHTTPSPort as String] = httpPort
+        if let socks = socksPort {
+            dict[kSCPropNetProxiesSOCKSEnable as String] = 1
+            dict[kSCPropNetProxiesSOCKSProxy as String] = host
+            dict[kSCPropNetProxiesSOCKSPort as String] = socks
+        } else {
+            dict[kSCPropNetProxiesSOCKSEnable as String] = 0
+        }
+        if bypass.isEmpty {
+            dict.removeValue(forKey: kSCPropNetProxiesExceptionsList as String)
+        } else {
+            dict[kSCPropNetProxiesExceptionsList as String] = bypass
+        }
+        guard SCNetworkProtocolSetConfiguration(proto, dict as CFDictionary) else {
+            return false
+        }
+    }
+    return SCPreferencesCommitChanges(prefs) && SCPreferencesApplyChanges(prefs)
+#else
+    return false
+#endif
+}
+
+func clearProxySCPreferences() -> Bool {
+#if canImport(SystemConfiguration)
+    guard let prefs = SCPreferencesCreate(nil, "NoXrayHelper" as CFString, nil),
+          SCPreferencesLock(prefs, true) else {
+        return false
+    }
+    defer { SCPreferencesUnlock(prefs) }
+    guard let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] else {
+        return false
+    }
+    for service in services where SCNetworkServiceGetEnabled(service) {
+        guard let proto = SCNetworkServiceCopyProtocol(service, kSCNetworkProtocolTypeProxies) else {
+            continue
+        }
+        var dict = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
+        dict[kSCPropNetProxiesHTTPEnable as String] = 0
+        dict[kSCPropNetProxiesHTTPSEnable as String] = 0
+        dict[kSCPropNetProxiesSOCKSEnable as String] = 0
+        guard SCNetworkProtocolSetConfiguration(proto, dict as CFDictionary) else {
+            return false
+        }
+    }
+    return SCPreferencesCommitChanges(prefs) && SCPreferencesApplyChanges(prefs)
+#else
+    return false
+#endif
+}
+
 func setProxy(arguments: [String]) {
     requireRoot()
     guard let httpText = option("--http", in: arguments), let httpPort = parsePort(httpText) else { fail("Invalid --http port.") }
@@ -968,6 +1051,10 @@ func setProxy(arguments: [String]) {
         .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     for entry in bypass where !entry.unicodeScalars.allSatisfy({ allowedBypass.contains($0) }) {
         fail("Invalid bypass entry: \(entry)")
+    }
+    if setProxySCPreferences(host: host, httpPort: httpPort, socksPort: socksPort, bypass: bypass) {
+        say("OK")
+        return
     }
     for service in enabledNetworkServices() {
         run(networksetup, ["-setwebproxy", service, host, String(httpPort)])
@@ -984,6 +1071,10 @@ func setProxy(arguments: [String]) {
 
 func clearProxy() {
     requireRoot()
+    if clearProxySCPreferences() {
+        say("OK")
+        return
+    }
     for service in enabledNetworkServices() {
         run(networksetup, ["-setwebproxystate", service, "off"])
         run(networksetup, ["-setsecurewebproxystate", service, "off"])

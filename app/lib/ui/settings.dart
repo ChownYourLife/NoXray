@@ -11,6 +11,7 @@ import '../platform/mobile_vpn.dart';
 import '../platform/system.dart';
 import '../platform/updater.dart';
 import '../state/app_state.dart';
+import 'dashboard.dart' show CaptureModePicker;
 import 'desktop.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -20,21 +21,28 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.settings, AppAspect.status});
     return PageBody(maxWidth: 860, children: [
       PageHeader(title: tr('Settings')),
       _Section(title: tr('General'), children: [
         SettingSwitch(
           title: tr('Connect when NoXray starts'),
           value: state.store.settings.autoConnectOnLaunch,
-          onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v),
+          onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v, aspects: const {AppAspect.settings}),
         ),
         SettingSwitch(
           title: tr('Reconnect automatically'),
           subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
           value: state.store.settings.autoReconnect,
-          onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v),
+          onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v, aspects: const {AppAspect.settings}),
         ),
+        if (isDesktop)
+          SettingSwitch(
+            title: tr('Switch servers and rules without disconnecting'),
+            subtitle: tr('Updates the running Xray core live so active calls and downloads stay open. Only new connections use the change.'),
+            value: state.store.settings.hotSwap,
+            onChanged: (v) => state.mutate((s) => s.settings.hotSwap = v, aspects: const {AppAspect.settings}),
+          ),
         if (NX.glass)
           SettingSwitch(
             title: tr('Plain look'),
@@ -65,6 +73,7 @@ class SettingsPage extends StatelessWidget {
           ),
       ]),
       if (state.supportsSystemProxy) const _ProxySection(),
+      if (state.supportsSystemProxy) const _ExtraPortsSection(),
       if (state.supportsPerApp) const _PerAppSection(),
       if (state.supportsTun) const _TunSection(),
       if (state.supportsKillSwitch) const _KillSwitchSection(),
@@ -191,10 +200,18 @@ class _ProxySection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.settings, AppAspect.status});
     final inbound = state.store.settings.inbound;
     final proxy = state.store.settings.systemProxy;
+    final host = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    final exports = 'export https_proxy=http://127.0.0.1:${inbound.httpPort} http_proxy=http://127.0.0.1:${inbound.httpPort} '
+        'all_proxy=socks5://127.0.0.1:${inbound.socksPort}';
     return _Section(title: tr('Local proxy'), children: [
+      SettingRow(
+        title: tr('Which apps go through NoXray'),
+        subtitle: state.captureSummary,
+        below: CaptureModePicker(state: state),
+      ),
       SettingRow(
         title: tr('SOCKS5 port'),
         trailing: CommitField(
@@ -249,7 +266,143 @@ class _ProxySection extends StatelessWidget {
           onCommit: (v) => state.mutate((s) => s.settings.systemProxy.bypass = v),
         ),
       ),
+      SettingRow(
+        title: tr('Local addresses'),
+        subtitle: [
+          'SOCKS5 $host:${inbound.socksPort}',
+          'HTTP $host:${inbound.httpPort}',
+          if (state.tunRunning && state.tunInterface != null) 'TUN ${state.tunInterface}',
+        ].join(' · '),
+        below: Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton(
+            onPressed: () => copyText(context, exports, tr('Copied. Paste it into a terminal to proxy command line tools.')),
+            child: Text(tr('Copy terminal exports')),
+          ),
+          OutlinedButton(
+            onPressed: () async {
+              final text = await state.previewConfig();
+              if (context.mounted) await showTextSheet(context, title: tr('Generated Xray config'), text: text);
+            },
+            child: Text(tr('Show generated config')),
+          ),
+        ]),
+      ),
     ]);
+  }
+}
+
+class _ExtraPortsSection extends StatelessWidget {
+  const _ExtraPortsSection();
+
+  void _addPort(AppState state) {
+    final store = state.store;
+    final inbound = store.settings.inbound;
+    final target = store.selected ??
+        (store.nodes.isNotEmpty
+            ? Target.node(store.nodes.first.id)
+            : store.chains.isNotEmpty
+                ? Target.chain(store.chains.first.id)
+                : null);
+    if (target == null) return;
+
+    final used = {inbound.socksPort, inbound.httpPort, for (final p in inbound.mixedPorts) p.port};
+    var port = used.fold<int>(10809, (m, p) => p > m ? p : m) + 1;
+    if (port > 65535) port = 10810;
+    var checked = 0;
+    while (used.contains(port) && checked < 65535) {
+      port = (port % 65535) + 1;
+      checked++;
+    }
+    state.mutate((s) => s.settings.inbound.mixedPorts.add(MixedPort()
+      ..port = port
+      ..target = target));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.watch(context, const {AppAspect.settings, AppAspect.servers});
+    final inbound = state.store.settings.inbound;
+    final host = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    final items = <(Target, String)>[
+      for (final c in state.store.chains) (Target.chain(c.id), '${c.symbol} ${c.title}'),
+      for (final n in state.store.nodes) (Target.node(n.id), n.displayName),
+    ];
+
+    return _Section(
+      title: tr('Extra mixed ports'),
+      note: tr('Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server.'),
+      children: [
+        for (final mp in inbound.mixedPorts)
+          Padding(
+            key: ValueKey(mp.id),
+            padding: EdgeInsets.symmetric(vertical: NX.glass ? 9 : 7),
+            child: Row(children: [
+              nxSwitch(
+                value: mp.enabled,
+                onChanged: (v) => state.mutate(
+                  (s) => s.settings.inbound.mixedPorts.firstWhere((p) => p.id == mp.id).enabled = v,
+                ),
+              ),
+              const SizedBox(width: 10),
+              CommitField(
+                width: 86,
+                numeric: true,
+                value: '${mp.port}',
+                onCommit: (v) {
+                  final port = _port(v);
+                  if (port == null) return state.show(tr('Use a port from 1 to 65535.'), error: true);
+                  final conflict = port == inbound.socksPort ||
+                      port == inbound.httpPort ||
+                      inbound.mixedPorts.any((other) => other.id != mp.id && other.port == port);
+                  if (conflict) {
+                    return state.show(tr('Port {0} is already used in Local proxy.', [port]), error: true);
+                  }
+                  state.mutate((s) => s.settings.inbound.mixedPorts.firstWhere((p) => p.id == mp.id).port = port);
+                },
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: NxDropdown<Target>(
+                  value: mp.target,
+                  items: items.any((i) => i.$1 == mp.target)
+                      ? items
+                      : [(mp.target, state.nameOf(mp.target)), ...items],
+                  onChanged: (t) => state.mutate(
+                    (s) => s.settings.inbound.mixedPorts.firstWhere((p) => p.id == mp.id).target = t,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: tr('Copy'),
+                onPressed: () {
+                  final endpoint = '$host:${mp.port}';
+                  copyText(context, endpoint, tr('Copied {0}.', [endpoint]));
+                },
+                icon: const Icon(Icons.copy_rounded, size: 18),
+              ),
+              IconButton(
+                tooltip: tr('Delete'),
+                onPressed: () => state.mutate(
+                  (s) => s.settings.inbound.mixedPorts.removeWhere((p) => p.id == mp.id),
+                ),
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              ),
+            ]),
+          ),
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: NX.glass ? 9 : 7),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: items.isEmpty ? null : () => _addPort(state),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: Text(tr('Add port')),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -258,7 +411,7 @@ class _PerAppSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final apps = state.store.settings.tun.apps;
     final fullTun = state.supportsTun && state.store.settings.tun.enabled;
     return _Section(
@@ -294,7 +447,7 @@ class _TunSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final tun = state.store.settings.tun;
     return _Section(
       title: tr('TUN mode'),
@@ -358,7 +511,7 @@ class _KillSwitchSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.settings, AppAspect.status});
     final ks = state.store.settings.killSwitch;
     final helper = state.helperState;
     final keep = SettingSwitch(
@@ -427,7 +580,7 @@ class _DnsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final dns = state.store.settings.dns;
     return _Section(title: 'DNS', children: [
       SettingRow(
@@ -477,7 +630,7 @@ class _TuningSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final s = state.store.settings;
     return _Section(title: tr('Connection tuning'), children: [
       SettingSwitch(
@@ -571,7 +724,7 @@ class _CoreSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final s = state.store.settings;
     final core = state.core;
     final busy = state.activity != null;

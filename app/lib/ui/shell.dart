@@ -36,6 +36,18 @@ enum Section {
   final IconData icon;
 }
 
+/// Lets any page switch the active navigation section (e.g. Dashboard status strip pills).
+class ShellNav extends InheritedWidget {
+  const ShellNav({super.key, required this.go, required super.child});
+  final void Function(Section) go;
+
+  static void Function(Section)? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellNav>()?.go;
+
+  @override
+  bool updateShouldNotify(ShellNav old) => false;
+}
+
 /// Sidebar on wide windows, bottom navigation on phones.
 class Shell extends StatefulWidget {
   const Shell({super.key});
@@ -68,30 +80,33 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.servers});
     // ⌘ on macOS, Ctrl elsewhere.
     SingleActivator key(LogicalKeyboardKey k) => SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS);
     const digits = [
       LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
       LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
     ];
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true): state.importFromClipboard,
-        const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): state.importFromClipboard,
-        for (var i = 0; i < Section.values.length; i++) key(digits[i]): () => _go(Section.values[i]),
-        key(LogicalKeyboardKey.enter): () {
-          if (state.ready && state.status != ConnStatus.disconnecting) state.toggleConnection();
+    return ShellNav(
+      go: _go,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true): state.importFromClipboard,
+          const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): state.importFromClipboard,
+          for (var i = 0; i < Section.values.length; i++) key(digits[i]): () => _go(Section.values[i]),
+          key(LogicalKeyboardKey.enter): () {
+            if (state.ready && state.status != ConnStatus.disconnecting) state.toggleConnection();
+          },
+          key(LogicalKeyboardKey.keyT): () {
+            if (state.ready && state.store.nodes.isNotEmpty) state.testAll();
+          },
+          key(LogicalKeyboardKey.keyF): () {
+            _go(Section.servers);
+            WidgetsBinding.instance.addPostFrameCallback((_) => serverSearchFocus.requestFocus());
+          },
         },
-        key(LogicalKeyboardKey.keyT): () {
-          if (state.ready && state.store.nodes.isNotEmpty) state.testAll();
-        },
-        key(LogicalKeyboardKey.keyF): () {
-          _go(Section.servers);
-          WidgetsBinding.instance.addPostFrameCallback((_) => serverSearchFocus.requestFocus());
-        },
-      },
-      child: Focus(autofocus: true, child: _layout(context, state)),
+        child: Focus(autofocus: true, child: _layout(context, state)),
+      ),
     );
   }
 
@@ -120,7 +135,10 @@ class _ShellState extends State<Shell> {
     );
     final content = Stack(children: [
       Positioned.fill(child: page),
-      const Align(alignment: Alignment.bottomCenter, child: BannerView()),
+      const Align(
+        alignment: Alignment.bottomCenter,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [ClipboardOfferBar(), BannerView()]),
+      ),
     ]);
 
     if (isCompact(context)) {
@@ -195,7 +213,7 @@ class _ShellState extends State<Shell> {
           left: 0,
           right: 0,
           bottom: media.padding.bottom + barSpace - 8,
-          child: const Center(child: BannerView()),
+          child: const Column(mainAxisSize: MainAxisSize.min, children: [ClipboardOfferBar(), BannerView()]),
         ),
         Positioned(
           left: 14,
@@ -282,7 +300,7 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.servers);
     final reduceMotion = NX.glass && GlassEnvironment.of(context).reduceMotion;
     final counts = <Section, int>{
       Section.servers: state.store.nodes.length,
@@ -443,7 +461,7 @@ class _SidebarStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection});
     final (title, color) = statusLook(state);
     return Container(
       margin: const EdgeInsets.all(12),

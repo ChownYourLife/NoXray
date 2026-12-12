@@ -4,6 +4,7 @@ import 'custom_config.dart';
 import 'geo_index.dart';
 import 'models.dart';
 import 'share_link.dart';
+import 'subscription.dart';
 import 'util.dart';
 
 class ConfigBuildError extends NxError {
@@ -46,6 +47,8 @@ class XrayConfigBuilder {
   static const directTag = 'direct';
   static const blockTag = 'block';
   static const dnsTag = 'dns-out';
+  static const dnsRemoteTag = 'dns-remote';
+  static const dnsDirectTag = 'dns-direct';
   static const socksInboundTag = 'socks-in';
   static const httpInboundTag = 'http-in';
   static const tunInboundTag = 'tun-in';
@@ -91,7 +94,15 @@ class XrayConfigBuilder {
   /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
   /// [socketDir] (with [vpn]): the local HTTP proxy and the metrics listen on Unix sockets there,
   /// private to NoXray, so other apps can't find them by scanning 127.0.0.1's ports.
-  Json buildMain(Target target, {int? metricsPort, TunContext? tun, bool vpn = false, String? socketDir}) {
+  Json buildMain(
+    Target target, {
+    int? metricsPort,
+    int? apiPort,
+    String proxyOutboundTag = proxyTag,
+    TunContext? tun,
+    bool vpn = false,
+    String? socketDir,
+  }) {
     warnings.clear();
     _balancers.clear();
     _tun = tun;
@@ -99,14 +110,24 @@ class XrayConfigBuilder {
     _socketDir = vpn ? socketDir : null;
     try {
       final inbound = _settings.inbound;
-      if (inbound.socksPort == inbound.httpPort) {
+      final enabledMixed = vpn ? const <MixedPort>[] : inbound.mixedPorts.where((p) => p.enabled).toList();
+      final seenPorts = <int>{inbound.socksPort};
+      if (!seenPorts.add(inbound.httpPort)) {
         throw ConfigBuildError('The SOCKS and HTTP ports must be different.');
       }
       if (!_validPort(inbound.socksPort) || !_validPort(inbound.httpPort)) {
         throw ConfigBuildError('Local ports must be between 1 and 65535.');
       }
+      for (final mp in enabledMixed) {
+        if (!_validPort(mp.port)) {
+          throw ConfigBuildError('Local ports must be between 1 and 65535.');
+        }
+        if (!seenPorts.add(mp.port)) {
+          throw ConfigBuildError('Port ${mp.port} is used more than once in Local proxy.');
+        }
+      }
       if (tun != null) {
-        if (!_validPort(tun.inboundPort) || tun.inboundPort == inbound.socksPort || tun.inboundPort == inbound.httpPort) {
+        if (!_validPort(tun.inboundPort) || seenPorts.contains(tun.inboundPort)) {
           throw ConfigBuildError('The TUN forwarding port clashes with the local proxy ports.');
         }
         if (tun.bindInterface?.trim().isEmpty ?? false) {
@@ -119,7 +140,8 @@ class XrayConfigBuilder {
       }
 
       final mode = _routing.mode;
-      var outbounds = <Json>[..._targetOutbounds(target, proxyTag)];
+      var outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
+      final targetTags = <Target, String>{target: proxyOutboundTag};
 
       // Outbounds for rules that send traffic through a specific server or chain.
       final ruleTags = <RuleOutbound, String>{};
@@ -134,18 +156,42 @@ class XrayConfigBuilder {
           } else {
             continue;
           }
-          if (ruleTarget == target) {
-            ruleTags[rule.outbound] = proxyTag;
+          final existing = targetTags[ruleTarget];
+          if (existing != null) {
+            ruleTags[rule.outbound] = existing;
             continue;
           }
           final tag = 'rule-${_shortId(ruleTarget.id)}';
           try {
             outbounds.addAll(_targetOutbounds(ruleTarget, tag));
+            targetTags[ruleTarget] = tag;
             ruleTags[rule.outbound] = tag;
           } on NxError catch (e) {
             _warn('Rule “${rule.name}”: ${e.message} The rule was skipped.');
           }
         }
+      }
+
+      // Outbounds for extra mixed ports pinned to specific servers, chains, or groups.
+      final activeMixed = <(MixedPort, String, String)>[];
+      for (final mp in enabledMixed) {
+        if (mp.target.id.isEmpty) {
+          _warn('Port ${mp.port}: No server selected. The port was skipped.');
+          continue;
+        }
+        var outTag = targetTags[mp.target];
+        if (outTag == null) {
+          final tag = 'port-${_shortId(mp.target.id)}';
+          try {
+            outbounds.addAll(_targetOutbounds(mp.target, tag));
+            targetTags[mp.target] = tag;
+            outTag = tag;
+          } on NxError catch (e) {
+            _warn('Port ${mp.port}: ${e.message} The port was skipped.');
+            continue;
+          }
+        }
+        activeMixed.add((mp, 'mixed-${mp.port}', outTag));
       }
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
@@ -155,6 +201,12 @@ class XrayConfigBuilder {
       return _applyTemplate(_withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
+        if (apiPort != null)
+          'api': {
+            'tag': 'api',
+            'listen': '127.0.0.1:$apiPort',
+            'services': ['HandlerService', 'RoutingService'],
+          },
         if (_socketDir != null)
           'metrics': {'tag': 'metrics'}
         else if (metricsPort != null)
@@ -168,9 +220,9 @@ class XrayConfigBuilder {
           },
         },
         'dns': _dnsObject(mode, tun == null ? const [] : _serverDomains(outbounds)),
-        'inbounds': _inbounds(),
+        'inbounds': _inbounds(activeMixed),
         'outbounds': outbounds,
-        'routing': _routingObject(mode, ruleTags),
+        'routing': _routingObject(mode, ruleTags, activeMixed, proxyOutboundTag: proxyOutboundTag),
       }));
     } finally {
       _tun = null;
@@ -233,9 +285,105 @@ class XrayConfigBuilder {
     }
   }
 
+  /// Base config for a long-lived desktop latency-test core with [ports] HTTP inbounds and an API server.
+  Json buildPersistentTestBase(List<int> ports, {required int apiPort, TunContext? tun}) {
+    _balancers.clear();
+    _tun = tun;
+    try {
+      var outbounds = <Json>[_directOutbound(), _blockOutbound()];
+      if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
+      final rules = <Json>[];
+      final root = <String, dynamic>{
+        'log': {'loglevel': 'error'},
+        'api': {
+          'tag': 'api',
+          'listen': '127.0.0.1:$apiPort',
+          'services': ['HandlerService', 'RoutingService'],
+        },
+        'inbounds': [
+          for (var i = 0; i < ports.length; i++)
+            {
+              'tag': 'in$i',
+              'listen': '127.0.0.1',
+              'port': ports[i],
+              'protocol': 'http',
+              'settings': <String, dynamic>{},
+            },
+        ],
+        'outbounds': outbounds,
+      };
+      if (tun != null) {
+        final bootstrap = _bootstrapDnsServers();
+        root['dns'] = {'servers': bootstrap, 'queryStrategy': 'UseIPv4'};
+        rules.add({'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});
+      }
+      root['routing'] = {'domainStrategy': 'AsIs', 'rules': rules};
+      return root;
+    } finally {
+      _tun = null;
+    }
+  }
+
+  /// Builds outbounds and routing rules to add to the persistent test core for [slotItems] (`(target, slotIndex)`).
+  ({List<Json> outbounds, List<Json> rules, List<String> tags, Map<int, String> failures}) buildPersistentTestBatch(
+    List<(Target, int)> slotItems, {
+    required String prefix,
+    TunContext? tun,
+  }) {
+    _balancers.clear();
+    _tun = tun;
+    try {
+      var outbounds = <Json>[];
+      final rules = <Json>[];
+      final tags = <String>[];
+      final failures = <int, String>{};
+      if (tun != null) {
+        final bootstrap = _bootstrapDnsServers();
+        rules.add({'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});
+      }
+      for (var index = 0; index < slotItems.length; index++) {
+        final (target, slot) = slotItems[index];
+        final isBalancer = target.isAuto || (target.isChain && (_chains[target.id]?.isGroup ?? false));
+        if (isBalancer) {
+          failures[index] = 'Requires balancer';
+          continue;
+        }
+        final tag = '${prefix}_$slot';
+        try {
+          var built = _targetOutbounds(target, tag);
+          if (tun?.bindInterface case final interface?) built = _bind(built, interface);
+          outbounds.addAll(built);
+          for (final o in built) {
+            final t = o['tag'];
+            if (t is String && t.isNotEmpty) tags.add(t);
+          }
+          rules.add({'type': 'field', 'inboundTag': ['in$slot'], 'outboundTag': tag});
+        } on NxError catch (e) {
+          failures[index] = e.message;
+        }
+      }
+      return (outbounds: outbounds, rules: rules, tags: tags, failures: failures);
+    } finally {
+      _tun = null;
+    }
+  }
+
   // MARK: Targets (servers and chains)
 
+  /// Servers eligible for the Auto (leastPing) balancer.
+  // shortcut: cap Auto balancer at 32 servers to bound observatory probe load; raise or rank by latency if subscriptions grow larger.
+  List<Node> autoCandidates() =>
+      store.nodes.where((n) => !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null).take(32).toList();
+
   List<Json> _targetOutbounds(Target target, String tag) {
+    if (target.isAuto) {
+      final usable = autoCandidates();
+      if (usable.isEmpty) throw ConfigBuildError('No usable servers available.');
+      if (usable.length == 1) return _nodeOutbounds(usable.single, tag, null, true, true);
+      final members = [for (var i = 0; i < usable.length; i++) '$tag.m$i'];
+      _balancers.add((tag: tag, members: members, strategy: 'leastPing'));
+      return [for (var i = 0; i < usable.length; i++) ..._nodeOutbounds(usable[i], members[i], null, true, true)];
+    }
     if (target.isNode) {
       final node = _nodes[target.id];
       if (node == null) throw ConfigBuildError('The selected server no longer exists.');
@@ -748,7 +896,7 @@ class XrayConfigBuilder {
     return {'loglevel': inbound.logLevel, 'access': inbound.accessLog ? '' : 'none', 'dnsLog': false};
   }
 
-  List<Json> _inbounds() {
+  List<Json> _inbounds(List<(MixedPort, String, String)> activeMixed) {
     final inbound = _settings.inbound;
     final listen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
     Json sniffing() => {
@@ -762,7 +910,7 @@ class XrayConfigBuilder {
         'tag': socksInboundTag,
         'listen': listen,
         'port': inbound.socksPort,
-        'protocol': 'socks',
+        'protocol': 'mixed', // SOCKS5 and HTTP on the same port
         'settings': {'auth': 'noauth', 'udp': true},
         'sniffing': sniffing(),
       },
@@ -771,12 +919,24 @@ class XrayConfigBuilder {
         // Mode 0600 keeps the socket to NoXray's own user (its app sandbox on Android).
         'listen': _socketDir == null ? listen : '$_socketDir/http.sock,0600',
         'port': _socketDir == null ? inbound.httpPort : 0,
-        'protocol': 'http',
-        'settings': <String, dynamic>{
-          if (_vpn) 'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
-        },
+        // Android keeps a password-protected HTTP proxy on a socket; desktop takes SOCKS5 here too.
+        'protocol': _vpn ? 'http' : 'mixed',
+        'settings': _vpn
+            ? {
+                'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
+              }
+            : {'auth': 'noauth', 'udp': true},
         'sniffing': sniffing(),
       },
+      for (final (mp, inTag, _) in activeMixed)
+        {
+          'tag': inTag,
+          'listen': listen,
+          'port': mp.port,
+          'protocol': 'mixed',
+          'settings': {'auth': 'noauth', 'udp': true},
+          'sniffing': sniffing(),
+        },
     ];
     if (_socketDir != null) {
       // Xray serves its metrics to connections routed to the "metrics" tag (see _routingObject).
@@ -893,7 +1053,12 @@ class XrayConfigBuilder {
       }
       return replacement;
     }
-    if (lower.startsWith('tcp+local://')) return 'tcp://${server.substring('tcp+local://'.length)}';
+    for (final scheme in const ['udp', 'tcp', 'https', 'quic', 'h2c']) {
+      final prefix = '$scheme+local://';
+      if (lower.startsWith(prefix)) {
+        return '$scheme://${server.substring(prefix.length)}';
+      }
+    }
     return server;
   }
 
@@ -913,18 +1078,52 @@ class XrayConfigBuilder {
 
   Json _dnsObject(RoutingMode mode, List<String> serverDomains) {
     final servers = <Object>[];
-    final remote = _settings.dns.remoteServer.trim();
-    servers.add(_tunSafeDns(remote.isEmpty ? 'https://1.1.1.1/dns-query' : remote, 'Remote'));
+    final remoteRaw = _settings.dns.remoteServer.trim();
+    final remoteAddr = _tunSafeDns(remoteRaw.isEmpty ? 'https://1.1.1.1/dns-query' : remoteRaw, 'Remote');
+    final remoteIsLocalhost = remoteAddr.toLowerCase() == 'localhost';
+    servers.add(remoteIsLocalhost ? 'localhost' : {'address': remoteAddr, 'tag': dnsRemoteTag});
     if (_tun != null && serverDomains.isNotEmpty) {
       // Server addresses must never depend on the proxy they lead to.
       for (final address in _bootstrapDnsServers()) {
-        servers.add({'address': address, 'domains': serverDomains, 'skipFallback': true});
+        servers.add({
+          'address': address,
+          'domains': serverDomains,
+          'skipFallback': true,
+          'tag': dnsDirectTag,
+        });
       }
     }
     if (mode == RoutingMode.rule && _routing.bypassIran) {
+      // Proxied user rules (such as .ir sites routed via proxy) must resolve remotely before
+      // bypassIran sends all remaining Iranian domains to direct DNS.
+      final proxiedDomains = <String>[];
+      for (final r in _routing.rules) {
+        if (!r.enabled) continue;
+        final kind = r.outbound.kind;
+        if (kind != RuleOutboundKind.proxy &&
+            kind != RuleOutboundKind.node &&
+            kind != RuleOutboundKind.chain) {
+          continue;
+        }
+        proxiedDomains.addAll(r.domains.map(normalizeDomainMatcher).whereType<String>());
+      }
+      if (proxiedDomains.isNotEmpty) {
+        servers.add({
+          'address': remoteAddr,
+          'domains': proxiedDomains,
+          'skipFallback': true,
+          if (!remoteIsLocalhost) 'tag': dnsRemoteTag,
+        });
+      }
       final domains = _iranDomainMatchers();
       if (domains.isNotEmpty) {
-        servers.add({'address': _effectiveDirectDns(), 'domains': domains, 'skipFallback': true});
+        final directAddr = _effectiveDirectDns();
+        servers.add({
+          'address': directAddr,
+          'domains': domains,
+          'skipFallback': true,
+          if (directAddr.toLowerCase() != 'localhost') 'tag': dnsDirectTag,
+        });
       }
     }
     final dns = <String, dynamic>{};
@@ -950,17 +1149,6 @@ class XrayConfigBuilder {
     return hosts;
   }
 
-  /// Plain IP of a DNS server address like "8.8.8.8", "udp://8.8.8.8:53" or "tcp://1.1.1.1".
-  String? _plainDnsIp(String server) {
-    var s = server.trim().toLowerCase();
-    for (final prefix in ['udp://', 'tcp://', 'tcp+local://']) {
-      if (s.startsWith(prefix)) s = s.substring(prefix.length);
-    }
-    if (s.contains('://') || s == 'localhost' || s.isEmpty) return null;
-    if (s.isIpAddress) return s.trimChars('[]');
-    final hp = ProxyLink.splitHostPort(s);
-    return hp.host.isIpAddress ? hp.host.trimChars('[]') : null;
-  }
 
   // MARK: Routing
 
@@ -980,7 +1168,12 @@ class XrayConfigBuilder {
     return domains;
   }
 
-  Json _routingObject(RoutingMode mode, Map<RuleOutbound, String> ruleTags) {
+  Json _routingObject(
+    RoutingMode mode,
+    Map<RuleOutbound, String> ruleTags,
+    List<(MixedPort, String, String)> activeMixed, {
+    String proxyOutboundTag = proxyTag,
+  }) {
     final rules = <Json>[];
     void add(Json rule) => rules.add({'type': 'field', ...rule});
 
@@ -999,20 +1192,26 @@ class XrayConfigBuilder {
         'outboundTag': dnsTag
       });
     }
-    // Plain DNS that has to go out directly: bootstrap servers (TUN) and the direct DNS for bypassed sites.
-    final directDns = _tun == null ? <String>[] : _bootstrapDnsServers();
-    if (mode == RoutingMode.rule && _routing.bypassIran) {
-      final ip = _plainDnsIp(_effectiveDirectDns());
-      if (ip != null && !directDns.contains(ip)) directDns.add(ip);
+    for (final (_, inTag, outTag) in activeMixed) {
+      add({
+        'inboundTag': [inTag],
+        'outboundTag': outTag,
+      });
     }
-
     if (mode == RoutingMode.direct) {
       add({'network': 'tcp,udp', 'outboundTag': directTag});
     } else {
-      if (directDns.isNotEmpty) add({'ip': directDns, 'port': '53', 'outboundTag': directTag});
+      add({
+        'inboundTag': [dnsDirectTag],
+        'outboundTag': directTag,
+      });
+      add({
+        'inboundTag': [dnsRemoteTag],
+        'outboundTag': proxyOutboundTag,
+      });
       if (mode == RoutingMode.rule) {
         for (final rule in _routing.rules.where((r) => r.enabled)) {
-          for (final xrayRule in _userRules(rule, ruleTags)) {
+          for (final xrayRule in _userRules(rule, ruleTags, proxyOutboundTag: proxyOutboundTag)) {
             add(xrayRule);
           }
         }
@@ -1048,7 +1247,7 @@ class XrayConfigBuilder {
           _warn('geoip:ir isn\'t available (update the geo files), so only .ir domains bypass the proxy.');
         }
       }
-      add({'network': 'tcp,udp', 'outboundTag': proxyTag});
+      add({'network': 'tcp,udp', 'outboundTag': proxyOutboundTag});
     }
 
     return {'domainStrategy': mode == RoutingMode.rule ? _routing.domainStrategy : 'AsIs', 'rules': rules};
@@ -1056,12 +1255,12 @@ class XrayConfigBuilder {
 
   /// Converts one NoXray rule into Xray rules. Domains and IPs become separate rules so they
   /// match with OR semantics (Xray ANDs the fields of a single rule).
-  List<Json> _userRules(RoutingRule rule, Map<RuleOutbound, String> ruleTags) {
+  List<Json> _userRules(RoutingRule rule, Map<RuleOutbound, String> ruleTags, {String proxyOutboundTag = proxyTag}) {
     final name = rule.name.trim().isEmpty ? 'Untitled rule' : rule.name.trim();
     final String outboundTag;
     switch (rule.outbound.kind) {
       case RuleOutboundKind.proxy:
-        outboundTag = proxyTag;
+        outboundTag = proxyOutboundTag;
       case RuleOutboundKind.direct:
         outboundTag = directTag;
       case RuleOutboundKind.block:

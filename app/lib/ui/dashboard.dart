@@ -6,14 +6,14 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/subscription.dart';
 import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../platform/leak_test.dart';
-import '../platform/mobile_vpn.dart';
 import '../state/app_state.dart';
 import 'fox.dart';
-import 'shell.dart';
 import 'import_menu.dart';
+import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -22,62 +22,63 @@ class DashboardPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.status, AppAspect.banner});
     return ValueListenableBuilder(
       valueListenable: dashboardDetails,
       builder: (context, details, _) => PageBody(children: [
-      PageHeader(title: tr('Dashboard'), actions: [
-        Builder(
-          builder: (context) => OutlinedButton.icon(
-            onPressed: () {
-              final box = context.findRenderObject()! as RenderBox;
-              showImportMenu(context, box.localToGlobal(Offset.zero) & box.size);
-            },
-            icon: const Icon(Icons.add_rounded, size: 16),
-            label: Text(tr('Import')),
+        PageHeader(title: tr('Dashboard'), actions: [
+          Builder(
+            builder: (context) => OutlinedButton.icon(
+              onPressed: () {
+                final box = context.findRenderObject()! as RenderBox;
+                showImportMenu(context, box.localToGlobal(Offset.zero) & box.size);
+              },
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: Text(tr('Import')),
+            ),
           ),
-        ),
-        OutlinedButton.icon(
-          onPressed: state.store.nodes.isEmpty ? null : state.testAll,
-          icon: const Icon(Icons.speed_rounded, size: 16),
-          label: Text(tr('Test all')),
-        ),
-      ]),
-      const _Hero(),
-      const SizedBox(height: 12),
-      _StatusStrip(open: details),
-      if (details) ...[const SizedBox(height: 12), const _DetailsCard()],
-      if (state.warnings.isNotEmpty) ...[const SizedBox(height: 18), const _WarningsCard()],
-      const SizedBox(height: 18),
-      _TrafficCard(traffic: state.traffic),
-      const SizedBox(height: 18),
-      const _HistoryCard(),
-      if (details) ...[
+          OutlinedButton.icon(
+            onPressed: state.store.nodes.isEmpty ? null : state.testAll,
+            icon: const Icon(Icons.speed_rounded, size: 16),
+            label: Text(tr('Test all')),
+          ),
+        ]),
+        const _Hero(),
+        const SizedBox(height: 12),
+        _StatusStrip(open: details),
+        if (state.accountAlerts.isNotEmpty) ...[const SizedBox(height: 16), const _AccountAlertsCard()],
+        if (state.warnings.isNotEmpty) ...[const SizedBox(height: 16), const _WarningsCard()],
         const SizedBox(height: 18),
-        const _LeakTestCard(),
-        if (state.supportsSystemProxy) ...[const SizedBox(height: 18), const _EndpointsCard()],
-      ],
-    ]),
+        _TrafficCard(traffic: state.traffic),
+        if (details) ...[
+          const SizedBox(height: 18),
+          const _LeakTestCard(),
+          const SizedBox(height: 18),
+          const _HistoryCard(),
+        ],
+      ]),
     );
   }
 }
 
-/// Whether the dashboard shows its details (capture, routing, kill switch, leak test, local proxy).
+/// Whether the dashboard shows secondary diagnostics (leak test & 14-day history).
 /// Kept while NoXray runs.
 final dashboardDetails = ValueNotifier(false);
 
-/// One line of what the connection covers. Any part opens the details, where each one is changed.
+/// One line of active protection summary. Each pill jumps to its owning page; the trailing button
+/// opens leak test and traffic history inline.
 class _StatusStrip extends StatelessWidget {
   const _StatusStrip({required this.open});
   final bool open;
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.routing, AppAspect.settings});
     final routing = state.store.routing;
+    final go = ShellNav.maybeOf(context);
     void toggle() => dashboardDetails.value = !open;
-    Widget part(IconData icon, String text, Color color) => OutlinedButton.icon(
-          onPressed: toggle,
+    Widget part(IconData icon, String text, Color color, Section dest) => OutlinedButton.icon(
+          onPressed: go == null ? toggle : () => go(dest),
           icon: Icon(icon, size: 16, color: color),
           label: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color)),
         );
@@ -98,61 +99,17 @@ class _StatusStrip extends StatelessWidget {
             : (tr('Kill switch off'), NX.secondaryText);
     return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
       if (state.supportsSystemProxy)
-        part(Icons.apps_rounded, apps, state.tunRunning ? NX.blueText : NX.secondaryText)
+        part(Icons.apps_rounded, apps, state.tunRunning ? NX.blueText : NX.secondaryText, Section.settings)
       else if (state.usesVpn)
-        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title), NX.secondaryText),
-      part(Icons.alt_route_rounded, route, NX.secondaryText),
-      if (state.supportsKillSwitch) part(Icons.shield_outlined, guard, guardColor),
+        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title), NX.secondaryText, Section.routing),
+      part(Icons.alt_route_rounded, route, NX.secondaryText, Section.routing),
+      if (state.supportsKillSwitch) part(Icons.shield_outlined, guard, guardColor, Section.settings),
       TextButton.icon(
         onPressed: toggle,
         icon: Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
-        label: Text(open ? tr('Hide details') : tr('Details')),
+        label: Text(open ? tr('Hide leak test & history') : tr('Leak test & history')),
       ),
     ]);
-  }
-}
-
-/// The expert view: what the server is, which apps go through it, routing mode and kill switch.
-class _DetailsCard extends StatelessWidget {
-  const _DetailsCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final detail = state.detailOf(state.activeTarget);
-    final blocks = [
-      if (state.supportsSystemProxy)
-        const _CaptureBlock()
-      else if (state.usesVpn)
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SectionLabel(tr('Which apps go through NoXray')),
-          const SizedBox(height: 6),
-          Text(state.captureSummary, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
-        ]),
-      const _RoutingBlock(),
-      const _KillSwitchBlock(),
-    ];
-    final columns = MediaQuery.sizeOf(context).width >= 1280;
-    return NxCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (detail.isNotEmpty) ...[
-          SelectableText(tr('Server: {0}', [detail]), style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
-          const SizedBox(height: 18),
-        ],
-        if (columns)
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (var i = 0; i < blocks.length; i++) ...[
-              if (i > 0) const SizedBox(width: 28),
-              Expanded(child: blocks[i]),
-            ],
-          ])
-        else
-          for (var i = 0; i < blocks.length; i++) ...[
-            if (i > 0) const SizedBox(height: 22),
-            blocks[i],
-          ],
-      ]),
-    );
   }
 }
 
@@ -161,10 +118,12 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection});
     final width = MediaQuery.sizeOf(context).width;
     final button = FoxConnectButton(
       status: state.status,
+      stage: state.connectStage,
+      failedStage: state.failedStage,
       size: width < 720 ? 172 : 148,
       onPressed: state.toggleConnection,
     );
@@ -191,22 +150,32 @@ class _StatusBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final (title, color) = statusLook(state);
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection, AppAspect.servers});
+    final (statusTitle, color) = statusLook(state);
+    final stage = state.connectStage;
+    final subtitle = state.status == ConnStatus.connecting && stage != null ? tr(stage.title) : statusTitle;
     final target = state.activeTarget;
     final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = centered ? TextAlign.center : TextAlign.start;
+    final autoUsing = target != null && target.isAuto ? state.detailOf(target) : '';
+    final failedStage = state.failedStage;
     return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
       Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
+      if (autoUsing.isNotEmpty) ...[
+        const SizedBox(height: 3),
+        Text(autoUsing, textAlign: textAlign, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+      ],
       const SizedBox(height: 6),
-      // The state reads as part of the sentence about the server, not as a label above it.
       Text.rich(
         TextSpan(children: [
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(padding: const EdgeInsetsDirectional.only(end: 7), child: StatusDot(color)),
           ),
-          TextSpan(text: title, style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+          TextSpan(text: subtitle, style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+          if (state.isConnected && stage == ConnectStage.checkingTraffic)
+            TextSpan(text: ' · ${tr(stage!.title)}', style: const TextStyle(color: NX.secondaryText)),
         ]),
         textAlign: textAlign,
         maxLines: 2,
@@ -215,7 +184,12 @@ class _StatusBlock extends StatelessWidget {
       ),
       if (state.status == ConnStatus.failed && state.failureMessage != null) ...[
         const SizedBox(height: 8),
-        SelectableText(state.failureMessage!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
+        SelectableText(
+          failedStage == null ? state.failureMessage! : '${tr(failedStage.title)} ${state.failureMessage!}',
+          textAlign: textAlign,
+          maxLines: 4,
+          style: const TextStyle(fontSize: 13, color: NX.alert),
+        ),
       ],
       if (state.isConnected && state.trafficProblem != null) ...[
         const SizedBox(height: 8),
@@ -232,16 +206,30 @@ class _StatusBlock extends StatelessWidget {
             _Elapsed(since: state.connectedSince!)
           else if (target == null)
             Text(tr('Add a server to get started'), style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
-          if (target != null) ...[
-            if (state.latencies[target.id] != null || state.testing.contains(target.id))
-              LatencyBadge(result: state.latencies[target.id], testing: state.testing.contains(target.id)),
-            OutlinedButton.icon(
-              onPressed: () => state.testLatency([target]),
-              icon: const Icon(Icons.speed_rounded, size: 16),
-              label: Text(tr('Test delay')),
-            ),
-          ],
+          if (target != null) _HeroLatency(target: target),
         ],
+      ),
+    ]);
+  }
+}
+
+class _HeroLatency extends StatelessWidget {
+  const _HeroLatency({required this.target});
+  final Target target;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context, aspect: AppAspect.latencies);
+    final delayTarget = target.isAuto && state.autoActiveNodeId != null ? Target.node(state.autoActiveNodeId!) : target;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (state.latencies[delayTarget.id] != null || state.testing.contains(delayTarget.id)) ...[
+        LatencyBadge(result: state.latencies[delayTarget.id], testing: state.testing.contains(delayTarget.id)),
+        const SizedBox(width: 10),
+      ],
+      OutlinedButton.icon(
+        onPressed: () => state.testLatency([delayTarget]),
+        icon: const Icon(Icons.speed_rounded, size: 16),
+        label: Text(tr('Test delay')),
       ),
     ]);
   }
@@ -278,22 +266,6 @@ class _ElapsedState extends State<_Elapsed> {
       );
 }
 
-class _CaptureBlock extends StatelessWidget {
-  const _CaptureBlock();
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SectionLabel(tr('Which apps go through NoXray')),
-      const SizedBox(height: 8),
-      CaptureModePicker(state: state),
-      const SizedBox(height: 8),
-      Text(state.captureSummary, style: TextStyle(fontSize: 12, color: state.tunRunning ? NX.blueText : NX.secondaryText, height: 1.35)),
-    ]);
-  }
-}
-
 class CaptureModePicker extends StatelessWidget {
   const CaptureModePicker({super.key, required this.state});
   final AppState state;
@@ -306,83 +278,56 @@ class CaptureModePicker extends StatelessWidget {
       );
 }
 
-class _RoutingBlock extends StatelessWidget {
-  const _RoutingBlock();
+class _AccountAlertsCard extends StatelessWidget {
+  const _AccountAlertsCard();
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final routing = state.store.routing;
-    final custom = routing.rules.where((r) => r.enabled).length;
-    final description = switch (routing.mode) {
-      RoutingMode.rule => tr("Traffic follows your rules. Anything they don't match goes through the proxy."),
-      RoutingMode.global => tr('Everything goes through the proxy, except the local network when Bypass local network is on.'),
-      RoutingMode.direct => tr('Nothing goes through the proxy. The local ports stay open for testing.'),
-    };
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SectionLabel(tr('Routing')),
-        const SizedBox(height: 8),
-        SegmentedChoice<RoutingMode>(
-          value: routing.mode,
-          options: [for (final mode in RoutingMode.values) (mode, tr(mode.title))],
-          onChanged: state.setMode,
-        ),
-        const SizedBox(height: 10),
-        Text(description, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35)),
-        if (routing.mode == RoutingMode.rule) ...[
-          const SizedBox(height: 10),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            if (routing.bypassIran) Tag(tr('Bypass Iran'), background: NX.orangeTint, foreground: NX.orangeText),
-            if (routing.bypassLAN) Tag(tr('Bypass local network'), background: NX.orangeTint, foreground: NX.orangeText),
-            if (routing.blockAds) Tag(tr('Block ads'), background: NX.redTint, foreground: NX.redTintText),
-            if (custom > 0) Tag(custom == 1 ? tr('{0} custom rule', [1]) : tr('{0} custom rules', [custom])),
-          ]),
+    final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.banner});
+    final alerts = state.accountAlerts;
+    if (alerts.isEmpty) return const SizedBox.shrink();
+    return NxCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var i = 0; i < alerts.length; i++) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _AccountAlertRow(alert: alerts[i]),
         ],
-      ]);
+      ]),
+    );
   }
 }
 
-class _KillSwitchBlock extends StatelessWidget {
-  const _KillSwitchBlock();
+class _AccountAlertRow extends StatelessWidget {
+  const _AccountAlertRow({required this.alert});
+  final AccountAlert alert;
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final ks = state.store.settings.killSwitch;
-    final String text;
-    if (!state.supportsKillSwitch) {
-      text = state.usesVpn
-          ? tr('Phones block traffic outside the VPN with the system setting “Always-on VPN” plus “Block connections without VPN”.')
-          : tr("The kill switch isn't available on this platform yet.");
-    } else if (state.usesVpn) {
-      text = state.killSwitchEngaged
-          ? tr('Blocking: no app reaches the internet until you reconnect or turn the kill switch off.')
-          : tr("Apps can't reach the internet outside the VPN while NoXray restarts it or after a reconnect fails.");
-    } else if (state.killSwitchEngaged) {
-      text = tr('On: only Xray can reach the internet, so nothing leaks past the proxy, even if Xray crashes.');
-    } else {
-      text = tr("Blocks all traffic that doesn't go through Xray, even if Xray crashes.");
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: SectionLabel(tr('Kill switch'))),
-          nxSwitch(value: ks.enabled, onChanged: state.supportsKillSwitch ? state.setKillSwitch : null),
-        ]),
-        const SizedBox(height: 6),
-        Text(text, style: TextStyle(fontSize: 12, height: 1.35, color: state.killSwitchEngaged ? NX.blueText : NX.secondaryText)),
-        if (Platform.isMacOS) ...[
-          const SizedBox(height: 8),
-          Text(tr('macOS packet filter · helper: {0}', [state.helperState.title]),
-              style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
-        ],
-        if (state.usesVpn && state.supportsKillSwitch) ...[
-          const SizedBox(height: 8),
-          Text(tr('To stay protected while NoXray is closed, turn on “Always-on VPN” and “Block connections without VPN”.'),
-              style: const TextStyle(fontSize: 11, color: NX.tertiaryText, height: 1.35)),
-          const SizedBox(height: 8),
-          OutlinedButton(onPressed: MobileVpn.openVpnSettings, child: Text(tr('VPN settings'))),
-        ],
-      ]);
+    final state = AppScope.read(context);
+    final color = alert.urgent ? NX.alert : NX.orangeText;
+    return Row(children: [
+      Icon(alert.urgent ? Icons.error_outline_rounded : Icons.warning_amber_rounded, size: 18, color: color),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(alert.message, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w500)),
+      ),
+      const SizedBox(width: 10),
+      FilledButton.icon(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(0, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        onPressed: state.openRenewBot,
+        icon: const Icon(Icons.telegram, size: 15),
+        label: Text(tr('Renew')),
+      ),
+      const SizedBox(width: 4),
+      IconButton(
+        tooltip: tr('Dismiss'),
+        onPressed: () => state.dismissAccountAlert(alert),
+        icon: const Icon(Icons.close_rounded, size: 16),
+      ),
+    ]);
   }
 }
 
@@ -448,7 +393,7 @@ class _HistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.servers);
     return ListenableBuilder(
       listenable: state.traffic,
       builder: (context, _) {
@@ -472,27 +417,27 @@ class _HistoryCard extends StatelessWidget {
               Text(tr('Nothing yet. Each day you connect shows up here, with the servers you used most.'),
                   style: const TextStyle(fontSize: 13, color: NX.secondaryText, height: 1.35))
             else ...[
-            SizedBox(
-              height: 64,
-              child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                for (final d in days)
-                  Expanded(
-                    child: Tooltip(
-                      message: '${d.day.month}/${d.day.day} · ${Format.bytes(d.bytes)}',
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        height: d.bytes == 0 ? 2 : 4 + 60 * d.bytes / peak,
-                        decoration: BoxDecoration(
-                          color: d.bytes == 0 ? NX.line : NX.proxyData,
-                          borderRadius: BorderRadius.circular(3),
+              SizedBox(
+                height: 64,
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  for (final d in days)
+                    Expanded(
+                      child: Tooltip(
+                        message: '${d.day.month}/${d.day.day} · ${Format.bytes(d.bytes)}',
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          height: d.bytes == 0 ? 2 : 4 + 60 * d.bytes / peak,
+                          decoration: BoxDecoration(
+                            color: d.bytes == 0 ? NX.line : NX.proxyData,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ]),
-            ),
-            const SizedBox(height: 4),
-            Text(tr('Last 14 days, through the proxy'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+                ]),
+              ),
+              const SizedBox(height: 4),
+              Text(tr('Last 14 days, through the proxy'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
             ],
             if (servers.isNotEmpty) ...[
               const SizedBox(height: 14),
@@ -639,7 +584,7 @@ class _LeakTestCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.leakTest);
     final r = state.leakReport;
     final score = r?.score.score;
     final scoreColor = score == null ? NX.secondaryText : (score >= 66 ? NX.blueText : (score >= 46 ? NX.orangeText : NX.alert));
@@ -755,71 +700,12 @@ class _LeakRow extends StatelessWidget {
       );
 }
 
-class _EndpointsCard extends StatelessWidget {
-  const _EndpointsCard();
-
-  @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final inbound = state.store.settings.inbound;
-    final host = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
-    final exports = 'export https_proxy=http://127.0.0.1:${inbound.httpPort} http_proxy=http://127.0.0.1:${inbound.httpPort} '
-        'all_proxy=socks5://127.0.0.1:${inbound.socksPort}';
-    return NxCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr('Local proxy'), style: NX.cardTitle()),
-        const SizedBox(height: 8),
-        _EndpointRow(title: 'SOCKS5', value: '$host:${inbound.socksPort}'),
-        _EndpointRow(title: 'HTTP', value: '$host:${inbound.httpPort}'),
-        if (state.tunRunning && state.tunInterface != null)
-          _EndpointRow(title: 'TUN', value: '${state.tunInterface} · DNS 198.18.0.2', copyable: false),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton(
-            onPressed: () => copyText(context, exports, tr('Copied. Paste it into a terminal to proxy command line tools.')),
-            child: Text(tr('Copy terminal exports')),
-          ),
-          OutlinedButton(
-            onPressed: () async {
-              final text = await state.previewConfig();
-              if (context.mounted) await showTextSheet(context, title: tr('Generated Xray config'), text: text);
-            },
-            child: Text(tr('Show generated config')),
-          ),
-        ]),
-      ]),
-    );
-  }
-}
-
-class _EndpointRow extends StatelessWidget {
-  const _EndpointRow({required this.title, required this.value, this.copyable = true});
-  final String title;
-  final String value;
-  final bool copyable;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 34,
-        child: Row(children: [
-          SizedBox(width: 72, child: Text(title, style: const TextStyle(fontSize: 12, color: NX.tertiaryText))),
-          Expanded(child: SelectableText(value, textDirection: TextDirection.ltr, style: NX.mono.copyWith(fontSize: 13))),
-          if (copyable)
-            IconButton(
-              tooltip: tr('Copy'),
-              onPressed: () => copyText(context, value, tr('Copied {0}.', [value])),
-              icon: const Icon(Icons.copy_rounded, size: 16),
-            ),
-        ]),
-      );
-}
-
 class _WarningsCard extends StatelessWidget {
   const _WarningsCard();
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.status);
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [

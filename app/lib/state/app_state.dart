@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/access_log.dart';
 import '../core/app_link.dart';
@@ -25,26 +26,41 @@ import '../platform/engine.dart';
 import '../platform/launch_at_login.dart';
 import '../platform/leak_test.dart';
 import '../platform/mac_helper.dart';
+import '../platform/process_lookup.dart';
 import '../platform/mobile_vpn.dart';
 import '../platform/qr.dart';
 import '../platform/system.dart';
 import '../platform/system_proxy.dart';
 import '../platform/updater.dart';
+import '../platform/xray_api.dart';
 import '../platform/xray_tun.dart';
 import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
 
-const appVersion = '1.0.2';
+const appVersion = '1.1.0';
 
 enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
 
+enum AppAspect { status, selection, servers, latencies, routing, settings, leakTest, banner }
+
+enum ConnectStage {
+  startingCore('Starting core…'),
+  settingProxy('Setting up proxy…'),
+  checkingTraffic('Checking traffic…');
+
+  const ConnectStage(this.title);
+  final String title;
+}
+
 class NxBanner {
-  NxBanner(this.message, this.isError) : id = _next++;
+  NxBanner(this.message, this.isError, {this.actionLabel, this.onAction}) : id = _next++;
   static int _next = 0;
   final int id;
   final String message;
   final bool isError;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 }
 
 class AppState extends ChangeNotifier {
@@ -56,9 +72,15 @@ class AppState extends ChangeNotifier {
   HelperState helperState = HelperState.unknown;
   CoreInfo? core;
   final Map<String, LatencyResult> latencies = {};
+  final Map<String, List<int?>> latencyHistory = {};
   final Set<String> testing = {};
   final Set<String> refreshing = {};
   String? activity;
+
+  ConnectStage? connectStage;
+  ConnectStage? failedStage;
+  String? autoActiveNodeId;
+  ClipboardOffer? clipboardOffer;
 
   /// A newer NoXray found on GitHub (Windows only), offered in Settings › About.
   AppRelease? update;
@@ -78,14 +100,40 @@ class AppState extends ChangeNotifier {
   /// The saved state has been loaded.
   bool ready = false;
 
+  final List<int> _revisions = List<int>.filled(AppAspect.values.length, 0);
+  int revisionOf(AppAspect aspect) => _revisions[aspect.index];
+
+  void _notify(Set<AppAspect> aspects) {
+    for (final a in aspects) {
+      _revisions[a.index]++;
+    }
+    super.notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    for (var i = 0; i < _revisions.length; i++) {
+      _revisions[i]++;
+    }
+    super.notifyListeners();
+  }
+
   final LogStore logs = LogStore();
   final TrafficMonitor traffic = TrafficMonitor();
   final CoreProcess _core = CoreProcess();
   final SystemProxy? _proxy = SystemProxy.create();
+  final DnsCache _dnsCache = DnsCache();
+  final ProcessLookup _processLookup = ProcessLookup();
 
   int? _metricsPort;
+  int? _apiPort;
+  int _hotSwapGen = 0;
+  String _runningProxyTag = XrayConfigBuilder.proxyTag;
+  Json? _runningConfigMap;
+  final Set<String> _loadedOutboundTags = {};
   String? _runningConfigText;
   Target? _runningTarget;
+  List<String> _autoMemberIds = const [];
   bool _runningThroughHelper = false;
   String? _appliedProxySignature;
   int _restartAttempts = 0;
@@ -100,7 +148,11 @@ class AppState extends ChangeNotifier {
   DateTime _lastNetworkTick = DateTime.now();
   bool _networkCheckRunning = false;
   Future<void> _saving = Future.value();
+  Completer<void>? _desktopReady;
   StreamSubscription<Map<Object?, Object?>>? _mobileEvents;
+  final Set<String> _ignoredClipboard = {};
+  final Set<String> _dismissedAlertKeys = {};
+  final Set<String> _notifiedAlertKeys = {};
 
   // TUN mode
   int? _tunPort;
@@ -114,9 +166,40 @@ class AppState extends ChangeNotifier {
 
   AppState() {
     _core.onLine = (line) {
-      final connection = ConnectionEntry.parse(line);
+      final dns = DnsLogEntry.parse(line);
+      if (dns != null) {
+        _dnsCache.record(dns.domain, dns.ips);
+        return;
+      }
+      if (line.contains(' from DNS accepted ')) {
+        if (store.settings.inbound.accessLog) logs.add(line);
+        return;
+      }
+      var connection = ConnectionEntry.parse(line);
       if (connection != null) {
+        if (connection.outbound == XrayConfigBuilder.dnsTag ||
+            connection.inbound == XrayConfigBuilder.dnsDirectTag ||
+            connection.inbound == XrayConfigBuilder.dnsRemoteTag) {
+          if (store.settings.inbound.accessLog) logs.add(line);
+          return;
+        }
+        final cached = _dnsCache.lookup(connection.host);
+        if (cached != null) connection = connection.withResolvedHost(cached);
+        final app = _processLookup.lookup(connection, dnsIps: _dnsCache.ipsFor(connection.host));
+        if (app != null) {
+          connection.app = app;
+        } else if (_processLookup.isSupported) {
+          _refreshConnectionApps();
+        }
         _recordConnection(connection);
+        if (_runningTarget?.isAuto == true) {
+          final match = RegExp(r'^proxy(?:-g\d+)?\.m(\d+)$').firstMatch(connection.outbound);
+          final idx = match == null ? null : int.tryParse(match[1]!);
+          if (idx != null && idx < _autoMemberIds.length && _autoMemberIds[idx] != autoActiveNodeId) {
+            autoActiveNodeId = _autoMemberIds[idx];
+            _notify({AppAspect.status});
+          }
+        }
         // The access log is always on (desktop) to feed Connections; Logs shows it only when asked.
         if (!store.settings.inbound.accessLog) return;
       }
@@ -211,6 +294,7 @@ class AppState extends ChangeNotifier {
 
   String nameOf(Target? target) {
     if (target == null) return tr('No server selected');
+    if (target.isAuto) return tr('Auto (fastest)');
     if (target.isNode) return store.node(target.id)?.displayName ?? tr('Deleted server');
     final chain = store.chain(target.id);
     if (chain == null) return tr('Deleted chain');
@@ -219,11 +303,32 @@ class AppState extends ChangeNotifier {
 
   String detailOf(Target? target) {
     if (target == null) return '';
+    if (target.isAuto) {
+      if (isConnected && autoActiveNodeId != null) {
+        final active = store.node(autoActiveNodeId!)?.displayName;
+        if (active != null) return tr('Using {0}', [active]);
+      }
+      final count = XrayConfigBuilder(store).autoCandidates().length;
+      return tr('Automatic failover · {0} servers', [count]);
+    }
     if (target.isNode) return store.node(target.id)?.summary ?? '';
     final chain = store.chain(target.id);
     if (chain == null) return '';
     final names = chain.hops.map((id) => store.node(id)?.displayName ?? '?');
     return chain.isGroup ? '${ProxyChain.strategyTitle(chain.strategy)} · ${names.join(', ')}' : names.join(' → ');
+  }
+
+  /// Usable non-notice servers sorted by lowest measured latency first.
+  List<Node> topFastestNodes({int limit = 3}) {
+    final nodes = store.nodes.where((n) => !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null).toList();
+    int rank(Node n) {
+      final r = latencies[n.id];
+      if (r == null) return 1 << 29;
+      return r.milliseconds ?? (1 << 30);
+    }
+
+    nodes.sort((a, b) => rank(a).compareTo(rank(b)));
+    return nodes.take(limit).toList();
   }
 
   /// One line under the capture picker.
@@ -277,11 +382,38 @@ class AppState extends ChangeNotifier {
     await _load();
     setLanguage(store.settings.language);
     logs.add('NoXray $appVersion started.', LogLevel.info);
+
+    final usable = XrayConfigBuilder(store).autoCandidates();
+    final selected = store.selected;
+    // A provider notice (data used, days left) left selected by an older version: never a server to use.
+    final selectedNode = selected != null && selected.isNode ? store.node(selected.id) : null;
+    final onNotice = !isOn && selectedNode != null && SubscriptionDecoder.isNotice(selectedNode);
+    if ((store.selected == null || onNotice) && usable.isNotEmpty) {
+      store.selected = const Target.auto();
+    } else if ((store.selected == null || onNotice) && store.nodes.isNotEmpty) {
+      store.selected = Target.node(store.nodes.first.id);
+    }
+
+    ready = true;
+    plainLook.value = plainLookForced || store.settings.plainLook;
+    notifyListeners();
+
     if (isDesktop) {
-      await refreshCoreInfo();
-      if (Platform.isMacOS) helperState = await MacHelper.status();
-      await _cleanUpAfterCrash();
-      launchAtLogin = await LaunchAtLogin.isEnabled();
+      final desktopReady = _desktopReady = Completer<void>();
+      unawaited(() async {
+        try {
+          await Future.wait([
+            refreshCoreInfo(notify: false),
+            if (Platform.isMacOS) MacHelper.status().then((s) => helperState = s),
+            LaunchAtLogin.isEnabled().then((v) => launchAtLogin = v),
+            _killStrayCore(),
+          ]);
+          await _cleanUpAfterCrash(killStray: false);
+          _notify({AppAspect.settings, AppAspect.status});
+        } finally {
+          if (!desktopReady.isCompleted) desktopReady.complete();
+        }
+      }());
     } else {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
       if (Platform.isAndroid) {
@@ -303,24 +435,21 @@ class AppState extends ChangeNotifier {
         _set(ConnStatus.connected);
       }
     }
-    final first = store.nodes.where((n) => !SubscriptionDecoder.isNotice(n)).firstOrNull ?? store.nodes.firstOrNull;
-    final selected = store.selected;
-    // A provider notice (data used, days left) left selected by an older version: never a server to use.
-    final selectedNode = selected != null && selected.isNode ? store.node(selected.id) : null;
-    final onNotice = !isOn && selectedNode != null && SubscriptionDecoder.isNotice(selectedNode);
-    if ((store.selected == null || onNotice) && first != null) store.selected = Target.node(first.id);
-    ready = true;
-    plainLook.value = plainLookForced || store.settings.plainLook;
-    notifyListeners();
+
+    _notifyAccountAlertsIfNew();
+    if (!Platform.isIOS) unawaited(checkClipboard());
     if (onLink != null) unawaited(AppLinks.listen(onLink));
-    if (store.settings.autoConnectOnLaunch && store.selected != null) await connect();
+    if (store.settings.autoConnectOnLaunch && store.selected != null) {
+      if (_desktopReady != null && !_desktopReady!.isCompleted) await _desktopReady!.future;
+      await connect();
+    }
     _startAutoUpdateLoop();
     if (isDesktop) _startNetworkWatch();
     if (Platform.isWindows && !kDebugMode) unawaited(checkForUpdate(quiet: true));
   }
 
-  Future<void> _cleanUpAfterCrash() async {
-    await _killStrayCore();
+  Future<void> _cleanUpAfterCrash({bool killStray = true}) async {
+    if (killStray) await _killStrayCore();
     if (Platform.isMacOS) {
       if (await TunFrontend.isRunning() || TunFrontend.dnsTakenOver) {
         if (helperState.isUsable) {
@@ -378,7 +507,12 @@ class AppState extends ChangeNotifier {
         // ignore
       }
     }
-    if (!Platform.isWindows) await runCommand('pkill', ['-f', Paths.mainConfig], timeout: const Duration(seconds: 5));
+    if (!Platform.isWindows) {
+      await Future.wait([
+        runCommand('pkill', ['-f', Paths.mainConfig], timeout: const Duration(seconds: 5)),
+        runCommand('pkill', ['-f', p.join(Paths.runDir, 'test-persistent.json')], timeout: const Duration(seconds: 5)),
+      ]);
+    }
   }
 
   static String get missingCoreMessage {
@@ -391,20 +525,29 @@ class AppState extends ChangeNotifier {
     return tr('This copy of NoXray was built without NoDelay\'s Xray core, so it can\'t connect. Build the app with {0}, or run {1} once while developing.', [app, core]);
   }
 
-  Future<void> refreshCoreInfo() async {
+  Future<void> refreshCoreInfo({bool notify = true}) async {
     if (!isDesktop) return;
     final path = CoreManager.locate();
     if (path != null) {
-      core = await CoreManager.info(path);
       CoreManager.ensureAssets(path);
+      final (info, tunVer) = await (
+        CoreManager.info(path),
+        Platform.isMacOS ? TunFrontend.protectedCoreVersionLine() : Future<String?>.value(null),
+      ).wait;
+      core = info;
       logs.add('Core: ${core?.build ?? path}', LogLevel.info);
+      if (Platform.isMacOS) {
+        tunCoreVersion = tunVer?.split(' ').elementAtOrNull(1);
+        final build = core?.build;
+        tunCoreOutdated = tunVer != null && build != null && tunVer != build;
+      }
     } else {
       core = null;
       logs.add(missingCoreMessage, LogLevel.error);
+      await _checkTunCore();
     }
-    await _checkTunCore();
     _assetIndex = null;
-    notifyListeners();
+    if (notify) _notify({AppAspect.settings});
   }
 
   /// Compares TUN mode's protected copy with the app's own core (macOS).
@@ -424,22 +567,28 @@ class AppState extends ChangeNotifier {
   // MARK: Persistence
 
   Future<void> _load() async {
-    try {
-      final history = File(Paths.trafficFile);
-      if (history.existsSync()) trafficHistory = TrafficHistory.fromJson(jsonDecode(await history.readAsString()));
-    } on Object {
-      // A broken history only costs the old numbers.
+    final historyFile = File(Paths.trafficFile);
+    final stateFile = File(Paths.stateFile);
+    final (historyRaw, stateRaw) = await (
+      historyFile.existsSync() ? historyFile.readAsString().catchError((Object _) => '') : Future.value(''),
+      stateFile.existsSync() ? stateFile.readAsString().catchError((Object _) => '') : Future.value(''),
+    ).wait;
+    if (historyRaw.isNotEmpty) {
+      try {
+        trafficHistory = TrafficHistory.fromJson(jsonDecode(historyRaw));
+      } on Object {
+        // A broken history only costs the old numbers.
+      }
     }
-    final file = File(Paths.stateFile);
-    if (!file.existsSync()) return;
+    if (stateRaw.isEmpty) return;
     try {
-      final json = jsonDecode(await file.readAsString());
+      final json = jsonDecode(stateRaw);
       if (json is Map) store = AppStore.fromJson(json.cast<String, dynamic>());
     } on Object {
       // Keep the unreadable file instead of silently overwriting it.
       final backup = p.join(Paths.base, 'state.unreadable-${DateTime.now().millisecondsSinceEpoch ~/ 1000}.json');
       try {
-        file.copySync(backup);
+        stateFile.copySync(backup);
       } on FileSystemException {
         // ignore
       }
@@ -476,13 +625,13 @@ class AppState extends ChangeNotifier {
   void switchLanguage() {
     final next = isPersian ? 'en' : 'fa';
     setLanguage(next);
-    mutate((s) => s.settings.language = next);
+    mutate((s) => s.settings.language = next, aspects: {AppAspect.settings});
   }
 
-  void mutate(void Function(AppStore store) change) {
+  void mutate(void Function(AppStore store) change, {Set<AppAspect>? aspects}) {
     change(store);
     _storeDidChange();
-    notifyListeners();
+    _notify(aspects ?? {AppAspect.servers, AppAspect.routing, AppAspect.settings, AppAspect.selection});
   }
 
   void _storeDidChange() {
@@ -512,7 +661,10 @@ class AppState extends ChangeNotifier {
   void _set(ConnStatus value, {String? failure}) {
     status = value;
     failureMessage = failure;
-    if (value != ConnStatus.connected) trafficProblem = null;
+    if (value != ConnStatus.connected) {
+      trafficProblem = null;
+      autoActiveNodeId = null;
+    }
     connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
     if (value != ConnStatus.connecting && _applyPending) {
       _applyPending = false;
@@ -521,11 +673,19 @@ class AppState extends ChangeNotifier {
         _applyTimer = Timer(const Duration(milliseconds: 700), _applyChangesIfNeeded);
       }
     }
-    notifyListeners();
+    _notify({AppAspect.status});
+  }
+
+  void _setStage(ConnectStage? stage) {
+    connectStage = stage;
+    _notify({AppAspect.status});
   }
 
   Future<void> connect() async {
     if (isTransitioning || isConnected) return;
+    if (_desktopReady != null && !_desktopReady!.isCompleted) {
+      await _desktopReady!.future;
+    }
     final target = store.selected;
     if (target == null) {
       show(tr('Choose a server first.'), error: true);
@@ -565,6 +725,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _connectTo(Target target) async {
+    failedStage = null;
+    connectStage = ConnectStage.startingCore;
     _set(ConnStatus.connecting);
     _restartAttempts = 0;
     _tunRestartAttempts = 0;
@@ -574,18 +736,23 @@ class AppState extends ChangeNotifier {
       } else {
         await _startCore(target);
         _checkCancelled();
+        _setStage(ConnectStage.settingProxy);
         await _applyProtection();
       }
       _checkCancelled();
+      connectStage = ConnectStage.checkingTraffic;
       _set(ConnStatus.connected);
       traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Connected — ${nameOf(target)}.');
       unawaited(_checkTraffic(target));
     } on _Cancelled {
+      connectStage = null;
       logs.add('Connect cancelled.');
       // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
+      failedStage = connectStage ?? ConnectStage.startingCore;
+      connectStage = null;
       logs.add('Connect failed: $message', LogLevel.error);
       await _teardown(keepKillSwitch: false);
       _set(ConnStatus.failed, failure: message);
@@ -599,10 +766,13 @@ class AppState extends ChangeNotifier {
     final cancelling = status == ConnStatus.connecting && cancel != null && !cancel.isCompleted;
     if (cancelling) {
       cancel.complete();
+      connectStage = null;
       _set(ConnStatus.disconnecting);
     }
     await _transition;
     if (!cancelling && (status == ConnStatus.disconnected || status == ConnStatus.disconnecting)) return;
+    connectStage = null;
+    failedStage = null;
     _set(ConnStatus.disconnecting);
     final ks = store.settings.killSwitch;
     await _teardown(keepKillSwitch: ks.enabled && ks.keepOnDisconnect);
@@ -620,15 +790,25 @@ class AppState extends ChangeNotifier {
 
   Map<String, String> get _xrayEnvironment => {'XRAY_LOCATION_ASSET': Paths.assetsDir};
 
-  String _buildConfig(Target target) {
+  Json _desktopConfigMap(Target target, {bool emitWarnings = false, String proxyOutboundTag = XrayConfigBuilder.proxyTag}) {
     final builder = XrayConfigBuilder(store, assets: _assets());
-    final config = builder.buildMain(target, metricsPort: _metricsPort, tun: _tunContext);
-    (config['log'] as Map)['access'] = '';
-    warnings = List.of(builder.warnings);
-    for (final warning in builder.warnings) {
-      logs.add('⚠️ $warning', LogLevel.warning);
+    final config = builder.buildMain(
+      target,
+      metricsPort: _metricsPort,
+      apiPort: _apiPort,
+      proxyOutboundTag: proxyOutboundTag,
+      tun: _tunContext,
+    );
+    final log = config['log'] as Map;
+    log['access'] = '';
+    log['dnsLog'] = true;
+    if (emitWarnings) {
+      warnings = List.of(builder.warnings);
+      for (final warning in builder.warnings) {
+        logs.add('⚠️ $warning', LogLevel.warning);
+      }
     }
-    return prettyJson(config);
+    return config;
   }
 
   Future<void> _startCore(Target target) async {
@@ -640,9 +820,15 @@ class AppState extends ChangeNotifier {
     } else {
       _tunBindInterface = null;
     }
-    final ports = await Net.freePorts(2);
-    _metricsPort = ports.where((port) => port != _tunPort).firstOrNull;
-    final text = _buildConfig(target);
+    final wantApi = store.settings.hotSwap;
+    final ports = await Net.freePorts(wantApi ? 3 : 2);
+    final available = ports.where((port) => port != _tunPort).toList();
+    _metricsPort = available.firstOrNull;
+    _apiPort = wantApi && available.length > 1 ? available[1] : null;
+    _hotSwapGen = 0;
+    _runningProxyTag = XrayConfigBuilder.proxyTag;
+    final configMap = _desktopConfigMap(target, emitWarnings: true, proxyOutboundTag: _runningProxyTag);
+    final text = prettyJson(configMap);
     await Paths.writePrivate(Paths.mainConfig, text);
 
     final check = await _orCancel(runCommand(CoreManager.runnable(xray), ['run', '-test', '-c', Paths.mainConfig],
@@ -654,7 +840,7 @@ class AppState extends ChangeNotifier {
     }
 
     final inbound = store.settings.inbound;
-    for (final port in [inbound.socksPort, inbound.httpPort]) {
+    for (final port in inbound.listeningPorts) {
       if (await Net.isPortOpen(port)) {
         throw NxError(tr('Port {0} is already in use by another app. Change it in Settings › Local proxy.', [port]));
       }
@@ -670,7 +856,15 @@ class AppState extends ChangeNotifier {
     }
     _runningThroughHelper = throughHelper;
     _runningConfigText = text;
+    _runningConfigMap = configMap;
+    _loadedOutboundTags
+      ..clear()
+      ..addAll([
+        for (final o in (configMap['outbounds'] as List? ?? const []))
+          if (o is Map && o['tag'] is String) o['tag'] as String,
+      ]);
     _runningTarget = target;
+    _autoMemberIds = target.isAuto ? XrayConfigBuilder(store).autoCandidates().map((n) => n.id).toList() : const [];
     final pid = _core.pid;
     if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
 
@@ -847,6 +1041,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> _teardown({required bool keepKillSwitch}) async {
     traffic.stop();
+    _appRefreshTimer?.cancel();
+    _appRefreshTimer = null;
     if (usesVpn) {
       try {
         await MobileVpn.stop(block: keepKillSwitch);
@@ -863,8 +1059,14 @@ class AppState extends ChangeNotifier {
     if (systemProxyApplied) await _clearProxyQuietly();
     await _stopTun();
     await _stopCore();
+    _dnsCache.clear();
     _runningConfigText = null;
+    _runningConfigMap = null;
+    _loadedOutboundTags.clear();
+    _apiPort = null;
     _runningTarget = null;
+    _autoMemberIds = const [];
+    autoActiveNodeId = null;
     _tunPort = null;
     _tunBindInterface = null;
     _tunNetworkFingerprint = null;
@@ -877,7 +1079,7 @@ class AppState extends ChangeNotifier {
         logs.add('Couldn\'t release the kill switch: ${_message(e)}', LogLevel.error);
       }
     }
-    notifyListeners();
+    _notify({AppAspect.status});
   }
 
   void _coreDidExit(int code, bool requested) {
@@ -963,10 +1165,10 @@ class AppState extends ChangeNotifier {
     } else {
       await _prepareMacTunNetwork();
     }
-    final inbound = store.settings.inbound;
+    final used = store.settings.inbound.listeningPorts.toSet();
     final port = _tunPort;
-    if (port != null && port != inbound.socksPort && port != inbound.httpPort && !await Net.isPortOpen(port)) return;
-    final free = (await Net.freePorts(3)).where((p) => p != inbound.socksPort && p != inbound.httpPort).firstOrNull;
+    if (port != null && !used.contains(port) && !await Net.isPortOpen(port)) return;
+    final free = (await Net.freePorts(used.length + 3)).where((p) => !used.contains(p)).firstOrNull;
     if (free == null) throw NxError(tr('No free local port for TUN mode.'));
     _tunPort = free;
   }
@@ -1080,7 +1282,10 @@ class AppState extends ChangeNotifier {
     for (final line in _tunLogTail(6)) {
       logs.add('[tun] $line', LogLevel.error);
     }
-    if (!isConnected) return;
+    if (!isConnected) {
+      if (Platform.isMacOS && TunFrontend.dnsTakenOver) await _stopTun();
+      return;
+    }
     if (store.settings.autoReconnect && _tunRestartAttempts < 3) {
       _tunRestartAttempts++;
       try {
@@ -1092,8 +1297,7 @@ class AppState extends ChangeNotifier {
       }
     }
     if (killSwitchEngaged) {
-      traffic.stop();
-      await _stopTun();
+      await _teardown(keepKillSwitch: true);
       _set(ConnStatus.failed,
           failure: tr('TUN mode stopped. The kill switch is blocking traffic until you reconnect or turn it off.'));
     } else {
@@ -1123,7 +1327,7 @@ class AppState extends ChangeNotifier {
     await _restart(target);
   }
 
-  /// Restarts the core when something that affects the generated config changed.
+  /// Restarts the core (or hot-swaps via Xray API when opted in) when config changed.
   Future<void> _applyChangesIfNeeded() async {
     final target = store.selected ?? _runningTarget;
     if (!isConnected || target == null) return;
@@ -1139,12 +1343,13 @@ class AppState extends ChangeNotifier {
       if (signature != _runningConfigText || target != _runningTarget) await _restart(target);
       return;
     }
+    Json currentTagMap;
     String text;
     try {
       // TUN mode was just switched on: the config needs its interface, DNS and port.
       if (_tunWanted && _tunContext == null) await _prepareTunEnvironment();
-      text = prettyJson(XrayConfigBuilder(store, assets: _assets())
-          .buildMain(target, metricsPort: _metricsPort, tun: _tunContext));
+      currentTagMap = _desktopConfigMap(target, proxyOutboundTag: _runningProxyTag);
+      text = prettyJson(currentTagMap);
     } on Object catch (e) {
       show(_message(e), error: true);
       return;
@@ -1157,15 +1362,85 @@ class AppState extends ChangeNotifier {
       } on Object catch (e) {
         show(_message(e), error: true);
       }
-      notifyListeners();
+      _notify({AppAspect.status});
       return;
     }
+    if (!modeChanged && store.settings.hotSwap && _apiPort != null && _runningConfigMap != null) {
+      if (await _tryHotSwap(target, currentTagMap)) return;
+    }
     await _restart(target);
+  }
+
+  static bool _jsonEqual(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+
+  bool _canHotSwap(Json running, Json next) {
+    for (final key in const ['log', 'dns', 'inbounds', 'policy', 'stats', 'metrics', 'api']) {
+      if (!_jsonEqual(running[key], next[key])) return false;
+    }
+    if (next.containsKey('observatory') && !_jsonEqual(running['observatory'], next['observatory'])) return false;
+    if (next.containsKey('burstObservatory') && !_jsonEqual(running['burstObservatory'], next['burstObservatory'])) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> _tryHotSwap(Target target, Json sameTagMap) async {
+    final xray = CoreManager.locate();
+    final apiPort = _apiPort;
+    final running = _runningConfigMap;
+    if (xray == null || apiPort == null || running == null) return false;
+
+    // If outbounds didn't change (e.g. a routing rule or mode edit), keep _runningProxyTag so balancers/observatory match.
+    final sameOutbounds = target == _runningTarget && _jsonEqual(running['outbounds'], sameTagMap['outbounds']);
+    final nextTag = sameOutbounds ? _runningProxyTag : 'proxy-g${++_hotSwapGen}';
+    final nextMap = sameOutbounds
+        ? sameTagMap
+        : _desktopConfigMap(target, emitWarnings: true, proxyOutboundTag: nextTag);
+    if (!_canHotSwap(running, nextMap)) return false;
+
+    final nextOutbounds = (nextMap['outbounds'] as List).cast<Json>();
+    final newOutbounds = [
+      for (final o in nextOutbounds)
+        if (!_loadedOutboundTags.contains(o['tag'])) o,
+    ];
+
+    try {
+      final api = XrayApi(xray, apiPort);
+      if (newOutbounds.isNotEmpty) await api.addOutbounds(newOutbounds);
+      await api.replaceRules(nextMap['routing'] as Json);
+      await _applyProtection();
+    } on Object catch (e) {
+      logs.add('Hot-swap failed (${_message(e)}); restarting core.', LogLevel.warning);
+      return false;
+    }
+
+    for (final o in newOutbounds) {
+      final tag = o['tag'];
+      if (tag is String) _loadedOutboundTags.add(tag);
+    }
+    // Keep existing observatory/burstObservatory reference in _runningConfigMap if it stays alive in the core.
+    if (!nextMap.containsKey('observatory') && running.containsKey('observatory')) {
+      nextMap['observatory'] = running['observatory'];
+    }
+    if (!nextMap.containsKey('burstObservatory') && running.containsKey('burstObservatory')) {
+      nextMap['burstObservatory'] = running['burstObservatory'];
+    }
+    _runningProxyTag = nextTag;
+    _runningConfigMap = nextMap;
+    _runningConfigText = prettyJson(nextMap);
+    _runningTarget = target;
+    _autoMemberIds = target.isAuto ? XrayConfigBuilder(store).autoCandidates().map((n) => n.id).toList() : const [];
+    if (!target.isAuto) autoActiveNodeId = null;
+    logs.add('Hot-swapped — ${nameOf(target)} (active connections kept).');
+    _notify({AppAspect.status, AppAspect.selection});
+    return true;
   }
 
   Future<void> _restart(Target target) => _tracked(() => _restartTo(target));
 
   Future<void> _restartTo(Target target) async {
+    failedStage = null;
+    connectStage = ConnectStage.startingCore;
     _set(ConnStatus.connecting);
     traffic.stop();
     try {
@@ -1176,25 +1451,24 @@ class AppState extends ChangeNotifier {
         await _stopCore();
         await _startCore(target);
         _checkCancelled();
+        _setStage(ConnectStage.settingProxy);
         await _applyProtection();
       }
       _checkCancelled();
+      connectStage = ConnectStage.checkingTraffic;
       _set(ConnStatus.connected);
       traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Applied changes — ${nameOf(target)}.');
       unawaited(_checkTraffic(target));
     } on _Cancelled {
+      connectStage = null;
       // disconnect() tears down.
     } on Object catch (e) {
       final message = _message(e);
+      failedStage = connectStage ?? ConnectStage.startingCore;
+      connectStage = null;
       logs.add('Restart failed: $message', LogLevel.error);
-      if (usesVpn) {
-        await _teardown(keepKillSwitch: store.settings.killSwitch.enabled);
-      } else if (killSwitchEngaged) {
-        await _stopTun();
-      } else {
-        await _teardown(keepKillSwitch: false);
-      }
+      await _teardown(keepKillSwitch: usesVpn ? store.settings.killSwitch.enabled : killSwitchEngaged);
       _set(ConnStatus.failed, failure: message);
       show(message, error: true);
     }
@@ -1208,37 +1482,99 @@ class AppState extends ChangeNotifier {
   /// Bumped (at most twice a second) when [connections] changes; the Connections page listens.
   final connectionsVersion = ValueNotifier<int>(0);
   Timer? _connectionsTimer;
+  Timer? _appRefreshTimer;
 
-  void _recordConnection(ConnectionEntry entry) {
-    connections.add(entry);
-    if (connections.length > 500) connections.removeRange(0, connections.length - 500);
+  void _scheduleConnectionsNotify() {
     _connectionsTimer ??= Timer(const Duration(milliseconds: 500), () {
       _connectionsTimer = null;
       connectionsVersion.value++;
     });
   }
 
+  void _refreshConnectionApps() {
+    unawaited(_processLookup.refreshIfStale().then((refreshed) {
+      if (!refreshed) {
+        if (_processLookup.isSupported) {
+          _appRefreshTimer ??= Timer(const Duration(milliseconds: 260), () {
+            _appRefreshTimer = null;
+            _refreshConnectionApps();
+          });
+        }
+        return;
+      }
+      if (connections.isEmpty) return;
+      final cutoff = DateTime.now().subtract(const Duration(seconds: 3));
+      var changed = false;
+      for (var i = connections.length - 1; i >= 0; i--) {
+        final entry = connections[i];
+        if (entry.time.isBefore(cutoff)) break;
+        if (entry.app != null) continue;
+        final app = _processLookup.lookup(entry, dnsIps: _dnsCache.ipsFor(entry.host));
+        if (app != null) {
+          entry.app = app;
+          changed = true;
+        }
+      }
+      if (changed) _scheduleConnectionsNotify();
+    }));
+  }
+
+  void _recordConnection(ConnectionEntry entry) {
+    connections.add(entry);
+    if (connections.length > 500) connections.removeRange(0, connections.length - 500);
+    _scheduleConnectionsNotify();
+  }
+
   void clearConnections() {
+    _appRefreshTimer?.cancel();
+    _appRefreshTimer = null;
+    _dnsCache.clear();
     connections.clear();
     connectionsVersion.value++;
   }
 
-  /// What a connection's outbound tag means, in words: a group member's tag (proxy.m1) names the
-  /// server the group picked.
+  /// What a connection's outbound tag means, in words: a group member's tag (`proxy.m1`) names the
+  /// server the group picked, and a rule/port tag (`rule-<id>` / `port-<id>`) names its target.
   String routeOf(String tag) {
     if (tag == XrayConfigBuilder.directTag) return tr('Direct');
     if (tag == XrayConfigBuilder.blockTag) return tr('Blocked');
     final member = RegExp(r'^(.+)\.m(\d+)$').firstMatch(tag);
-    if (member != null) {
-      final running = member[1] == XrayConfigBuilder.proxyTag ? _runningTarget : null;
-      final group = running == null ? null : store.chain(running.id);
-      final index = int.parse(member[2]!);
-      if (group != null && index < group.hops.length) {
-        return store.node(group.hops[index])?.displayName ?? tr('Proxy');
+    final baseTag = member?[1] ?? tag;
+    final memberIndex = member == null ? null : int.tryParse(member[2]!);
+
+    if (baseTag == XrayConfigBuilder.proxyTag || RegExp(r'^proxy-g\d+$').hasMatch(baseTag)) {
+      if (memberIndex != null) {
+        final running = _runningTarget;
+        if (running != null && running.isAuto && memberIndex < _autoMemberIds.length) {
+          return store.node(_autoMemberIds[memberIndex])?.displayName ?? tr('Proxy');
+        }
+        final group = running == null ? null : store.chain(running.id);
+        if (group != null && memberIndex < group.hops.length) {
+          return store.node(group.hops[memberIndex])?.displayName ?? tr('Proxy');
+        }
       }
       return tr('Proxy');
     }
-    return tag == XrayConfigBuilder.proxyTag ? tr('Proxy') : tr('Rule');
+
+    if (baseTag.startsWith('rule-') || baseTag.startsWith('port-')) {
+      final prefix = baseTag.substring(5).toLowerCase();
+      if (prefix.isNotEmpty) {
+        for (final chain in store.chains) {
+          if (chain.id.toLowerCase().startsWith(prefix)) {
+            if (memberIndex != null && memberIndex < chain.hops.length) {
+              return store.node(chain.hops[memberIndex])?.displayName ?? chain.title;
+            }
+            return chain.title;
+          }
+        }
+        for (final node in store.nodes) {
+          if (node.id.toLowerCase().startsWith(prefix)) {
+            return node.displayName;
+          }
+        }
+      }
+    }
+    return tr('Rule');
   }
 
   static const quickRuleIds = {
@@ -1275,7 +1611,7 @@ class AppState extends ChangeNotifier {
       // An emptied quick rule would match everything it has left: nothing, so drop it.
       s.routing.rules.removeWhere(
           (r) => quickRuleIds.containsValue(r.id) && r.domains.isEmpty && r.ips.isEmpty);
-    });
+    }, aspects: {AppAspect.routing});
     show(
         switch (outbound.kind) {
           RuleOutboundKind.direct => tr('{0} now goes direct.', [host]),
@@ -1285,13 +1621,22 @@ class AppState extends ChangeNotifier {
         error: false);
   }
 
-  /// True while the plain look is on: from Settings, or forced by `--plain` / NOXRAY_PLAIN=1 at launch.
+  /// True while the plain look is on: from Settings, forced by `--plain` / NOXRAY_PLAIN=1, or auto-fallback.
   final plainLook = ValueNotifier<bool>(false);
   bool plainLookForced = false;
+  bool plainLookAutoDismissed = false;
 
   void setPlainLook(bool on) {
-    mutate((s) => s.settings.plainLook = on);
+    if (!on) plainLookAutoDismissed = true;
+    mutate((s) => s.settings.plainLook = on, aspects: {AppAspect.settings});
     plainLook.value = plainLookForced || on;
+  }
+
+  void activateAutoPlainLook(double p90Ms) {
+    if (plainLook.value || plainLookAutoDismissed) return;
+    plainLook.value = true;
+    logs.add('Switched to Plain look automatically (p90 frame raster ${p90Ms.round()} ms).', LogLevel.warning);
+    show(tr('Switched to Plain look for smoother frames.'), error: false);
   }
 
   /// Set when the check after connecting found that nothing loads through the server.
@@ -1305,9 +1650,9 @@ class AppState extends ChangeNotifier {
     final wait = Duration(seconds: store.settings.latencyTimeout < 4 ? 4 : store.settings.latencyTimeout);
     String? problem;
     final watch = Stopwatch()..start();
-    // A group uses its first server until its first health check is done, a few seconds in; a dead
-    // first server only means the group hasn't switched yet.
-    final attempts = store.chain(target.id)?.isGroup ?? false ? 3 : 1;
+    // A group or Auto uses its first server until its first health check is done, a few seconds in;
+    // a dead first server only means the balancer hasn't switched yet.
+    final attempts = (target.isAuto || (store.chain(target.id)?.isGroup ?? false)) ? 3 : 1;
     for (var attempt = 1; attempt <= attempts; attempt++) {
       problem = null;
       try {
@@ -1324,13 +1669,19 @@ class AppState extends ChangeNotifier {
       if (!isConnected || _runningTarget != target) return;
     }
     if (problem == null) {
+      if (connectStage == ConnectStage.checkingTraffic) connectStage = null;
       logs.add('Traffic check passed (${watch.elapsedMilliseconds} ms).');
+      _notify({AppAspect.status});
       return;
+    }
+    if (connectStage == ConnectStage.checkingTraffic) {
+      connectStage = null;
+      failedStage = ConnectStage.checkingTraffic;
     }
     trafficProblem = tr('Connected, but nothing loads through {0}: {1}', [nameOf(target), problem]);
     logs.add(trafficProblem!, LogLevel.error);
     show(trafficProblem!, error: true);
-    notifyListeners();
+    _notify({AppAspect.status});
   }
 
   void restartIfConnected() {
@@ -1381,7 +1732,7 @@ class AppState extends ChangeNotifier {
 
   void select(Target target) {
     if (store.selected == target) return;
-    mutate((s) => s.selected = target);
+    mutate((s) => s.selected = target, aspects: {AppAspect.selection});
     if (!isOn) logs.add('Selected ${nameOf(target)}.');
   }
 
@@ -1394,20 +1745,25 @@ class AppState extends ChangeNotifier {
     if (nodes.isEmpty) return;
     mutate((s) {
       s.nodes.addAll(nodes);
-      s.selected ??= Target.node(nodes.first.id);
-    });
+      if (s.selected == null) {
+        final hasUsable = XrayConfigBuilder(s).autoCandidates().isNotEmpty;
+        s.selected = hasUsable ? const Target.auto() : Target.node(nodes.first.id);
+      }
+    }, aspects: {AppAspect.servers, AppAspect.selection});
     pickFastest(nodes);
   }
 
-  /// After servers are added: a spam ping that ends within 3 seconds, then the fastest of them
-  /// becomes the selected server. It never connects.
-  /// Never switches a live connection or a choice made while the test ran, and stays quiet if
-  /// nothing answered (the user didn't ask for this test).
+  /// After servers are added: a spam ping that ends within 3 seconds so rows show delays right away.
+  /// If Auto is selected (or the user picked something while testing), leaves that choice intact.
   Future<void> pickFastest(List<Node> nodes) async {
     if (isOn || Platform.isIOS) return;
     final before = store.selected;
     final (best, ms) = await _testForFastest(nodes, 5, pickFastestTimeout);
     if (best == null || isOn || store.selected != before) return;
+    if (store.selected?.isAuto == true) {
+      show(tr('Fastest: {0} ({1} ms).', [best.displayName, ms]), error: false);
+      return;
+    }
     select(Target.node(best.id));
     show(tr('Fastest: {0} ({1} ms).', [best.displayName, ms]), error: false);
   }
@@ -1446,14 +1802,20 @@ class AppState extends ChangeNotifier {
           rule.outbound = RuleOutbound.proxy;
         }
       }
+      s.settings.inbound.mixedPorts.removeWhere((mp) => mp.target.isNode && ids.contains(mp.target.id));
       final selected = s.selected;
       if (selected != null && selected.isNode && ids.contains(selected.id)) {
+        final hasUsable = XrayConfigBuilder(s).autoCandidates().isNotEmpty;
+        final first = s.nodes.firstOrNull;
+        s.selected = hasUsable ? const Target.auto() : (first == null ? null : Target.node(first.id));
+      } else if (selected != null && selected.isAuto && XrayConfigBuilder(s).autoCandidates().isEmpty) {
         final first = s.nodes.firstOrNull;
         s.selected = first == null ? null : Target.node(first.id);
       }
-    });
+    }, aspects: {AppAspect.servers, AppAspect.selection, AppAspect.latencies});
     for (final id in ids) {
       latencies.remove(id);
+      latencyHistory.remove(id);
     }
   }
 
@@ -1634,12 +1996,14 @@ class AppState extends ChangeNotifier {
       for (final rule in s.routing.rules) {
         if (rule.outbound.kind == RuleOutboundKind.chain && rule.outbound.id == id) rule.outbound = RuleOutbound.proxy;
       }
+      s.settings.inbound.mixedPorts.removeWhere((mp) => mp.target.isChain && mp.target.id == id);
       final selected = s.selected;
       if (selected != null && selected.isChain && selected.id == id) {
+        final hasUsable = XrayConfigBuilder(s).autoCandidates().isNotEmpty;
         final first = s.nodes.firstOrNull;
-        s.selected = first == null ? null : Target.node(first.id);
+        s.selected = hasUsable ? const Target.auto() : (first == null ? null : Target.node(first.id));
       }
-    });
+    }, aspects: {AppAspect.servers, AppAspect.selection});
   }
 
   // MARK: Subscriptions
@@ -1712,13 +2076,17 @@ class AppState extends ChangeNotifier {
         servers = merged.where((n) => !SubscriptionDecoder.isNotice(n)).toList();
         if (selected != null && selected.isNode && !remaining.contains(selected.id)) {
           final gone = old.where((n) => n.id == selected.id).firstOrNull?.displayName;
-          final first = servers.firstOrNull ?? merged.firstOrNull;
-          s.selected = first == null ? null : Target.node(first.id);
+          final fallback = servers.firstOrNull ?? merged.firstOrNull;
+          s.selected = servers.isNotEmpty
+              ? const Target.auto()
+              : (fallback == null ? null : Target.node(fallback.id));
           logs.add('The selected server disappeared from ${latest.name}; switched to '
-              '${first?.displayName ?? 'another server'}.', LogLevel.warning);
-          if (first != null && gone != null) {
-            replaced = tr('“{0}” is no longer in {1}. Switched to {2}.', [gone, latest.name, first.displayName]);
+              '${nameOf(s.selected)}.', LogLevel.warning);
+          if (fallback != null && gone != null) {
+            replaced = tr('“{0}” is no longer in {1}. Switched to {2}.', [gone, latest.name, nameOf(s.selected)]);
           }
+        } else if (s.selected == null && servers.isNotEmpty) {
+          s.selected = const Target.auto();
         }
         latest.lastUpdated = DateTime.now();
         latest.lastError = null;
@@ -1732,18 +2100,19 @@ class AppState extends ChangeNotifier {
         final title = response.title;
         if (title != null && (latest.name.isEmpty || latest.name == url.host)) latest.name = title;
         logs.add('Updated ${latest.name}: ${merged.length} servers (${decoded.format}).');
-      });
+      }, aspects: {AppAspect.servers, AppAspect.selection, AppAspect.banner});
+      _notifyAccountAlertsIfNew(subscriptionId: id);
       if (replaced != null) {
         show(replaced!);
         pickFastest(servers);
       }
     } on Object catch (e) {
       final message = _message(e);
-      mutate((_) => store.subscription(id)?.lastError = message);
+      mutate((_) => store.subscription(id)?.lastError = message, aspects: {AppAspect.servers});
       logs.add('Updating ${sub.name} failed: $message', LogLevel.error);
     } finally {
       refreshing.remove(id);
-      notifyListeners();
+      _notify({AppAspect.servers});
     }
   }
 
@@ -1769,6 +2138,84 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // MARK: Clipboard offer & account alerts
+
+  Future<void> checkClipboard() async {
+    if (Platform.isIOS || !ready) return;
+    final String text;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      text = data?.text?.trim() ?? '';
+    } on Object {
+      return;
+    }
+    if (text.isEmpty || _ignoredClipboard.contains(text)) {
+      if (clipboardOffer != null && text.isEmpty) {
+        clipboardOffer = null;
+        _notify({AppAspect.banner});
+      }
+      return;
+    }
+    final offer = detectImportableClipboard(text, store);
+    if (offer == null) {
+      if (clipboardOffer != null) {
+        clipboardOffer = null;
+        _notify({AppAspect.banner});
+      }
+      return;
+    }
+    if (clipboardOffer?.rawText == offer.rawText) return;
+    clipboardOffer = offer;
+    _notify({AppAspect.banner});
+  }
+
+  void dismissClipboardOffer() {
+    final offer = clipboardOffer;
+    if (offer == null) return;
+    _ignoredClipboard.add(offer.rawText);
+    clipboardOffer = null;
+    _notify({AppAspect.banner});
+  }
+
+  Future<void> acceptClipboardOffer({bool autoConnect = true}) async {
+    final offer = clipboardOffer;
+    if (offer == null) return;
+    dismissClipboardOffer();
+    if (offer.isSubscription) {
+      final sub = newSubscription()
+        ..url = offer.rawText
+        ..name = offer.title;
+      mutate((s) => s.subscriptions.add(sub), aspects: {AppAspect.servers});
+      await refreshSubscription(sub.id);
+      if (store.selected == null && XrayConfigBuilder(store).autoCandidates().isNotEmpty) {
+        select(const Target.auto());
+      }
+    } else {
+      _importAndShow(offer.rawText);
+    }
+    if (autoConnect && !isOn && store.selected != null) await connect();
+  }
+
+  List<AccountAlert> get accountAlerts =>
+      computeAccountAlerts(store.subscriptions).where((a) => !_dismissedAlertKeys.contains(a.key)).toList();
+
+  void dismissAccountAlert(AccountAlert alert) {
+    _dismissedAlertKeys.add(alert.key);
+    _notify({AppAspect.banner});
+  }
+
+  void _notifyAccountAlertsIfNew({String? subscriptionId}) {
+    final alerts = accountAlerts.where((a) => subscriptionId == null || a.subscriptionId == subscriptionId);
+    for (final alert in alerts) {
+      if (_notifiedAlertKeys.contains(alert.key)) continue;
+      _notifiedAlertKeys.add(alert.key);
+      show(alert.message, error: alert.urgent, actionLabel: tr('Renew'), onAction: openRenewBot);
+      break;
+    }
+  }
+
+  void openRenewBot() => launchUrl(renewBotUrl, mode: LaunchMode.externalApplication);
+
   // MARK: Leak test
 
   LeakReport? leakReport;
@@ -1779,7 +2226,7 @@ class AppState extends ChangeNotifier {
     if (leakTesting) return;
     leakTesting = true;
     leakError = null;
-    notifyListeners();
+    _notify({AppAspect.leakTest});
     try {
       // With TUN the app's own traffic is captured like everything else, so it goes direct. Android's
       // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
@@ -1793,7 +2240,7 @@ class AppState extends ChangeNotifier {
       logs.add('Leak test: $e', LogLevel.warning);
     } finally {
       leakTesting = false;
-      notifyListeners();
+      _notify({AppAspect.leakTest});
     }
   }
 
@@ -1815,7 +2262,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     testing.addAll(pending.map((t) => t.id));
-    notifyListeners();
+    _notify({AppAspect.latencies});
     try {
       final results = await LatencyTester.realDelay(
         store: store,
@@ -1828,12 +2275,17 @@ class AppState extends ChangeNotifier {
         timeout: timeout,
       );
       latencies.addAll(results);
+      results.forEach((id, res) {
+        final hist = latencyHistory.putIfAbsent(id, () => []);
+        hist.add(res.milliseconds);
+        if (hist.length > 8) hist.removeRange(0, hist.length - 8);
+      });
     } on Object catch (e) {
       show(_message(e), error: true);
     } finally {
       // Otherwise these rows would spin forever and never be tested again.
       testing.removeAll(pending.map((t) => t.id));
-      notifyListeners();
+      _notify({AppAspect.latencies});
     }
   }
 
@@ -1900,7 +2352,7 @@ class AppState extends ChangeNotifier {
           : tr("The kill switch isn't available on this platform yet."), error: true);
       return;
     }
-    mutate((s) => s.settings.killSwitch.enabled = enabled);
+    mutate((s) => s.settings.killSwitch.enabled = enabled, aspects: {AppAspect.settings, AppAspect.status});
     if (!isOn && !enabled && killSwitchEngaged && usesVpn) {
       await _teardown(keepKillSwitch: false);
     } else if (!isOn && !enabled && killSwitchEngaged) {
@@ -1911,7 +2363,7 @@ class AppState extends ChangeNotifier {
       }
       killSwitchEngaged = false;
       logs.add('Kill switch released.');
-      notifyListeners();
+      _notify({AppAspect.status});
     }
   }
 
@@ -1931,19 +2383,20 @@ class AppState extends ChangeNotifier {
         return;
       }
     }
-    mutate((s) => s.settings.captureMode = mode);
+    mutate((s) => s.settings.captureMode = mode, aspects: {AppAspect.settings, AppAspect.status});
   }
 
   /// Adds an app to per-app mode, picked with the system's dialog.
   Future<void> addPerApp() async {
     final app = await pickApp();
     if (app == null || store.settings.tun.apps.contains(app)) return;
-    mutate((s) => s.settings.tun.apps = [...s.settings.tun.apps, app]);
+    mutate((s) => s.settings.tun.apps = [...s.settings.tun.apps, app], aspects: {AppAspect.settings});
   }
 
-  void removePerApp(String app) => mutate((s) => s.settings.tun.apps = s.settings.tun.apps.where((a) => a != app).toList());
+  void removePerApp(String app) =>
+      mutate((s) => s.settings.tun.apps = s.settings.tun.apps.where((a) => a != app).toList(), aspects: {AppAspect.settings});
 
-  void setMode(RoutingMode mode) => mutate((s) => s.routing.mode = mode);
+  void setMode(RoutingMode mode) => mutate((s) => s.routing.mode = mode, aspects: {AppAspect.routing});
 
   /// The core to copy into the protected location when the helper is (re)installed: only
   /// needed for TUN mode, or to refresh a copy that's already there.
@@ -2155,9 +2608,15 @@ class AppState extends ChangeNotifier {
     var context = _tunContext;
     if (context == null && supportsTun && _tunWanted) {
       // Not connected: show what TUN mode would generate on the current network.
-      final inbound = store.settings.inbound;
+      final used = store.settings.inbound.listeningPorts.toSet();
+      var fallbackPort = _tunPort ?? (used.reduce((a, b) => a > b ? a : b) % 65535) + 1;
+      if (_tunPort == null) {
+        while (used.contains(fallbackPort)) {
+          fallbackPort = (fallbackPort % 65535) + 1;
+        }
+      }
       context = TunContext(
-        inboundPort: _tunPort ?? (inbound.socksPort > inbound.httpPort ? inbound.socksPort : inbound.httpPort) % 65535 + 1,
+        inboundPort: fallbackPort,
         bindInterface: Platform.isMacOS ? await NetworkInfo.primaryInterface() ?? 'en0' : null,
         bootstrapDNS: Platform.isMacOS ? await _currentBootstrapDNS() : const ['1.1.1.1', '8.8.8.8'],
       );
@@ -2172,19 +2631,19 @@ class AppState extends ChangeNotifier {
 
   // MARK: Banners
 
-  void show(String message, {bool error = false}) {
-    banner = NxBanner(message, error);
+  void show(String message, {bool error = false, String? actionLabel, VoidCallback? onAction}) {
+    banner = NxBanner(message, error, actionLabel: actionLabel, onAction: onAction);
     _bannerTimer?.cancel();
-    _bannerTimer = Timer(const Duration(seconds: 5), () {
+    _bannerTimer = Timer(Duration(seconds: actionLabel != null ? 8 : 5), () {
       banner = null;
-      notifyListeners();
+      _notify({AppAspect.banner});
     });
-    notifyListeners();
+    _notify({AppAspect.banner});
   }
 
   void dismissBanner() {
     banner = null;
-    notifyListeners();
+    _notify({AppAspect.banner});
   }
 
   // MARK: Quit
@@ -2192,6 +2651,11 @@ class AppState extends ChangeNotifier {
   /// Quitting gives the network back: system proxy, TUN, kill switch (even in lockdown mode) and the core
   /// all go. Never throws and never hangs, so ⌘Q, the tray's Quit and log-out always exit.
   Future<void> prepareForQuit() async {
+    try {
+      await LatencyTester.shutdown().timeout(const Duration(seconds: 2));
+    } on Object {
+      // ignore
+    }
     try {
       // Bounded: quitting must never hang on a stuck connect.
       await _transition?.timeout(const Duration(seconds: 10));
@@ -2221,6 +2685,7 @@ class AppState extends ChangeNotifier {
     for (final timer in [_saveTimer, _applyTimer, _bannerTimer, _networkTimer, _autoUpdateTimer, _tunMonitor, _historySaveTimer]) {
       timer?.cancel();
     }
+    unawaited(LatencyTester.shutdown());
     _mobileEvents?.cancel();
     traffic.dispose();
     logs.dispose();

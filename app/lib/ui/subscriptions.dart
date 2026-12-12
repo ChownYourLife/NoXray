@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/subscription.dart';
 import '../l10n/l10n.dart';
 import '../platform/system.dart';
+import '../state/app_state.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -12,7 +14,7 @@ class SubscriptionsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.servers);
     final subs = state.store.subscriptions;
     return PageBody(children: [
       PageHeader(
@@ -51,10 +53,11 @@ class _SubscriptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.servers);
     final sub = subscription;
     final count = state.nodesIn(sub.id).length;
     final refreshing = state.refreshing.contains(sub.id);
+    final hasAlert = computeAccountAlerts([sub]).isNotEmpty;
     final used = sub.usedBytes;
     final total = sub.totalBytes;
     final host = Uri.tryParse(sub.url)?.host ?? sub.url;
@@ -131,6 +134,12 @@ class _SubscriptionCard extends StatelessWidget {
           ),
           OutlinedButton(onPressed: () => showSubscriptionEditor(context, sub.copy()), child: Text(tr('Edit'))),
           OutlinedButton(onPressed: () => copyText(context, sub.url, tr('Subscription link copied.')), child: Text(tr('Copy link'))),
+          if (hasAlert)
+            OutlinedButton.icon(
+              onPressed: state.openRenewBot,
+              icon: const Icon(Icons.telegram, size: 16),
+              label: Text(tr('Renew')),
+            ),
           TextButton(
             style: TextButton.styleFrom(foregroundColor: NX.alert),
             onPressed: () async {
@@ -158,7 +167,7 @@ class _UsageBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fraction = (used / total).clamp(0.0, 1.0).toDouble();
-    final high = fraction > 0.9;
+    final high = fraction >= 0.8;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ClipRRect(
         borderRadius: BorderRadius.circular(NX.glass ? 999 : 4),

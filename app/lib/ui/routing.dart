@@ -12,7 +12,7 @@ class RoutingPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers});
     final routing = state.store.routing;
     final rules = routing.rules;
     return PageBody(children: [
@@ -139,7 +139,7 @@ class _RuleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers});
     final (label, color, tint) = outboundLook(state, rule.outbound);
     final parts = [
       if (rule.domains.isNotEmpty) rule.domains.length == 1 ? tr('{0} domain', [1]) : tr('{0} domains', [rule.domains.length]),

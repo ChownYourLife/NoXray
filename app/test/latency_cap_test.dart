@@ -14,6 +14,7 @@ void main() {
   final core = File('build/core/${CoreManager.platformFolder}/${Paths.xrayName}');
 
   test('spam ping of 40 silent servers ends within 3 seconds', () async {
+    addTearDown(LatencyTester.shutdown);
     Paths.base = Directory.systemTemp.createTempSync('noxray').path;
     // 10.255.255.1 never answers, so every request runs into the timeout. 40 servers are two batches.
     final nodes = [for (var i = 0; i < 40; i++) ProxyLink.parse('trojan://p@10.255.255.1:${1000 + i}#n$i')];

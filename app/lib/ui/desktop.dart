@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/country.dart';
+import '../core/format.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../state/app_state.dart';
@@ -18,14 +20,65 @@ import 'theme.dart';
 final displayOptions = ValueNotifier<({bool reduceTransparency, bool increaseContrast})>(
     (reduceTransparency: false, increaseContrast: false));
 
+/// Builds the state snapshot sent to the macOS menu bar popover.
+Map<String, Object?> buildPopoverPayload(AppState state) {
+  final (title, _) = statusLook(state);
+  final active = state.activeTarget;
+  final selected = state.store.selected;
+  final selectedKey = selected == null
+      ? ''
+      : (selected.isAuto ? 'auto' : (selected.isNode ? 'node:${selected.id}' : 'chain:${selected.id}'));
+  final autoActiveName = active != null && active.isAuto && state.isConnected ? state.detailOf(active) : '';
+  final alerts = state.accountAlerts;
+  final top = state.topFastestNodes(limit: 3);
+  return <String, Object?>{
+    'status': state.status.name,
+    'connectStage': state.connectStage?.index ?? -1,
+    'failedStage': state.failedStage?.index ?? -1,
+    'statusTitle': title,
+    'targetName': state.nameOf(active),
+    'autoActiveName': autoActiveName,
+    'isOn': state.isOn,
+    'isBusy': state.isTransitioning,
+    'uploadText': Format.speed(state.traffic.upload),
+    'downloadText': Format.speed(state.traffic.download),
+    'alertMessage': alerts.isEmpty ? '' : alerts.first.message,
+    'isPersian': isPersian,
+    'selectedKey': selectedKey,
+    'topServers': [
+      for (final node in top)
+        <String, Object?>{
+          'key': 'node:${node.id}',
+          'flag': detectCountry(node.name)?.emoji ?? '',
+          'name': stripFlagEmoji(node.displayName),
+          'msText': state.latencies[node.id]?.milliseconds != null ? '${state.latencies[node.id]!.milliseconds} ms' : '',
+          'selected': selected == Target.node(node.id),
+        },
+    ],
+    'labels': <String, String>{
+      'connect': tr('Connect'),
+      'disconnect': tr('Disconnect'),
+      'cancel': tr('Cancel'),
+      'autoTitle': tr('Auto (fastest)'),
+      'fastestTitle': tr('Fastest servers'),
+      'testSpeeds': tr('Test speeds'),
+      'openApp': tr('Open NoXray'),
+      'quit': tr('Quit NoXray'),
+      'renew': tr('Renew'),
+    },
+  };
+}
+
 class DesktopIntegration with TrayListener, WindowListener {
   DesktopIntegration._();
   static final instance = DesktopIntegration._();
 
   late AppState _state;
   bool _quitting = false;
+  bool _popoverOpen = false;
   Timer? _trayTimer;
   String? _iconKey;
+  final Map<String, Uint8List> _iconBytesCache = {};
 
   Future<void> init(AppState state, {required bool startHidden}) async {
     _state = state;
@@ -50,7 +103,9 @@ class DesktopIntegration with TrayListener, WindowListener {
     await windowManager.setPreventClose(true);
     if (Platform.isMacOS) {
       appLanguage.addListener(_syncWindowButtons);
+      appLanguage.addListener(_scheduleTrayUpdate);
       _syncWindowButtons();
+      _menubar.setMethodCallHandler(_handleMenuBarCall);
       // Liquid Glass: inside the inset sidebar's corner rather than on its edge.
       if (NX.glass) {
         unawaited(_window.invokeMethod<void>('setButtonsOffset', [12.0, 7.0]).catchError((Object _) {}));
@@ -63,14 +118,52 @@ class DesktopIntegration with TrayListener, WindowListener {
           // Older runner without the method: keep the defaults.
         }
       }
+    } else {
+      trayManager.addListener(this);
     }
     windowManager.addListener(this);
-    trayManager.addListener(this);
     state.addListener(_scheduleTrayUpdate);
-    await _updateTray();
+    state.traffic.addListener(_onTrafficTick);
+    // Fire and forget so window creation never waits on menu serialization.
+    unawaited(_updateTray());
   }
 
   static const _window = MethodChannel('noxray/window');
+  static const _menubar = MethodChannel('noxray/menubar');
+
+  Future<void> _handleMenuBarCall(MethodCall call) async {
+    final s = _state;
+    switch (call.method) {
+      case 'popoverVisibilityChanged':
+        _popoverOpen = call.arguments == true;
+        if (_popoverOpen) unawaited(_pushMacPopoverState());
+      case 'toggleConnection':
+        s.toggleConnection();
+      case 'selectTarget':
+        final key = call.arguments is String ? call.arguments as String : '';
+        _selectKey(key);
+      case 'testAll':
+        if (s.store.nodes.isNotEmpty) unawaited(s.testAll());
+      case 'openWindow':
+        unawaited(showWindow());
+      case 'openRenewBot':
+        s.openRenewBot();
+      case 'quit':
+        unawaited(quit());
+    }
+  }
+
+  void _selectKey(String key) {
+    final s = _state;
+    final value = key.contains(':') ? key.substring(key.indexOf(':') + 1) : '';
+    if (key == 'auto') {
+      s.select(const Target.auto());
+    } else if (key.startsWith('node:')) {
+      s.select(Target.node(value));
+    } else if (key.startsWith('chain:')) {
+      s.select(Target.chain(value));
+    }
+  }
 
   static void _setDisplayOptions(Object? options) {
     if (options is! Map) return;
@@ -116,11 +209,20 @@ class DesktopIntegration with TrayListener, WindowListener {
       }
     }
     try {
-      await trayManager.destroy();
+      if (Platform.isMacOS) {
+        await _menubar.invokeMethod<void>('destroy');
+      } else {
+        await trayManager.destroy();
+      }
     } on Object {
       // ignore
     }
     exit(0);
+  }
+
+  void _onTrafficTick() {
+    if (!_popoverOpen || !Platform.isMacOS) return;
+    unawaited(_pushMacPopoverState());
   }
 
   void _scheduleTrayUpdate() {
@@ -134,13 +236,40 @@ class DesktopIntegration with TrayListener, WindowListener {
     return 'assets/tray/linux_$key.png';
   }
 
+  Future<void> _pushMacPopoverState() async {
+    try {
+      await _menubar.invokeMethod<void>('updateState', buildPopoverPayload(_state));
+    } on Object {
+      // ignore in headless tests
+    }
+  }
+
   Future<void> _updateTray() async {
     final s = _state;
     final key = s.trayState;
+    if (Platform.isMacOS) {
+      try {
+        if (key != _iconKey) {
+          _iconKey = key;
+          var bytes = _iconBytesCache[key];
+          if (bytes == null) {
+            final data = await rootBundle.load(_iconPath(key));
+            bytes = data.buffer.asUint8List();
+            _iconBytesCache[key] = bytes;
+          }
+          final (title, _) = statusLook(s);
+          await _menubar.invokeMethod<void>('setIcon', {'bytes': bytes, 'tooltip': 'NoXray · $title'});
+        }
+        await _pushMacPopoverState();
+      } on Object {
+        // ignore in headless tests
+      }
+      return;
+    }
     try {
       if (key != _iconKey) {
         _iconKey = key;
-        await trayManager.setIcon(_iconPath(key), isTemplate: Platform.isMacOS);
+        await trayManager.setIcon(_iconPath(key));
       }
       if (!Platform.isLinux) {
         final (title, _) = statusLook(s);
@@ -185,14 +314,36 @@ class DesktopIntegration with TrayListener, WindowListener {
           ),
       ],
     ];
+    final top = s.topFastestNodes(limit: 3);
     return Menu(items: [
       MenuItem(key: 'status', label: '$title · ${s.nameOf(s.activeTarget)}', disabled: true),
+      if (s.isConnected)
+        MenuItem(
+          key: 'speed',
+          label: '↑ ${Format.speed(s.traffic.upload)}  ↓ ${Format.speed(s.traffic.download)}',
+          disabled: true,
+        ),
       MenuItem(
           key: 'toggle',
           label: s.status == ConnStatus.connecting ? tr('Cancel') : (s.isOn ? tr('Disconnect') : tr('Connect')),
           disabled: s.status == ConnStatus.disconnecting),
       MenuItem.separator(),
-      if (serverItems.isNotEmpty) MenuItem.submenu(key: 'servers', label: tr('Server'), submenu: Menu(items: serverItems)),
+      if (s.store.nodes.isNotEmpty)
+        MenuItem.checkbox(
+          key: 'auto',
+          label: tr('Auto (fastest)'),
+          checked: selected?.isAuto == true,
+        ),
+      for (final node in top)
+        MenuItem.checkbox(
+          key: 'node:${node.id}',
+          label: [
+            node.displayName,
+            if (s.latencies[node.id]?.milliseconds case final ms?) '($ms ms)',
+          ].join(' '),
+          checked: selected == Target.node(node.id),
+        ),
+      if (serverItems.isNotEmpty) MenuItem.submenu(key: 'servers', label: tr('All servers'), submenu: Menu(items: serverItems)),
       MenuItem.submenu(
         key: 'routing',
         label: tr('Routing'),
@@ -249,6 +400,8 @@ class DesktopIntegration with TrayListener, WindowListener {
       s.importFromClipboard();
     } else if (key == 'killswitch') {
       s.setKillSwitch(!s.store.settings.killSwitch.enabled);
+    } else if (key == 'auto') {
+      s.select(const Target.auto());
     } else if (key.startsWith('node:')) {
       s.select(Target.node(value));
     } else if (key.startsWith('chain:')) {
@@ -263,6 +416,11 @@ class DesktopIntegration with TrayListener, WindowListener {
   }
 
   // MARK: WindowListener
+
+  @override
+  void onWindowFocus() {
+    unawaited(_state.checkClipboard());
+  }
 
   @override
   void onWindowClose() async {

@@ -480,18 +480,20 @@ class ProxyChain {
   ProxyChain copy() => ProxyChain.fromJson(toJson());
 }
 
-enum TargetKind { node, chain }
+enum TargetKind { node, chain, auto }
 
-/// What the "proxy" outbound points at: a server or a chain.
+/// What the "proxy" outbound points at: a server, a chain/group, or Auto (fastest).
 class Target {
   const Target.node(this.id) : kind = TargetKind.node;
   const Target.chain(this.id) : kind = TargetKind.chain;
+  const Target.auto([this.id = '']) : kind = TargetKind.auto;
 
   final TargetKind kind;
   final String id;
 
   bool get isNode => kind == TargetKind.node;
   bool get isChain => kind == TargetKind.chain;
+  bool get isAuto => kind == TargetKind.auto;
 
   @override
   bool operator ==(Object other) => other is Target && other.kind == kind && other.id == id;
@@ -510,7 +512,11 @@ class Target {
       final inner = value[kind.name];
       if (inner is Map && inner['_0'] is String) {
         final id = inner['_0'] as String;
-        return kind == TargetKind.node ? Target.node(id) : Target.chain(id);
+        return switch (kind) {
+          TargetKind.node => Target.node(id),
+          TargetKind.chain => Target.chain(id),
+          TargetKind.auto => Target.auto(id),
+        };
       }
     }
     return null;
@@ -751,6 +757,29 @@ class MuxSettings {
       };
 }
 
+/// One extra mixed (SOCKS5 + HTTP) port pinned to a specific server, chain, or group.
+class MixedPort {
+  String id = newId();
+  int port = 10810;
+  Target target = const Target.node('');
+  bool enabled = true;
+
+  MixedPort();
+
+  factory MixedPort.fromJson(Json j) => MixedPort()
+    ..id = jStr(j, 'id', newId())
+    ..port = jInt(j, 'port', 10810)
+    ..target = Target.fromJson(j['target']) ?? const Target.node('')
+    ..enabled = jBool(j, 'enabled', true);
+
+  Json toJson() => {
+        'id': id,
+        'port': port,
+        'target': target.toJson(),
+        'enabled': enabled,
+      };
+}
+
 /// Local inbounds.
 class InboundSettings {
   int socksPort = 10808;
@@ -763,6 +792,14 @@ class InboundSettings {
   /// debug, info, warning, error, none
   String logLevel = 'warning';
   bool accessLog = false;
+  List<MixedPort> mixedPorts = [];
+
+  List<int> get listeningPorts => [
+        socksPort,
+        httpPort,
+        for (final p in mixedPorts)
+          if (p.enabled) p.port,
+      ];
 
   InboundSettings();
 
@@ -772,7 +809,8 @@ class InboundSettings {
     ..allowLAN = jBool(j, 'allowLAN', false)
     ..sniffing = jBool(j, 'sniffing', true)
     ..logLevel = jStr(j, 'logLevel', 'warning')
-    ..accessLog = jBool(j, 'accessLog', false);
+    ..accessLog = jBool(j, 'accessLog', false)
+    ..mixedPorts = jObjList(j, 'mixedPorts').map(MixedPort.fromJson).toList();
 
   Json toJson() => {
         'socksPort': socksPort,
@@ -781,6 +819,7 @@ class InboundSettings {
         'sniffing': sniffing,
         'logLevel': logLevel,
         'accessLog': accessLog,
+        if (mixedPorts.isNotEmpty) 'mixedPorts': mixedPorts.map((p) => p.toJson()).toList(),
       };
 }
 
@@ -927,6 +966,9 @@ class AppSettings {
   /// No glass, blur or shaders, for GPUs and drivers that draw a blank or black window.
   bool plainLook = false;
 
+  /// Opt-in live hot-swap via Xray API so server/rule changes keep active connections open.
+  bool hotSwap = false;
+
   /// Geo files for [GeoSource.custom].
   String geoipURL = '';
   String geositeURL = '';
@@ -990,6 +1032,7 @@ class AppSettings {
     ..updateSubscriptionsViaProxy = jBool(j, 'updateSubscriptionsViaProxy', true)
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
     ..plainLook = jBool(j, 'plainLook', false)
+    ..hotSwap = jBool(j, 'hotSwap', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
     ..startOnBoot = jBool(j, 'startOnBoot', false)
     ..allowAutomation = jBool(j, 'allowAutomation', false)
@@ -1020,6 +1063,7 @@ class AppSettings {
         'updateSubscriptionsViaProxy': updateSubscriptionsViaProxy,
         'autoConnectOnLaunch': autoConnectOnLaunch,
         'plainLook': plainLook,
+        'hotSwap': hotSwap,
         'autoReconnect': autoReconnect,
         'startOnBoot': startOnBoot,
         'allowAutomation': allowAutomation,

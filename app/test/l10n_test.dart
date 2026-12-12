@@ -9,6 +9,7 @@ import 'package:noxray/l10n/fa_servers.dart';
 import 'package:noxray/l10n/fa_settings.dart';
 import 'package:noxray/l10n/fa_state.dart';
 import 'package:noxray/l10n/l10n.dart';
+import 'package:noxray/state/app_state.dart';
 import 'package:noxray/state/log_store.dart';
 import 'package:noxray/ui/shell.dart';
 
@@ -76,6 +77,7 @@ void main() {
       for (final g in GeoSource.values) g.title,
       for (final m in VpnAppMode.values) m.title,
       for (final l in LogLevel.values) l.title,
+      for (final s in ConnectStage.values) s.title,
       for (final s in Section.values) s.name[0].toUpperCase() + s.name.substring(1),
       'Timeout',
       'Failed',

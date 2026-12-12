@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/mobile_vpn.dart';
+import '../state/app_state.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -14,7 +15,7 @@ class VpnAppsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.settings);
     final settings = state.store.settings;
     final count = settings.vpnApps.length;
     final summary = Text(state.captureSummary, style: const TextStyle(fontSize: 12, color: NX.secondaryText, height: 1.35));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../l10n/l10n.dart';
+import '../state/app_state.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -10,7 +11,7 @@ class ChainsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.of(context, aspect: AppAspect.servers);
     final chains = state.store.chains;
     return PageBody(children: [
       PageHeader(
@@ -58,7 +59,7 @@ class _ChainCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context);
+    final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.selection, AppAspect.latencies});
     final target = Target.chain(chain.id);
     final selected = state.store.selected == target;
     return NxCard(

@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/util.dart';
 import 'mac_helper.dart';
@@ -24,27 +25,71 @@ abstract class SystemProxy {
   Future<String> networkSignature() async => '';
 }
 
-/// macOS: networksetup for every enabled network service, with the helper as a fallback.
+typedef ProxyCommandRunner = Future<RunResult> Function(String executable, List<String> arguments,
+    {Duration timeout});
+typedef HelperRunner = Future<String> Function(List<String> arguments, {Duration timeout});
+
+/// macOS: one helper call when available, or parallel networksetup commands with lock-safe fallback.
 class MacSystemProxy extends SystemProxy {
+  MacSystemProxy({@visibleForTesting ProxyCommandRunner? runner, @visibleForTesting HelperRunner? helperRunner})
+      : _run = runner ?? _defaultRun,
+        _helperRun = helperRunner ?? MacHelper.run;
+
   static const _networksetup = '/usr/sbin/networksetup';
 
-  Future<List<String>> services() async {
-    final result = await runCommand(_networksetup, ['-listallnetworkservices'], timeout: const Duration(seconds: 15));
-    return result.stdout
+  final ProxyCommandRunner _run;
+  final HelperRunner _helperRun;
+  List<String>? _cachedServices;
+
+  static Future<RunResult> _defaultRun(String executable, List<String> arguments,
+          {Duration timeout = const Duration(seconds: 15)}) =>
+      runCommand(executable, arguments, timeout: timeout);
+
+  Future<List<String>> services({bool refresh = true}) async {
+    if (!refresh && _cachedServices != null) return _cachedServices!;
+    final result = await _run(_networksetup, ['-listallnetworkservices'], timeout: const Duration(seconds: 15));
+    final list = result.stdout
         .split('\n')
         .where((line) => line.isNotEmpty && !line.startsWith('*') && !line.startsWith('An asterisk'))
         .toList();
+    _cachedServices = list;
+    return list;
   }
 
   @override
-  Future<String> networkSignature() async => (await services()).join('|');
+  Future<String> networkSignature() async => (await services(refresh: true)).join('|');
+
+  Future<bool> _runCommands(List<List<String>> commands) async {
+    final results = await Future.wait(
+      commands.map((cmd) => _run(_networksetup, cmd, timeout: const Duration(seconds: 15))),
+    );
+    final failed = <List<String>>[];
+    for (var i = 0; i < commands.length; i++) {
+      final r = results[i];
+      if (!r.ok || r.output.contains('Error')) failed.add(commands[i]);
+    }
+    if (failed.isEmpty) return true;
+    // SCPreferencesLock contention can fail parallel networksetup writes; retry only failed commands once sequentially.
+    for (final cmd in failed) {
+      final r = await _run(_networksetup, cmd, timeout: const Duration(seconds: 15));
+      if (!r.ok || r.output.contains('Error')) return false;
+    }
+    return true;
+  }
 
   @override
   Future<void> apply({required int httpPort, int? socksPort, required List<String> bypass, required bool helperAvailable}) async {
     const host = '127.0.0.1';
-    var failed = false;
-    for (final service in await services()) {
-      final commands = [
+    if (helperAvailable) {
+      await _helperRun([
+        'proxy-set', '--http', '$httpPort', '--host', host, //
+        if (socksPort != null) ...['--socks', '$socksPort'],
+        if (bypass.isNotEmpty) ...['--bypass', bypass.join(',')],
+      ], timeout: const Duration(seconds: 60));
+      return;
+    }
+    final commands = <List<String>>[
+      for (final service in await services()) ...[
         ['-setwebproxy', service, host, '$httpPort'],
         ['-setsecurewebproxy', service, host, '$httpPort'],
         if (socksPort != null)
@@ -52,39 +97,25 @@ class MacSystemProxy extends SystemProxy {
         else
           ['-setsocksfirewallproxystate', service, 'off'],
         ['-setproxybypassdomains', service, ...(bypass.isEmpty ? ['Empty'] : bypass)],
-      ];
-      for (final command in commands) {
-        final result = await runCommand(_networksetup, command, timeout: const Duration(seconds: 15));
-        if (!result.ok || result.output.contains('Error')) {
-          failed = true;
-          break;
-        }
-      }
-      if (failed) break;
-    }
-    if (!failed) return;
-    if (!helperAvailable) {
-      throw NxError('macOS refused to change the proxy settings. Install the helper (Settings › Kill switch) and try again.');
-    }
-    await MacHelper.run([
-      'proxy-set', '--http', '$httpPort', '--host', host, //
-      if (socksPort != null) ...['--socks', '$socksPort'],
-      if (bypass.isNotEmpty) ...['--bypass', bypass.join(',')],
-    ], timeout: const Duration(seconds: 60));
+      ],
+    ];
+    if (commands.isEmpty || await _runCommands(commands)) return;
+    throw NxError('macOS refused to change the proxy settings. Install the helper (Settings › Kill switch) and try again.');
   }
 
   @override
   Future<void> clear({required bool helperAvailable}) async {
-    var failed = false;
-    for (final service in await services()) {
-      for (final state in ['-setwebproxystate', '-setsecurewebproxystate', '-setsocksfirewallproxystate']) {
-        final result = await runCommand(_networksetup, [state, service, 'off'], timeout: const Duration(seconds: 15));
-        if (!result.ok || result.output.contains('Error')) failed = true;
-      }
+    if (helperAvailable) {
+      await _helperRun(['proxy-clear'], timeout: const Duration(seconds: 60));
+      return;
     }
-    if (!failed) return;
-    if (!helperAvailable) throw NxError('Couldn\'t turn the system proxy off.');
-    await MacHelper.run(['proxy-clear'], timeout: const Duration(seconds: 60));
+    final commands = <List<String>>[
+      for (final service in await services())
+        for (final state in ['-setwebproxystate', '-setsecurewebproxystate', '-setsocksfirewallproxystate'])
+          [state, service, 'off'],
+    ];
+    if (commands.isEmpty || await _runCommands(commands)) return;
+    throw NxError('Couldn\'t turn the system proxy off.');
   }
 }
 
