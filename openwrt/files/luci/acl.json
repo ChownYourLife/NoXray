@@ -1,0 +1,10 @@
+{
+  "luci-app-noxray": {
+    "description": "Access NoXray Services menu entry",
+    "read": {
+      "file": {
+        "/etc/noxray/state.json": [ "read" ]
+      }
+    }
+  }
+}

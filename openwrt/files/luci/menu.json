@@ -1,0 +1,13 @@
+{
+  "admin/services/noxray": {
+    "title": "NoXray",
+    "order": 90,
+    "action": {
+      "type": "view",
+      "path": "noxray/main"
+    },
+    "depends": {
+      "acl": [ "luci-app-noxray" ]
+    }
+  }
+}
