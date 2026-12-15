@@ -31,21 +31,29 @@ object Controls {
     const val START_ON_BOOT = "startOnBoot"
     const val AUTOMATION = "allowAutomation"
     const val AUTO_RECONNECT = "autoReconnect"
+    const val KILL_SWITCH = "killSwitch"
+    const val LOCKDOWN = "keepOnDisconnect"
 
     fun prefs(context: Context) = context.getSharedPreferences("controls", Context.MODE_PRIVATE)
 
     val on get() = NoXrayVpnService.state != "disconnected"
+
+    /** Lockdown: a disconnect keeps the VPN closed, as it does in the app. */
+    private fun lockdown(context: Context) = prefs(context).let { it.getBoolean(KILL_SWITCH, false) && it.getBoolean(LOCKDOWN, false) }
+
+    /** In lockdown, toggling a blocked VPN reconnects: disconnecting would only keep it blocked. */
+    fun toggleConnects(context: Context) = !on || (NoXrayVpnService.state == "blocking" && lockdown(context))
 
     /** Does [action]. False when NoXray has to open instead: no VPN permission yet, or it never connected. */
     fun run(context: Context, action: String?): Boolean {
         val connect = when (action) {
             CONNECT -> true
             DISCONNECT -> false
-            else -> !on
+            else -> toggleConnects(context)
         }
         if (!connect) {
-            NoXrayVpnService.current?.stop(block = false)
-        } else if (!on) {
+            NoXrayVpnService.current?.stop(block = lockdown(context))
+        } else if (NoXrayVpnService.state != "connected" && NoXrayVpnService.state != "connecting") {
             if (VpnService.prepare(context) != null || !NoXrayVpnService.hasLastStart(context)) return false
             context.startService(Intent(context, NoXrayVpnService::class.java))
         }
@@ -104,7 +112,7 @@ class VpnWidget : AppWidgetProvider() {
     companion object {
         fun views(context: Context) = RemoteViews(context.packageName, R.layout.widget).apply {
             setTextViewText(R.id.status, Controls.status(context))
-            setTextViewText(R.id.toggle, context.getString(if (Controls.on) R.string.disconnect else R.string.connect))
+            setTextViewText(R.id.toggle, context.getString(if (Controls.toggleConnects(context)) R.string.connect else R.string.disconnect))
             // Through ActionActivity: an activity start may start the VPN service, a background broadcast may not.
             val toggle = Intent(context, ActionActivity::class.java).setAction(Controls.TOGGLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             setOnClickPendingIntent(R.id.toggle, PendingIntent.getActivity(context, 0, toggle, PendingIntent.FLAG_IMMUTABLE))

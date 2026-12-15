@@ -26,6 +26,8 @@ void main() {
     final tun = ((config['inbounds'] as List).single as Map)['settings'] as Map;
     expect(tun['dns'], [XrayConfigBuilder.tunDNSAddress]);
     expect(tun['autoSystemWfpBlockLeak'], ['dns']);
+    // Routing only IPv4 into the TUN let IPv6 (an app's own DoH, IPv6 literals) leave outside it.
+    expect(tun['autoSystemRoutingTable'], contains('::/0'));
   });
 
   test('full TUN sends everything but NoXray\'s own Xray to NoXray; Linux skips the Windows-only DNS keys', () {

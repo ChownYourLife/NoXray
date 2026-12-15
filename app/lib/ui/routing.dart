@@ -7,14 +7,88 @@ import 'theme.dart';
 import 'vpn_apps.dart';
 import 'widgets.dart';
 
-class RoutingPage extends StatelessWidget {
+class RoutingPage extends StatefulWidget {
   const RoutingPage({super.key});
 
   @override
+  State<RoutingPage> createState() => _RoutingPageState();
+}
+
+/// Which flow tile filters the rule list: all, proxy, direct, block or off (disabled).
+String _bucket(RoutingRule rule) => !rule.enabled
+    ? 'off'
+    : switch (rule.outbound.kind) {
+        RuleOutboundKind.direct => 'direct',
+        RuleOutboundKind.block => 'block',
+        _ => 'proxy',
+      };
+
+class _RoutingPageState extends State<RoutingPage> {
+  String _filter = 'all';
+  String _query = '';
+
+  @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers});
+    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers, AppAspect.latencies});
+    final compact = isCompact(context);
     final routing = state.store.routing;
     final rules = routing.rules;
+    final counts = <String, int>{'proxy': 0, 'direct': 0, 'block': 0, 'off': 0};
+    for (final r in rules) {
+      counts.update(_bucket(r), (n) => n + 1);
+    }
+    if (_filter == 'off' && counts['off'] == 0) _filter = 'all';
+    final query = _query.trim().toLowerCase();
+    final filtered = _filter != 'all' || query.isNotEmpty;
+    final shown = [
+      for (final (index, rule) in rules.indexed)
+        if ((_filter == 'all' || _bucket(rule) == _filter) &&
+            (query.isEmpty ||
+                [
+                  rule.name,
+                  outboundLook(state, rule.outbound).$1,
+                  rule.ports,
+                  rule.network,
+                  ...rule.domains,
+                  ...rule.ips,
+                  ...rule.protocols,
+                  ...rule.processes
+                ].join(' ').toLowerCase().contains(query)))
+          (index, rule),
+    ];
+    void setFilter(String f) => setState(() => _filter = _filter == f ? 'all' : f);
+    final search = SizedBox(
+      height: 38,
+      width: compact ? double.infinity : 260,
+      child: TextField(
+        onChanged: (v) => setState(() => _query = v),
+        style: const TextStyle(fontSize: 14),
+        decoration: InputDecoration(
+          hintText: tr('Search rules, domains, IPs…'),
+          prefixIcon: const Icon(Icons.search_rounded, size: 17, color: NX.tertiaryText),
+          prefixIconConstraints: const BoxConstraints(minWidth: 38),
+          fillColor: NX.glass ? const Color(0x5A0A1020) : NX.sidebar,
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9),
+              borderSide: BorderSide(color: NX.glass ? const Color(0x1EFFFFFF) : NX.control)),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(NX.glass ? 20 : 9),
+              borderSide: BorderSide(color: NX.glass ? NX.blueText.withValues(alpha: 0.75) : NX.accent)),
+        ),
+      ),
+    );
+    final heading = Row(children: [
+      Flexible(child: SectionLabel(tr('Your rules (first match wins)'))),
+      const SizedBox(width: 8),
+      Text('${shown.length} / ${rules.length}',
+          style: const TextStyle(fontSize: 11, color: NX.tertiaryText, fontFeatures: NX.tabular)),
+      if (counts['off']! > 0)
+        TextButton(
+          onPressed: () => setFilter('off'),
+          child: Text(tr('{0} disabled', [counts['off']!]), style: const TextStyle(fontSize: 11.5)),
+        ),
+    ]);
     return PageBody(children: [
       PageHeader(
         title: tr('Routing'),
@@ -85,17 +159,34 @@ class RoutingPage extends StatelessWidget {
       ),
       if (state.supportsVpnApps) ...[const SizedBox(height: 18), const VpnAppsCard()],
       const SizedBox(height: 18),
-      Row(children: [
-        Expanded(child: SectionLabel(tr('Your rules (first match wins)'))),
-        Text('${rules.length}', style: const TextStyle(fontSize: 11, color: NX.tertiaryText, fontFeatures: NX.tabular)),
-      ]),
+      NxCard(child: _FlowMap(total: rules.length, counts: counts, selected: _filter, onSelect: setFilter)),
+      const SizedBox(height: 18),
+      if (compact) ...[heading, const SizedBox(height: 6), search] else
+        Row(children: [Expanded(child: heading), search]),
+      if (routing.mode != RoutingMode.rule) ...[
+        const SizedBox(height: 6),
+        Text(tr('Custom rules are paused in this mode.'), style: const TextStyle(fontSize: 12, color: NX.orangeText)),
+      ],
       const SizedBox(height: 8),
       if (rules.isEmpty)
         NxCard(
           child: Text(tr('No rules yet. Add one to send sites through a specific server, keep them direct, or block them.'),
               style: const TextStyle(color: NX.secondaryText, fontSize: 13)),
+        )
+      else if (shown.isEmpty)
+        NxCard(
+          child: Row(children: [
+            Expanded(
+                child: Text(tr('No matching rules'), style: const TextStyle(color: NX.secondaryText, fontSize: 13))),
+            TextButton(onPressed: () => setState(() => _filter = 'all'), child: Text(tr('Clear filter'))),
+          ]),
         ),
-      for (final (index, rule) in rules.indexed) _RuleRow(rule: rule, index: index, count: rules.length),
+      Opacity(
+        opacity: routing.mode == RoutingMode.rule ? 1 : 0.55,
+        child: Column(children: [
+          for (final (index, rule) in shown) _RuleRow(rule: rule, index: index, count: rules.length, locked: filtered),
+        ]),
+      ),
     ]);
   }
 
@@ -131,24 +222,154 @@ class RoutingPage extends StatelessWidget {
   }
 }
 
+/// "All rules" tile wired to the Proxy, Direct and Block tiles, as in the OpenWrt web UI. Tapping a tile filters the list.
+class _FlowMap extends StatelessWidget {
+  const _FlowMap({required this.total, required this.counts, required this.selected, required this.onSelect});
+  final int total;
+  final Map<String, int> counts;
+  final String selected;
+  final ValueChanged<String> onSelect;
+
+  static final _tiles = [
+    ('proxy', Icons.shield_outlined, 'Proxy', NX.blueTintText, NX.blueTint),
+    ('direct', Icons.arrow_outward_rounded, 'Direct', NX.orangeText, NX.orangeTint),
+    ('block', Icons.block_rounded, 'Block', NX.redTintText, NX.redTint),
+  ];
+
+  Widget _tile(String key, IconData icon, String label, int count, Color color, Color tint) {
+    final on = selected == key;
+    return Semantics(
+      selected: on,
+      button: true,
+      child: Material(
+        color: on ? tint : Colors.transparent,
+        borderRadius: BorderRadius.circular(NX.glass ? 14 : 9),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(NX.glass ? 14 : 9),
+          onTap: () => onSelect(key),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(NX.glass ? 14 : 9),
+              border: Border.all(color: color.withValues(alpha: on ? 0.6 : 0.25)),
+            ),
+            child: Row(children: [
+              Icon(icon, size: 17, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: color)),
+              ),
+              Text('$count',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: color, fontFeatures: NX.tabular)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            flex: 2,
+            child: _tile('all', Icons.alt_route_rounded, tr('All rules'), total, NX.neutralTintText, NX.raised),
+          ),
+          SizedBox(
+            width: 44,
+            child: CustomPaint(
+              painter: _WiresPainter(
+                [for (final t in _tiles) t.$4],
+                rtl: Directionality.of(context) == TextDirection.rtl,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 3,
+            child: Column(children: [
+              for (final (i, (key, icon, label, color, tint)) in _tiles.indexed) ...[
+                if (i > 0) const SizedBox(height: 6),
+                _tile(key, icon, tr(label), counts[key]!, color, tint),
+              ],
+            ]),
+          ),
+        ]),
+      );
+}
+
+/// One curve from the middle of the start edge to the middle of each of the three stacked tiles.
+class _WiresPainter extends CustomPainter {
+  const _WiresPainter(this.colors, {required this.rtl});
+  final List<Color> colors;
+  final bool rtl;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (rtl) {
+      canvas.translate(size.width, 0);
+      canvas.scale(-1, 1);
+    }
+    final w = size.width, mid = size.height / 2;
+    for (final (i, color) in colors.indexed) {
+      final y = size.height * (2 * i + 1) / (2 * colors.length);
+      canvas.drawPath(
+        Path()
+          ..moveTo(0, mid)
+          ..cubicTo(w * 0.55, mid, w * 0.45, y, w, y),
+        Paint()
+          ..color = color.withValues(alpha: 0.75)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WiresPainter old) => old.rtl != rtl;
+}
+
 class _RuleRow extends StatelessWidget {
-  const _RuleRow({required this.rule, required this.index, required this.count});
+  const _RuleRow({required this.rule, required this.index, required this.count, this.locked = false});
   final RoutingRule rule;
   final int index;
   final int count;
 
+  /// A filter hides some rules, so moving one would jump over rules the user can't see.
+  final bool locked;
+
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers});
+    final state = AppScope.watch(context, const {AppAspect.routing, AppAspect.servers, AppAspect.latencies});
     final (label, color, tint) = outboundLook(state, rule.outbound);
-    final parts = [
-      if (rule.domains.isNotEmpty) rule.domains.length == 1 ? tr('{0} domain', [1]) : tr('{0} domains', [rule.domains.length]),
-      if (rule.ips.isNotEmpty) rule.ips.length == 1 ? tr('{0} IP range', [1]) : tr('{0} IP ranges', [rule.ips.length]),
-      if (rule.ports.trim().isNotEmpty) tr('ports {0}', [rule.ports.trim()]),
-      if (rule.network.trim().isNotEmpty) rule.network.trim(),
-      if (rule.protocols.isNotEmpty) rule.protocols.join(', '),
-      if (rule.processes.isNotEmpty) rule.processes.length == 1 ? tr('{0} app', [1]) : tr('{0} apps', [rule.processes.length]),
+    final ms = rule.outbound.id == null ? null : state.latencies[rule.outbound.id]?.milliseconds;
+    String first(List<String> list) => list.length > 1 ? '${list.first} +${list.length - 1}' : list.first;
+    final conditions = <(IconData, String)>[
+      if (rule.domains.isNotEmpty) (Icons.public_rounded, first(rule.domains)),
+      if (rule.ips.isNotEmpty) (Icons.tag_rounded, first(rule.ips)),
+      if (rule.ports.trim().isNotEmpty || rule.network.trim().isNotEmpty)
+        (
+          Icons.settings_ethernet_rounded,
+          [rule.network.trim().toUpperCase(), rule.ports.trim()].where((s) => s.isNotEmpty).join(' ')
+        ),
+      if (rule.protocols.isNotEmpty) (Icons.list_rounded, rule.protocols.join(', ')),
+      if (rule.processes.isNotEmpty) (Icons.apps_rounded, first(rule.processes)),
     ];
+    Widget chip(IconData icon, String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: NX.raised, borderRadius: BorderRadius.circular(NX.glass ? 20 : 5)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 12, color: NX.tertiaryText),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(text,
+                  textDirection: TextDirection.ltr,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: NX.secondaryText)),
+            ),
+          ]),
+        );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
@@ -164,6 +385,8 @@ class _RuleRow extends StatelessWidget {
               border: Border.all(color: NX.glass ? const Color(0x18FFFFFF) : NX.line),
             ),
             child: Row(children: [
+              Text((index + 1).toString().padLeft(2, '0'),
+                  style: const TextStyle(fontSize: 11, color: NX.tertiaryText, fontFeatures: NX.tabular)),
               Transform.scale(
                 scale: 0.88,
                 child: nxSwitch(
@@ -175,22 +398,35 @@ class _RuleRow extends StatelessWidget {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(rule.name.isEmpty ? tr('Untitled rule') : rule.name,
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: rule.enabled ? NX.text : NX.tertiaryText)),
-                  const SizedBox(height: 2),
-                  Text(parts.isEmpty ? tr('matches nothing yet') : parts.join(' · '),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText)),
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: rule.enabled ? NX.text : NX.tertiaryText)),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 5, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    if (conditions.isEmpty)
+                      Text(tr('matches nothing yet'), style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText)),
+                    for (final (icon, text) in conditions) chip(icon, text),
+                    Icon(
+                        Directionality.of(context) == TextDirection.rtl
+                            ? Icons.arrow_back_rounded
+                            : Icons.arrow_forward_rounded,
+                        size: 14,
+                        color: color),
+                    Tag(ms == null ? label : '$label · $ms ms', background: tint, foreground: color),
+                  ]),
                 ]),
               ),
-              Flexible(child: Tag(label, background: tint, foreground: color)),
               IconButton(
                 tooltip: tr('Move up'),
-                onPressed:
-                    index == 0 ? null : () => state.mutate((s) => s.routing.rules.insert(index - 1, s.routing.rules.removeAt(index))),
+                onPressed: index == 0 || locked
+                    ? null
+                    : () => state.mutate((s) => s.routing.rules.insert(index - 1, s.routing.rules.removeAt(index))),
                 icon: const Icon(Icons.arrow_upward_rounded, size: 16),
               ),
               IconButton(
                 tooltip: tr('Move down'),
-                onPressed: index == count - 1
+                onPressed: index == count - 1 || locked
                     ? null
                     : () => state.mutate((s) => s.routing.rules.insert(index + 1, s.routing.rules.removeAt(index))),
                 icon: const Icon(Icons.arrow_downward_rounded, size: 16),

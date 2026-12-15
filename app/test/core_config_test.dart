@@ -242,6 +242,9 @@ void main() {
       ('Persistent test base', builder.buildPersistentTestBase(const [43000, 43001], apiPort: 19998)),
       ('latency test', latency.config),
       ('Windows TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: ['C:/Apps/Telegram.exe'])),
+      for (final block in ['all', 'allexceptlan'])
+        ('Windows kill switch ($block)',
+            XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [], block: block)),
       ('Windows full TUN', XrayTun.config(socksPort: 40000, mtu: 1500, logLevel: 'warning', apps: const [])),
       (
         'Linux full TUN',

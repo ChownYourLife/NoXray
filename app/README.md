@@ -14,7 +14,7 @@ compiled from source and shipped inside the app. It never downloads another core
 | Platform | Works now | Next |
 |---|---|---|
 | macOS | System proxy, TUN mode, kill switch (through the helper), menu bar, open at login | — |
-| Windows | System proxy, manual mode, tray, open at login | TUN (wintun) and kill switch |
+| Windows | System proxy, manual mode, TUN mode (Wintun), kill switch in TUN mode, tray, open at login | Kill switch that outlives NoXray |
 | Linux | System proxy (GNOME, KDE), manual mode, tray, open at login | TUN and kill switch |
 | Android | VPN for every app (Xray runs inside `VpnService`), traffic counters | Delay tests, per-app VPN |
 | iOS | The whole interface | Xray inside a Network Extension (needs a paid Apple developer account) |
