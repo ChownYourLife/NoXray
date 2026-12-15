@@ -170,7 +170,7 @@
       <div class="dash-2col">
         <div class="nx-card">
           <div class="card-head">
-            <h3 class="nx-card-title" data-i18n="navRouting">Routing</h3>
+            <h2 class="nx-card-title" data-i18n="navRouting">Routing</h2>
           </div>
           <div class="seg" id="dashModeSeg">
             <button data-mode="rule" onclick="setRoutingMode('rule')" data-i18n="modeRule">Rules</button>
@@ -187,7 +187,7 @@
 
         <div class="nx-card">
           <div class="card-head">
-            <h3 class="nx-card-title" data-i18n="killSwitch">Kill switch</h3>
+            <h2 class="nx-card-title" data-i18n="killSwitch">Kill switch</h2>
             <label class="nx-switch">
               <input type="checkbox" id="dashKsSwitch" onchange="toggleDashKillSwitch()">
               <span class="nx-slider"></span>
@@ -248,7 +248,7 @@
       <div class="nx-card">
         <div class="card-head" style="margin-bottom:0">
           <div>
-            <h3 class="nx-card-title" data-i18n="leakTestTitle">Leak test</h3>
+            <h2 class="nx-card-title" data-i18n="leakTestTitle">Leak test</h2>
             <div class="sec-text" style="margin-top:4px" data-i18n="leakTestSub">Checks the proxy exit and Xray DNS. Client devices may use different resolvers.</div>
           </div>
           <button class="btn" id="leakBtn" onclick="runLeakTest()">
@@ -262,7 +262,7 @@
       <!-- Local proxy Card -->
       <div class="nx-card">
         <div class="card-head" style="margin-bottom:4px">
-          <h3 class="nx-card-title" data-i18n="localProxyTitle">Local proxy</h3>
+          <h2 class="nx-card-title" data-i18n="localProxyTitle">Local proxy</h2>
           <button class="btn sm" onclick="go('settings')" data-i18n="configure">Configure</button>
         </div>
         <div class="sec-text" id="localProxySummary">TPROXY :12345</div>
@@ -362,7 +362,7 @@
         <div id="routeFlow"></div>
       </div>
       <div class="route-toolbar">
-        <div><h3 class="nx-card-title" data-i18n="ruleTitle">Your rules</h3><span class="muted" id="ruleCountBadge"></span></div>
+        <div><h2 class="nx-card-title" data-i18n="ruleTitle">Your rules</h2><span class="muted" id="ruleCountBadge"></span></div>
         <input id="routeSearch" class="nx-input" type="search" data-i18n-ph="routeSearch" oninput="renderRuleList()" aria-label="Search routing rules">
         <button id="optionsButton" class="btn" onclick="toggleRouteOptions()" aria-controls="routeOptions" aria-expanded="false"></button>
       </div>
@@ -492,7 +492,7 @@
       </div>
       <div class="grid-2">
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeneral">General &amp; Protection</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeneral">General &amp; Protection</h2>
           <div class="form-stack">
             <label class="field"><span data-i18n="language">Language</span>
               <select id="sLanguage">
@@ -507,7 +507,7 @@
         </div>
 
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setDNS">DNS</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setDNS">DNS</h2>
           <div class="form-stack">
             <label class="field"><span data-i18n="remoteDNS">Remote DNS</span><input type="text" id="sRemoteDNS" placeholder="https://1.1.1.1/dns-query"></label>
             <label class="field"><span data-i18n="directDNS">Bootstrap DNS (blank uses Cloudflare DoH)</span><input type="text" id="sDirectDNS" placeholder="https://1.1.1.1/dns-query"></label>
@@ -525,7 +525,7 @@
         </div>
 
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setInbounds">Local Proxy &amp; Logs</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setInbounds">Local Proxy &amp; Logs</h2>
           <div class="form-stack">
             <div class="setting-row"><div class="setting-info"><strong data-i18n="mixedEnabled">Enable SOCKS5/HTTP Mixed Proxy</strong></div><label class="nx-switch"><input type="checkbox" id="sMixedEnabled"><span class="nx-slider"></span></label></div>
             <div class="row-2">
@@ -554,7 +554,7 @@
         </div>
 
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setCircumvention">Fragment &amp; Mux</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setCircumvention">Fragment &amp; Mux</h2>
           <div class="form-stack">
             <div class="setting-row"><div class="setting-info"><strong data-i18n="fragmentEnabled">TLS ClientHello Fragment</strong></div><label class="nx-switch"><input type="checkbox" id="sFragEnabled"><span class="nx-slider"></span></label></div>
             <div class="row-3">
@@ -578,7 +578,7 @@
         </div>
 
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeoTest">Geo Files &amp; Latency Test</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeoTest">Geo Files &amp; Latency Test</h2>
           <div class="form-stack">
             <label class="field"><span data-i18n="geoSource">Geo Source</span>
               <select id="sGeoSource" onchange="toggleCustomGeoFields()">
@@ -606,7 +606,7 @@
         </div>
 
         <div class="nx-card">
-          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setAdvanced">Config Template &amp; Backup</h3>
+          <h2 class="nx-card-title" style="margin-bottom:10px" data-i18n="setAdvanced">Config Template &amp; Backup</h2>
           <div class="form-stack">
             <label class="field"><span data-i18n="configTemplate">Config Template JSON (optional merge)</span>
               <textarea id="sConfigTemplate" rows="5" placeholder='{"routing":{"rules":[]}}'></textarea>

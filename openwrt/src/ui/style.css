@@ -845,7 +845,7 @@ body::before {
 }
 .route-toolbar {margin:24px 2px 12px;gap:12px;flex-wrap:wrap;}
 .route-toolbar>div {margin-inline-end:auto;}
-.route-toolbar h3 {font-size:17px;}
+.route-toolbar h2 {font-size:17px;}
 #routeSearch {width:min(35%,310px);}
 #optionsButton[aria-expanded=true] {border-color:var(--blue-text);color:var(--blue-text)}
 .off-link {text-decoration:underline;}
@@ -956,7 +956,7 @@ body::before {
   #routeOptions .setting-info {flex:1;min-width:130px;}
 }
 @media (max-width:740px) {
-  .bottom-nav button {padding:0 2px;min-width:0;font-size:10px;overflow:hidden;}
+  .bottom-nav button {padding:0;min-width:0;font-size:11px;overflow:hidden;}
   .bottom-nav button span {max-width:100%;overflow:hidden;text-overflow:ellipsis;}
   .route-map {padding:12px;}
   #routeFlow,.flow-types {gap:6px;}
@@ -993,11 +993,14 @@ body::before {
   #rDomainStrategy {max-width:44%;}
   .device-row {padding-inline:0;}
 }
+/* Six equal buttons are narrower than the longest Persian label here. */
+@media (max-width:349px) {
+  .bottom-nav button {flex:1 1 auto;min-width:44px;}
+}
 @media (max-width:740px) {
   #page-routing .page-header>div {flex:1;min-width:0;}
   #page-routing .page-header {flex-wrap:nowrap;}
   .rule-builder {height:calc(94dvh - 4px);}
-  .bottom-nav button {font-size:10px;}
   #routeOptions .setting-row {flex-wrap:wrap;}
   #routeOptions .setting-info {flex:1;min-width:125px;}
 }
