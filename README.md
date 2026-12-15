@@ -4,12 +4,14 @@
 
 # NoXray 🦊
 
+[فارسی](README.fa.md)
+
 Connect to your NoDelay servers in one tap.
 NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own tuned build of the Xray core.
 
 [![Latest release](https://img.shields.io/github/v/release/ChownYourLife/NoXray?color=1E6BFF)](https://github.com/ChownYourLife/NoXray/releases/latest)
 [![Telegram channel](https://img.shields.io/badge/Telegram-@NodelayVPN-26A5E4?logo=telegram&logoColor=white)](https://t.me/NodelayVPN)
-![Platforms](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux-supported-3B5BDB)
+![Platforms](https://img.shields.io/badge/macOS%20·%20Windows%20·%20Linux%20·%20Android-supported-3B5BDB)
 ![Languages](https://img.shields.io/badge/languages-English%20·%20Persian-F08C00)
 
 📣 News, updates and support are on our Telegram channel, [@NodelayVPN](https://t.me/NodelayVPN).
@@ -37,8 +39,8 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 
 - 🚀 NoDelay's custom tuned Xray core
 - 🛡️ Kill switch
-- 🌐 System proxy and TUN
-- 🎯 Per-app routing on macOS and Windows
+- 🌐 System proxy and TUN on desktop, VPN on Android
+- 🎯 Per-app routing on macOS, Windows and Android
 - 🔍 Built-in IP and DNS leak test with IP cleanliness score
 - <img src="docs/flag-of-iran.png" height="18" alt="Flag of Iran"> Smart Iran routing
 - 🚫 Built-in ad blocking
@@ -52,16 +54,16 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 |---|---|---|
 | 🍎 | macOS 12 or newer | ✅ System proxy, TUN mode, per-app routing, kill switch, menu bar and open at login |
 | 🪟 | Windows | ✅ System proxy, TUN mode and per-app routing (Wintun), kill switch in TUN mode, tray and open at login |
-| 🐧 | Linux (GNOME, KDE) | ✅ System proxy, tray and open at login · 🔜 TUN and kill switch |
-| 🤖 | Android | 🧪 Preview APK (interface only) · 🔜 VPN service |
+| 🐧 | Linux (GNOME, KDE) | ✅ System proxy, TUN mode, tray and open at login · 🔜 Kill switch |
+| 🤖 | Android 7 or newer | ✅ VPN for all apps or only the ones you pick, kill switch, Quick Settings tile and home screen widget |
 | 📱 | iOS | 🔜 Coming soon |
 
 ## 🚀 Get started
 
-1. ⬇️ Download the latest build for macOS, Windows or Linux from [Releases](https://github.com/ChownYourLife/NoXray/releases/latest). On Linux, unpack `NoXray-linux-x64.tar.gz` and run `./noxray` in the `NoXray` folder. It needs `libayatana-appindicator3-1` (`sudo apt install libayatana-appindicator3-1` on Debian and Ubuntu).
+1. ⬇️ Download the latest build for macOS, Windows, Linux or Android from [Releases](https://github.com/ChownYourLife/NoXray/releases/latest). On Linux, unpack `NoXray-linux-x64.tar.gz` and run `./noxray` in the `NoXray` folder. It needs `libayatana-appindicator3-1` (`sudo apt install libayatana-appindicator3-1` on Debian and Ubuntu). TUN mode also needs polkit (`pkexec`), and Linux asks for your password each time you connect with it. On Android, open `NoXray-android.apk` and allow installs from that source if your phone asks.
 2. 📋 Copy your NoDelay link or subscription.
 3. 🦊 Open NoXray and press *Import*, or ⇧⌘V (Ctrl+Shift+V on Windows and Linux).
-4. ⚡ Pick a server, or press *Use fastest*, and connect.
+4. ⚡ Pick a server, or press *Use fastest*, and connect. The first time on Android, accept the VPN request.
 
 If you don't have a subscription yet, our bot [@NodelayVpNBot](https://t.me/NodelayVpNBot) can set you up.
 
@@ -106,7 +108,7 @@ bash tool/bootstrap.sh        # once
 bash tool/build_macos.sh --install
 ```
 
-This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and installs the app in `/Applications`. Building for Windows or Linux, and how the core build works, is covered in [app/README.md](app/README.md).
+This compiles NoDelay's Xray core from source, puts it inside `NoXray.app` and installs the app in `/Applications`. Building for Windows, Linux or Android, and how the core build works, is covered in [app/README.md](app/README.md).
 
 ## 🔒 Privacy
 
