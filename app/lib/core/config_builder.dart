@@ -18,10 +18,13 @@ class ConfigBuildError extends NxError {
 /// config, routes it. The user's Xray binds its own connections to the physical interface so
 /// they don't loop back into the TUN, and answers the system's DNS queries itself.
 class TunContext {
-  const TunContext({required this.inboundPort, required this.bindInterface, required this.bootstrapDNS});
+  const TunContext({required this.inboundPort, required this.bindInterface, required this.bootstrapDNS, this.directPort});
 
   /// Local SOCKS port the TUN frontend forwards to.
   final int inboundPort;
+
+  /// Local HTTP port for NoXray's own requests that must go around the TUN, which captures the app too.
+  final int? directPort;
 
   /// Physical interface (e.g. "en0") Xray binds its connections to, so they bypass the TUN. Null on Windows,
   /// where the TUN side recognizes NoXray's Xray by its file and sends its connections out directly.
@@ -52,6 +55,7 @@ class XrayConfigBuilder {
   static const socksInboundTag = 'socks-in';
   static const httpInboundTag = 'http-in';
   static const tunInboundTag = 'tun-in';
+  static const directInboundTag = 'direct-in';
 
   /// The address the system resolver is pointed at in TUN mode (inside the TUN's 198.18.0.0/30).
   static const tunDNSAddress = '198.18.0.2';
@@ -127,7 +131,7 @@ class XrayConfigBuilder {
         }
       }
       if (tun != null) {
-        if (!_validPort(tun.inboundPort) || seenPorts.contains(tun.inboundPort)) {
+        if (!_validPort(tun.inboundPort) || seenPorts.contains(tun.inboundPort) || seenPorts.contains(tun.directPort)) {
           throw ConfigBuildError('The TUN forwarding port clashes with the local proxy ports.');
         }
         if (tun.bindInterface?.trim().isEmpty ?? false) {
@@ -980,6 +984,18 @@ class XrayConfigBuilder {
           'routeOnly': true,
         },
       });
+      if (tun.directPort case final port?) {
+        // Password: without one, any app could leave the TUN through here.
+        result.add({
+          'tag': directInboundTag,
+          'listen': '127.0.0.1',
+          'port': port,
+          'protocol': 'http',
+          'settings': {
+            'accounts': [{'user': 'noxray', 'pass': localProxyPassword}],
+          },
+        });
+      }
     }
     return result;
   }
@@ -1190,6 +1206,12 @@ class XrayConfigBuilder {
         'inboundTag': [tunInboundTag],
         'port': '53',
         'outboundTag': dnsTag
+      });
+    }
+    if (_tun?.directPort != null) {
+      add({
+        'inboundTag': [directInboundTag],
+        'outboundTag': directTag
       });
     }
     for (final (_, inTag, outTag) in activeMixed) {

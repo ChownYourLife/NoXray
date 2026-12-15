@@ -1,0 +1,143 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/xtls/xray-core/core"
+)
+
+// Each proxy accepts only the expected next hop. The origin is a local HTTP
+// server so this verifies the whole path without reaching any real server.
+func localHop(t *testing.T, id, next string, calls chan<- string) Node {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Host != next {
+			http.Error(w, "wrong hop", 403)
+			return
+		}
+		dest, err := net.DialTimeout("tcp", next, time.Second)
+		if err != nil {
+			http.Error(w, "unavailable", 502)
+			return
+		}
+		defer dest.Close()
+		src, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer src.Close()
+		calls <- id
+		fmt.Fprint(src, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		go func() { io.Copy(dest, rw); dest.Close() }()
+		io.Copy(src, dest)
+	}))
+	t.Cleanup(srv.Close)
+	host, p, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, _ := strconv.Atoi(p)
+	return Node{ID: id, Proto: "http", Address: host, Port: port, Transport: TransportSettings{Network: "tcp"}}
+}
+
+func TestFullChainLatency(t *testing.T) {
+	calls := make(chan string, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls <- "origin"; w.WriteHeader(204) }))
+	defer srv.Close()
+	exit := localHop(t, "exit", srv.Listener.Addr().String(), calls)
+	entry := localHop(t, "entry", net.JoinHostPort(exit.Address, strconv.Itoa(exit.Port)), calls)
+	st := defaultState()
+	st.Nodes = []Node{entry, exit}
+	st.Chains = []ProxyChain{{ID: "both", Hops: []string{"entry", "exit"}}}
+	st.Settings.Inbound.MixedEnabled = true
+	st.Settings.ConfigTemplate = "invalid"
+	st.Routing.Mode = "direct"
+	cfg, err := BuildChainTestConfig(st, "both")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(cfg, []byte("inbounds")) || !bytes.Contains(cfg, []byte(`"dialerProxy":"proxy-hop1"`)) {
+		t.Fatal("incorrect chain wiring")
+	}
+	input, _ := json.Marshal(probeRequest{Config: cfg, URL: srv.URL, Timeout: 3})
+	if ms := runProbe(bytes.NewReader(input)); ms <= 0 {
+		t.Fatalf("chain failed at %d hops", len(calls))
+	}
+	for _, want := range []string{"entry", "exit", "origin"} {
+		select {
+		case got := <-calls:
+			if got != want {
+				t.Fatalf("got %s want %s", got, want)
+			}
+		default:
+			t.Fatal("skipped", want)
+		}
+	}
+}
+
+func TestChainProbeGroups(t *testing.T) {
+	st := dnsTestState()
+	second := st.Nodes[0]
+	second.ID = "two"
+	st.Nodes = append(st.Nodes, second)
+	for _, strategy := range []string{"random", "roundRobin", "leastLoad", "leastPing"} {
+		st.Chains = []ProxyChain{{ID: "group", Strategy: strategy, Hops: []string{"test", "two"}}, {ID: "path", Hops: []string{"group", "two"}}}
+		for _, id := range []string{"group", "path"} {
+			cfg, err := BuildChainTestConfig(st, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(cfg, []byte("balancerTag")) || (id == "path" && !bytes.Contains(cfg, []byte("lo-proxy-hop1"))) {
+				t.Fatal("missing balancer route")
+			}
+			loaded, err := core.LoadConfig("json", bytes.NewReader(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			inst, err := core.New(loaded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inst.Close()
+		}
+	}
+	st.Chains[1].Hops = []string{"not-a-server", "two"}
+	if _, err := BuildChainTestConfig(st, "path"); err == nil {
+		t.Fatal("a missing hop must never reduce the path")
+	}
+}
+
+func TestChainProbeCancellation(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Update(func(st *State) error {
+		*st = dnsTestState()
+		st.Chains = []ProxyChain{{ID: "path", Hops: []string{"test"}, LatencyMs: 73}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine(store, dir, 12345, true)
+	defer e.Shutdown()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.TestChains(ctx, ""); err == nil || store.Snapshot().Chains[0].LatencyMs != 73 {
+		t.Fatal("cancelled result saved")
+	}
+	w := httptest.NewRecorder()
+	NewWebHandler(store, e).ServeHTTP(w, httptest.NewRequest("POST", "/api/chains/nonexistent/test", nil))
+	if w.Code != 400 {
+		t.Fatalf("missing chain gave %d", w.Code)
+	}
+}

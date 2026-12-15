@@ -722,7 +722,7 @@ class _TuningSection extends StatelessWidget {
           onCommit: (v) => state.mutate((x) => x.settings.subscriptionUserAgent = v.trim()),
         ),
       ),
-      if (isDesktop)
+      if (supportsLocalProxy)
         SettingSwitch(
           title: tr('Update new subscriptions through the proxy'),
           subtitle: tr('Where new subscriptions start. Each one has its own switch on the Subscriptions page.'),

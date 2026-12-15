@@ -235,7 +235,7 @@ void main() {
             .buildMain(first)
       ),
       ('Android VPN on Unix sockets', builder.buildMain(first, vpn: true, socketDir: Directory.systemTemp.path)),
-      ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
+      ('TUN', builder.buildMain(first, tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1'], directPort: 40001))),
       ('Auto balancer', builder.buildMain(const Target.auto())),
       ('Auto single node', XrayConfigBuilder(AppStore()..nodes = [nodes.first]).buildMain(const Target.auto())),
       ('Hot-swap API config', builder.buildMain(first, apiPort: 19999, proxyOutboundTag: 'proxy-g1')),
@@ -354,6 +354,49 @@ void main() {
         await proc.exitCode;
       }
       if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+    }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('in TUN mode the direct inbound skips the proxy and needs its password', () async {
+    final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    target.listen((request) => (request.response..write('direct')).close());
+    final ports = await Net.freePorts(5);
+    // Nothing listens on the proxy's port and the LAN isn't bypassed: only a direct request gets through.
+    final node = ProxyLink.parse('trojan://p@127.0.0.1:${ports[0]}?security=none#dead');
+    final store = AppStore()
+      ..nodes = [node]
+      ..routing.mode = RoutingMode.global
+      ..routing.bypassLAN = false
+      ..settings.inbound.socksPort = ports[1]
+      ..settings.inbound.httpPort = ports[2];
+    final config = XrayConfigBuilder(store).buildMain(Target.node(node.id),
+        tun: TunContext(
+            inboundPort: ports[3], bindInterface: null, bootstrapDNS: const ['1.1.1.1'], directPort: ports[4]));
+    final dir = Directory.systemTemp.createTempSync('noxray-direct-');
+    final file = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(config));
+    final xray = await Process.start(core.path, ['run', '-c', file.path],
+        environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+    unawaited(xray.stdout.drain<void>());
+    unawaited(xray.stderr.drain<void>());
+    final url = Uri.parse('http://127.0.0.1:${target.port}/');
+    const wait = Duration(seconds: 5);
+    final password = localProxyPassword;
+    try {
+      for (var i = 0; i < 50 && !await Net.isPortOpen(ports[4]); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      expect(utf8.decode((await httpGet(url, proxyPort: ports[4], timeout: wait)).body), 'direct');
+      final proxied = await httpGet(url, proxyPort: ports[2], timeout: wait).then((r) => r.ok, onError: (_) => false);
+      expect(proxied, isFalse);
+      localProxyPassword = 'wrong';
+      final open = await httpGet(url, proxyPort: ports[4], timeout: wait).then((r) => r.ok, onError: (_) => false);
+      expect(open, isFalse);
+    } finally {
+      localProxyPassword = password;
+      xray.kill();
+      await xray.exitCode;
+      await target.close(force: true);
+      dir.deleteSync(recursive: true);
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 

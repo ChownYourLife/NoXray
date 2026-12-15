@@ -87,8 +87,7 @@ class _SubscriptionCard extends StatelessWidget {
         ]),
         const SizedBox(height: 10),
         Text(details, style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
-        // The proxy only exists on desktop; phones fetch directly.
-        if (isDesktop)
+        if (supportsLocalProxy)
           SettingSwitch(
             title: tr('Update through the proxy'),
             subtitle: tr('Only while connected. Turn on if the link is blocked without a proxy.'),

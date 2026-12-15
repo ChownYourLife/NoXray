@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NoXray</title>
+<link id="favicon" rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <!-- Floating Liquid Glass Sidebar -->
+  <aside class="sidebar" id="sidebar">
+    <div class="side-head">
+      <svg class="fox-mark-sm" viewBox="0 0 101.53 100" aria-hidden="true">
+        <path class="fox-left" fill-rule="evenodd" d="M12.59,0 L13.95,36.9 L0,60.03 L26.7,71.6 L50.85,100 L51.19,71.43 L40.31,71.26 L45.92,28.74 L39.63,26.53 Z M23.47,46.43 L24.32,46.43 L41.32,53.4 L33.16,56.97 Z"/>
+        <path class="fox-frost" d="M18.54,11.22 L18.03,34.35 L34.87,26.87 Z"/>
+        <path class="fox-frost" d="M0.17,60.2 L27.04,71.77 L50.68,100 L51.02,71.43 L40.48,71.43 L40.31,69.56 L17.69,58.5 Z"/>
+        <path class="fox-right" fill-rule="evenodd" d="M88.94,0 L62.08,26.53 L59.86,27.21 L55.78,56.46 L65.48,56.46 L65.65,56.97 L53.4,96.94 L74.83,71.6 L101.53,60.03 L87.58,36.73 Z M78.06,46.43 L68.37,56.97 L60.21,53.4 L77.72,46.26 Z"/>
+        <path class="fox-frost" d="M83.16,11.22 L66.84,26.87 L83.5,34.35 Z"/>
+        <path class="fox-frost" d="M101.36,60.2 L83.84,58.5 L62.08,69.22 L61.4,70.58 L53.4,96.94 L74.83,71.6 Z"/>
+      </svg>
+      <div class="brand-text">
+        <div class="brand-name">NoXray</div>
+        <div class="brand-sub" data-i18n="byNoDelay">by NoDelay</div>
+      </div>
+      <button class="lang-pill" id="langToggle" onclick="toggleLang()" title="Switch language">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+        <span id="langLabel">فا</span>
+      </button>
+    </div>
+
+    <nav class="nav" id="sideNav">
+      <button class="nav-item active" data-sec="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        <span data-i18n="navDashboard">Dashboard</span>
+      </button>
+      <button class="nav-item" data-sec="servers">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>
+        <span data-i18n="navServers">Servers</span>
+        <span class="nav-count" id="navNodeCount">0</span>
+      </button>
+      <button class="nav-item" data-sec="subscriptions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m8 17 4 4 4-4"/></svg>
+        <span data-i18n="navSubscriptions">Subscriptions</span>
+        <span class="nav-count" id="navSubCount">0</span>
+      </button>
+      <button class="nav-item" data-sec="chains">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span data-i18n="navChains">Chains</span>
+        <span class="nav-count" id="navChainCount">0</span>
+      </button>
+      <button class="nav-item" data-sec="routing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="5" r="2"/><path d="M6 7v10"/><path d="M18 7a6 6 0 0 1-6 6H6"/></svg>
+        <span data-i18n="navRouting">Routing</span>
+      </button>
+      <button class="nav-item" data-sec="connections">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+        <span data-i18n="navConnections">Connections</span>
+      </button>
+      <button class="nav-item" data-sec="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+        <span data-i18n="navLogs">Logs</span>
+      </button>
+      <button class="nav-item" data-sec="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span data-i18n="navSettings">Settings</span>
+      </button>
+    </nav>
+
+    <div class="side-foot">
+      <a class="tg-pill" href="https://t.me/NodelayVPN" target="_blank" rel="noopener noreferrer">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="#26A5E4"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.12.02-1.96 1.25-5.54 3.69-.52.36-1 .53-1.42.52-.47-.01-1.37-.26-2.03-.48-.82-.27-1.47-.42-1.42-.88.03-.24.37-.49 1.02-.74 3.98-1.73 6.64-2.87 7.97-3.43 3.79-1.58 4.58-1.86 5.09-1.87.11 0 .37.03.53.17.14.12.18.28.2.45-.01.07-.01.14-.02.2z"/></svg>
+        <span data-i18n="telegramChannel">Telegram channel</span>
+      </a>
+
+      <div class="side-status-card">
+        <div class="side-status-main">
+          <div class="side-status-title">
+            <span class="dot" id="sideDot"></span>
+            <span id="sideStateText">Not connected</span>
+          </div>
+          <div class="side-status-sub" id="sideTargetText">No server selected</div>
+        </div>
+        <label class="nx-switch">
+          <input type="checkbox" id="sideConnSwitch" onchange="toggleConnect()">
+          <span class="nx-slider"></span>
+        </label>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="globalAlerts"></div>
+
+    <!-- 1. DASHBOARD -->
+    <section class="page active" id="page-dashboard">
+      <div class="page-header">
+        <h1 class="page-title" data-i18n="navDashboard">Dashboard</h1>
+        <div class="header-tools">
+          <label class="service-pill" title="Enable / disable NoXray service">
+            <span class="dot" id="dashSvcDot"></span>
+            <span id="dashSvcLabel" data-i18n="serviceOff">Service Off</span>
+            <span class="nx-switch">
+              <input type="checkbox" id="dashSvcSwitch" onchange="toggleConnect()">
+              <span class="nx-slider"></span>
+            </span>
+          </label>
+          <div class="glass-group">
+            <button onclick="openImportModal()">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              <span data-i18n="importBtn">Import</span>
+            </button>
+            <button id="dashTestAllBtn" onclick="testAll()">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <span data-i18n="testAll">Test all</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hero Card -->
+      <div class="nx-card hero-card">
+        <button class="fox-connect-btn idle" id="foxConnBtn" onclick="toggleConnect()" aria-label="Connect">
+          <svg class="fox-ring-svg" viewBox="0 0 148 148" id="foxRingSvg">
+            <circle cx="74" cy="74" r="69" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="5"/>
+          </svg>
+          <svg class="fox-hero-mark" viewBox="0 0 101.53 100" aria-hidden="true">
+            <path class="fox-left" fill-rule="evenodd" d="M12.59,0 L13.95,36.9 L0,60.03 L26.7,71.6 L50.85,100 L51.19,71.43 L40.31,71.26 L45.92,28.74 L39.63,26.53 Z M23.47,46.43 L24.32,46.43 L41.32,53.4 L33.16,56.97 Z"/>
+            <path class="fox-frost" d="M18.54,11.22 L18.03,34.35 L34.87,26.87 Z"/>
+            <path class="fox-frost" d="M0.17,60.2 L27.04,71.77 L50.68,100 L51.02,71.43 L40.48,71.43 L40.31,69.56 L17.69,58.5 Z"/>
+            <path class="fox-right" fill-rule="evenodd" d="M88.94,0 L62.08,26.53 L59.86,27.21 L55.78,56.46 L65.48,56.46 L65.65,56.97 L53.4,96.94 L74.83,71.6 L101.53,60.03 L87.58,36.73 Z M78.06,46.43 L68.37,56.97 L60.21,53.4 L77.72,46.26 Z"/>
+            <path class="fox-frost" d="M83.16,11.22 L66.84,26.87 L83.5,34.35 Z"/>
+            <path class="fox-frost" d="M101.36,60.2 L83.84,58.5 L62.08,69.22 L61.4,70.58 L53.4,96.94 L74.83,71.6 Z"/>
+          </svg>
+          <span class="fox-connect-label" id="foxBtnLabel" data-i18n="connect">Connect</span>
+        </button>
+
+        <div class="hero-mid">
+          <div class="hero-name" id="heroName">No server selected</div>
+          <div class="hero-meta">
+            <span class="dot" id="heroDot"></span>
+            <strong id="heroStateLabel">Not connected</strong>
+            <span id="heroProtoLabel"></span>
+          </div>
+          <div class="hero-subrow">
+            <span id="heroElapsed"></span>
+            <span class="lat-pill" id="heroLatPill" style="display:none"></span>
+            <button class="btn sm" id="heroTestBtn" onclick="testActive()">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+              <span data-i18n="testDelay">Test delay</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-right">
+          <div class="capture-label" data-i18n="captureLabel">Capture</div>
+          <div class="seg" id="captureSeg">
+            <button class="active" onclick="connectAuto()" data-i18n="autoFastest">Auto</button>
+            <button id="fastestBtn" onclick="useFastest()" data-i18n="useFastest">Use fastest</button>
+            <button onclick="go('servers')" data-i18n="pickServer">Pick server</button>
+          </div>
+          <div class="capture-desc" id="captureDesc" data-i18n="captureDesc">All LAN traffic goes through NoXray via OpenWrt nftables TPROXY.</div>
+        </div>
+      </div>
+
+      <div id="accountAlerts"></div>
+
+      <!-- Routing & Kill switch row -->
+      <div class="dash-2col">
+        <div class="nx-card">
+          <div class="card-head">
+            <h3 class="nx-card-title" data-i18n="navRouting">Routing</h3>
+          </div>
+          <div class="seg" id="dashModeSeg">
+            <button data-mode="rule" onclick="setRoutingMode('rule')" data-i18n="modeRule">Rules</button>
+            <button data-mode="global" onclick="setRoutingMode('global')" data-i18n="modeGlobal">Global</button>
+            <button data-mode="direct" onclick="setRoutingMode('direct')" data-i18n="modeDirect">Direct</button>
+          </div>
+          <div class="sec-text" id="dashModeDesc" style="margin-top:10px"></div>
+          <div class="tint-pills">
+            <button class="tint-pill orange" id="pillBypassIran" onclick="toggleQuickFlag('bypassIran')" data-i18n="bypassIran">Bypass Iran</button>
+            <button class="tint-pill orange" id="pillBypassLAN" onclick="toggleQuickFlag('bypassLAN')" data-i18n="bypassLAN">Bypass LAN</button>
+            <button class="tint-pill red" id="pillBlockAds" onclick="toggleQuickFlag('blockAds')" data-i18n="blockAds">Block ads</button>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <div class="card-head">
+            <h3 class="nx-card-title" data-i18n="killSwitch">Kill switch</h3>
+            <label class="nx-switch">
+              <input type="checkbox" id="dashKsSwitch" onchange="toggleDashKillSwitch()">
+              <span class="nx-slider"></span>
+            </label>
+          </div>
+          <div class="sec-text" data-i18n="killSwitchDesc">Blocks unproxied WAN traffic from the router and LAN. Explicit Xray direct routes still apply.</div>
+          <div class="muted" id="ksMetaText" style="margin-top:8px">OpenWrt nftables · table inet noxray</div>
+        </div>
+      </div>
+
+      <!-- Traffic Card -->
+      <div class="nx-card">
+        <div class="card-head">
+          <div>
+            <span class="nx-card-title" data-i18n="trafficTitle">Traffic</span>
+            <span class="traffic-legend">
+              <span class="legend-item"><span class="legend-sq blue"></span><span data-i18n="throughProxy">Through the proxy</span></span>
+              <span class="legend-item"><span class="legend-sq orange"></span><span data-i18n="directTraffic">Direct</span></span>
+            </span>
+          </div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-tile">
+            <div class="stat-label"><span class="legend-sq blue"></span><span data-i18n="upload">Upload</span></div>
+            <div class="stat-val" id="statUpload">0 B/s</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label"><span class="legend-sq blue"></span><span data-i18n="download">Download</span></div>
+            <div class="stat-val" id="statDownload">0 B/s</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label"><span class="legend-sq orange"></span><span data-i18n="directTraffic">Direct</span></div>
+            <div class="stat-val" id="statDirect">0 B/s</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label"><span data-i18n="session">Session</span></div>
+            <div class="stat-val" id="statSession">0 B</div>
+          </div>
+        </div>
+        <div id="trafficGraph" dir="ltr" hidden>
+          <svg viewBox="0 0 590 82" preserveAspectRatio="none" aria-hidden="true">
+            <path id="proxyTrace"/><path id="directTrace"/>
+          </svg>
+          <input type="range" min="0" max="59" value="59" id="trafficCursor">
+          <output id="trafficReadout" dir="auto" for="trafficCursor" aria-live="off"></output>
+        </div>
+        <div class="share-bar">
+          <div class="share-proxy" id="shareProxyBar" style="width:0%"></div>
+          <div class="share-direct" id="shareDirectBar" style="width:0%"></div>
+        </div>
+        <div class="share-labels">
+          <span id="shareProxyText">0% through the proxy</span>
+          <span id="shareDirectText">0% direct</span>
+        </div>
+      </div>
+
+      <!-- Leak test Card -->
+      <div class="nx-card">
+        <div class="card-head" style="margin-bottom:0">
+          <div>
+            <h3 class="nx-card-title" data-i18n="leakTestTitle">Leak test</h3>
+            <div class="sec-text" style="margin-top:4px" data-i18n="leakTestSub">Checks the proxy exit and Xray DNS. Client devices may use different resolvers.</div>
+          </div>
+          <button class="btn" id="leakBtn" onclick="runLeakTest()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span data-i18n="runTest">Run test</span>
+          </button>
+        </div>
+        <div id="leakResult"></div>
+      </div>
+
+      <!-- Local proxy Card -->
+      <div class="nx-card">
+        <div class="card-head" style="margin-bottom:4px">
+          <h3 class="nx-card-title" data-i18n="localProxyTitle">Local proxy</h3>
+          <button class="btn sm" onclick="go('settings')" data-i18n="configure">Configure</button>
+        </div>
+        <div class="sec-text" id="localProxySummary">TPROXY :12345</div>
+      </div>
+    </section>
+
+    <!-- 2. SERVERS -->
+    <section class="page" id="page-servers">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navServers">Servers</h1>
+          <div class="page-sub" data-i18n="serversSub">Pick a server, test real delay, or add your own</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" id="testAllBtn" onclick="testAll()" data-i18n="testDelays">Test all delays</button>
+          <button class="btn" onclick="openImportModal()" data-i18n="importBtn">Import</button>
+          <button class="btn primary" onclick="openNodeModal()" data-i18n="addServer">+ Add server</button>
+        </div>
+      </div>
+      <div class="nx-card ping-bar">
+        <div class="ping-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M1 12h6l3-9 4 18 3-9h6"/></svg></div>
+        <div class="ping-intro"><strong data-i18n="directPing">Direct TCP ping</strong>
+          <div class="sec-text" data-i18n="pingHint">Router to server, outside the proxy. Use Test delay to check the tunnel.</div>
+        </div>
+        <div class="ping-controls"><span id="pingSummary" role="status"></span>
+          <button type="button" id="pingAll" class="btn" onclick="pingAll()" disabled data-i18n="pingAll">Ping all</button>
+        </div>
+        <div id="pingProgress" hidden><div></div></div>
+      </div>
+      <div class="filter-chips" id="serverFilterChips"></div>
+      <div class="toolbar">
+        <input type="search" id="serverSearch" class="nx-input" placeholder="Search servers…" data-i18n-ph="searchServers" oninput="renderServers()">
+        <div class="seg seg-compact" id="serverGroupSeg">
+          <button class="active" data-group="sub" onclick="setServerGroupMode('sub')" data-i18n="groupBySub">By subscription</button>
+          <button data-group="flat" onclick="setServerGroupMode('flat')" data-i18n="groupFlat">Flat</button>
+        </div>
+        <select id="serverSort" class="nx-select" onchange="renderServers()">
+          <option value="manual" data-i18n="sortManual">Manual order</option>
+          <option value="ping" data-i18n="sortPing">Lowest direct ping</option>
+          <option value="latency" data-i18n="sortFastest">Fastest first</option>
+          <option value="name" data-i18n="sortName">Name A–Z</option>
+        </select>
+      </div>
+      <div class="server-groups" id="serversList"></div>
+    </section>
+
+    <!-- 3. SUBSCRIPTIONS -->
+    <section class="page" id="page-subscriptions">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navSubscriptions">Subscriptions</h1>
+          <div class="page-sub" data-i18n="subsSub">Keep your server list updated from subscription URLs</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" id="refreshAllSubsBtn" onclick="refreshAllSubs()" data-i18n="refreshAll">Refresh all</button>
+          <button class="btn primary" onclick="openSubModal()" data-i18n="addSub">+ Add subscription</button>
+        </div>
+      </div>
+      <div class="nx-card list-card" id="subsList"></div>
+    </section>
+
+    <!-- 4. CHAINS & GROUPS -->
+    <section class="page" id="page-chains">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navChains">Chains</h1>
+          <div class="page-sub" data-i18n="chainsSub">Multi-hop chains and automatic failover groups</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" id="testChainsBtn" onclick="testChains()" data-i18n="testAll">Test all</button>
+          <button class="btn" onclick="openChainModal('group')" data-i18n="newGroup">+ Failover group</button>
+          <button class="btn primary" onclick="openChainModal('chain')" data-i18n="newChain">+ Proxy chain</button>
+        </div>
+      </div>
+      <div class="nx-card list-card" id="chainsList"></div>
+    </section>
+
+    <!-- 5. ROUTING -->
+    <section class="page" id="page-routing">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navRouting">Routing</h1>
+          <div class="page-sub" data-i18n="routingSub">What goes through the proxy, what goes direct</div>
+        </div>
+        <button class="btn primary" onclick="openRuleModal()" data-i18n="addRule">+ Add rule</button>
+      </div>
+
+      <div class="nx-card route-map">
+        <div id="routeModes">
+          <div class="seg" id="routingModeSeg">
+            <button data-mode="rule" onclick="setRoutingMode('rule')" data-i18n="modeRule">Rules</button>
+            <button data-mode="global" onclick="setRoutingMode('global')" data-i18n="modeGlobal">Global</button>
+            <button data-mode="direct" onclick="setRoutingMode('direct')" data-i18n="modeDirect">Direct</button>
+          </div>
+          <span id="routeModeHint" class="sec-text"></span>
+        </div>
+        <div id="routeFlow"></div>
+      </div>
+      <div class="route-toolbar">
+        <div><h3 class="nx-card-title" data-i18n="ruleTitle">Your rules</h3><span class="muted" id="ruleCountBadge"></span></div>
+        <input id="routeSearch" class="nx-input" type="search" data-i18n-ph="routeSearch" oninput="renderRuleList()" aria-label="Search routing rules">
+        <button id="optionsButton" class="btn" onclick="toggleRouteOptions()" aria-controls="routeOptions" aria-expanded="false"></button>
+      </div>
+      <div id="routeOptions" class="nx-card" hidden>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong data-i18n="bypassLocalTitle">Bypass local network</strong>
+            <small data-i18n="bypassLocalSub">Your router, printers and other devices at home connect directly.</small>
+          </div>
+          <label class="nx-switch"><input type="checkbox" id="rBypassLAN" onchange="saveRoutingSettings()"><span class="nx-slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong data-i18n="bypassIran">Bypass Iran</strong>
+            <small data-i18n="bypassIranDesc">Iranian sites and addresses go direct (Rules mode).</small>
+          </div>
+          <label class="nx-switch"><input type="checkbox" id="rBypassIran" onchange="saveRoutingSettings()"><span class="nx-slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong data-i18n="blockAds">Block ads</strong>
+            <small data-i18n="blockAdsDesc">Uses geosite:category-ads-all from the geo files.</small>
+          </div>
+          <label class="nx-switch"><input type="checkbox" id="rBlockAds" onchange="saveRoutingSettings()"><span class="nx-slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong data-i18n="blockQUIC">Block QUIC</strong>
+            <small data-i18n="blockQUICDesc">Browsers fall back from HTTP/3 to TCP, which is often faster through a proxy.</small>
+          </div>
+          <label class="nx-switch"><input type="checkbox" id="rBlockQUIC" onchange="saveRoutingSettings()"><span class="nx-slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong data-i18n="domainStrategy">Domain strategy</strong>
+            <small data-i18n="domainStrategyDesc">With IPIfNonMatch, a domain that matches no domain rule is checked against the IP rules too.</small>
+          </div>
+          <select id="rDomainStrategy" class="nx-select" onchange="saveRoutingSettings()">
+            <option value="IPIfNonMatch">IPIfNonMatch</option>
+            <option value="IPOnDemand">IPOnDemand</option>
+            <option value="AsIs">AsIs</option>
+          </select>
+        </div>
+      </div>
+      <div class="nx-card list-card" id="rulesList"></div>
+      <details class="nx-card route-devices">
+        <summary><strong data-i18n="lanDevices">LAN devices</strong> <span class="badge" id="deviceCount"></span></summary>
+        <div class="card-head">
+          <span class="muted" data-i18n="lanDevicesSub"></span>
+          <button class="btn sm" onclick="loadDevices()" data-i18n="refresh">Refresh</button>
+        </div>
+        <div id="devicesList"></div>
+      </details>
+    </section>
+
+    <!-- 6. CONNECTIONS -->
+    <section class="page" id="page-connections">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navConnections">Connections</h1>
+          <div class="page-sub" data-i18n="connsSub">Live LAN connections and one-click rules</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" id="connPauseBtn" onclick="toggleConnPause()" data-i18n="pause">Pause</button>
+          <button class="btn danger" onclick="clearConnections()" data-i18n="clear">Clear</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="connSearch" class="nx-input" placeholder="Filter host, IP, or device…" data-i18n-ph="filterConns" oninput="renderConnections()">
+        <select id="connFilter" class="nx-select" onchange="renderConnections()">
+          <option value="all" data-i18n="all">All</option>
+          <option value="proxy" data-i18n="proxyTraffic">Proxy</option>
+          <option value="direct" data-i18n="directTraffic">Direct</option>
+          <option value="block" data-i18n="blocked">Blocked</option>
+        </select>
+      </div>
+      <div class="nx-card table-card">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th data-i18n="colTime">Time</th>
+              <th data-i18n="colDevice">Client</th>
+              <th data-i18n="colDest">Destination</th>
+              <th data-i18n="colRoute">Route</th>
+              <th data-i18n="colQuickRule">Quick Rule</th>
+            </tr>
+          </thead>
+          <tbody id="connsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 7. LOGS -->
+    <section class="page" id="page-logs">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navLogs">Logs</h1>
+          <div class="page-sub" data-i18n="logsSub">In-memory Xray &amp; OpenWrt daemon logs</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn" id="logPauseBtn" onclick="toggleLogPause()" data-i18n="pause">Pause</button>
+          <button class="btn" onclick="openInspect('xray')" data-i18n="viewConfig">Xray JSON</button>
+          <button class="btn" onclick="openInspect('nft')" data-i18n="viewNft">nftables</button>
+          <button class="btn danger" onclick="clearLogs()" data-i18n="clear">Clear</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input type="search" id="logSearch" class="nx-input" placeholder="Search logs…" data-i18n-ph="searchLogs" oninput="renderLogs()">
+        <select id="logLevelFilter" class="nx-select" onchange="renderLogs()">
+          <option value="all" data-i18n="allLevels">All levels</option>
+          <option value="error">Error</option>
+          <option value="warning">Warning</option>
+          <option value="info">Info</option>
+          <option value="debug">Debug</option>
+        </select>
+      </div>
+      <div class="nx-card log-card" id="logsBox"></div>
+    </section>
+
+    <!-- 8. SETTINGS -->
+    <section class="page" id="page-settings">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" data-i18n="navSettings">Settings</h1>
+          <div class="page-sub" data-i18n="settingsSub">DNS, Fragment, Mux, Local ports, Geo files, and Backup</div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeneral">General &amp; Protection</h3>
+          <div class="form-stack">
+            <label class="field"><span data-i18n="language">Language</span>
+              <select id="sLanguage">
+                <option value="en">English</option>
+                <option value="fa">فارسی (Persian RTL)</option>
+              </select>
+            </label>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="autoConnect">Auto-connect on router boot</strong></div><label class="nx-switch"><input type="checkbox" id="sAutoConnect"><span class="nx-slider"></span></label></div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="killSwitch">Kill switch</strong><small data-i18n="killSwitchSub">Protect the router and LAN during connection failures</small></div><label class="nx-switch"><input type="checkbox" id="sKsEnabled"><span class="nx-slider"></span></label></div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="ksLockdown">Keep blocking when disconnected except for Direct rules</strong></div><label class="nx-switch"><input type="checkbox" id="sKsLockdown"><span class="nx-slider"></span></label></div>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setDNS">DNS</h3>
+          <div class="form-stack">
+            <label class="field"><span data-i18n="remoteDNS">Remote DNS</span><input type="text" id="sRemoteDNS" placeholder="https://1.1.1.1/dns-query"></label>
+            <label class="field"><span data-i18n="directDNS">Bootstrap DNS (blank uses Cloudflare DoH)</span><input type="text" id="sDirectDNS" placeholder="https://1.1.1.1/dns-query"></label>
+            <div class="setting-info"><small data-i18n="bootstrapHelp">For an HTTPS hostname, add its exact name and IP address to Static Hosts below. This keeps certificate checks enabled without a DNS lookup.</small></div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="splitDNS">Split DNS</strong><small data-i18n="splitDNSDesc">Use the bootstrap resolver outside the proxy for direct domains.</small></div><label class="nx-switch"><input type="checkbox" id="sSplitDNS"><span class="nx-slider"></span></label></div>
+            <label class="field"><span data-i18n="queryStrategy">Query Strategy</span>
+              <select id="sQueryStrategy">
+                <option value="UseIPv4">UseIPv4</option>
+                <option value="UseIP">UseIP (IPv4 + IPv6)</option>
+                <option value="UseIPv6">UseIPv6</option>
+              </select>
+            </label>
+            <label class="field"><span data-i18n="staticHosts">Static Hosts (domain ip per line)</span><textarea id="sDnsHosts" rows="2" placeholder="example.com 1.2.3.4"></textarea></label>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setInbounds">Local Proxy &amp; Logs</h3>
+          <div class="form-stack">
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="mixedEnabled">Enable SOCKS5/HTTP Mixed Proxy</strong></div><label class="nx-switch"><input type="checkbox" id="sMixedEnabled"><span class="nx-slider"></span></label></div>
+            <div class="row-2">
+              <label class="field"><span data-i18n="mixedPort">Mixed Port</span><input type="number" id="sMixedPort" min="1" max="65535"></label>
+              <label class="field"><span data-i18n="logLevel">Xray Log Level</span>
+                <select id="sLogLevel">
+                  <option value="warning">warning</option>
+                  <option value="info">info</option>
+                  <option value="debug">debug</option>
+                  <option value="error">error</option>
+                  <option value="none">none</option>
+                </select>
+              </label>
+            </div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="allowLAN">Allow LAN clients on Mixed port</strong></div><label class="nx-switch"><input type="checkbox" id="sAllowLAN"><span class="nx-slider"></span></label></div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="sniffing">Sniffing (HTTP / TLS / QUIC)</strong></div><label class="nx-switch"><input type="checkbox" id="sSniffing"><span class="nx-slider"></span></label></div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="accessLog">Record live Connections</strong></div><label class="nx-switch"><input type="checkbox" id="sAccessLog"><span class="nx-slider"></span></label></div>
+            <div class="sub-box">
+              <div class="card-head">
+                <span data-i18n="extraMixedPorts">Pinned Mixed Ports</span>
+                <button class="btn sm" type="button" onclick="addExtraPortRow()">+</button>
+              </div>
+              <div id="extraPortsList"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setCircumvention">Fragment &amp; Mux</h3>
+          <div class="form-stack">
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="fragmentEnabled">TLS ClientHello Fragment</strong></div><label class="nx-switch"><input type="checkbox" id="sFragEnabled"><span class="nx-slider"></span></label></div>
+            <div class="row-3">
+              <label class="field"><span>Packets</span><input type="text" id="sFragPackets"></label>
+              <label class="field"><span>Lengths</span><input type="text" id="sFragLengths"></label>
+              <label class="field"><span>Delays (ms)</span><input type="text" id="sFragDelays"></label>
+            </div>
+            <div class="setting-row"><div class="setting-info"><strong data-i18n="muxEnabled">Multiplex (Mux / XUDP)</strong></div><label class="nx-switch"><input type="checkbox" id="sMuxEnabled"><span class="nx-slider"></span></label></div>
+            <div class="row-3">
+              <label class="field"><span>Concurrency</span><input type="number" id="sMuxConc"></label>
+              <label class="field"><span>XUDP</span><input type="number" id="sMuxXudp"></label>
+              <label class="field"><span>UDP 443</span>
+                <select id="sMuxUdp443">
+                  <option value="reject">reject</option>
+                  <option value="allow">allow</option>
+                  <option value="skip">skip</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setGeoTest">Geo Files &amp; Latency Test</h3>
+          <div class="form-stack">
+            <label class="field"><span data-i18n="geoSource">Geo Source</span>
+              <select id="sGeoSource" onchange="toggleCustomGeoFields()">
+                <option value="loyalsoldier">Loyalsoldier (global, enhanced)</option>
+                <option value="chocolate4u">Chocolate4U (Iran optimized)</option>
+                <option value="v2fly">v2fly (official)</option>
+                <option value="custom">Custom URLs</option>
+              </select>
+            </label>
+            <div id="customGeoFields" style="display:none">
+              <label class="field"><span>geoip.dat URL</span><input type="text" id="sGeoIPURL"></label>
+              <label class="field"><span>geosite.dat URL</span><input type="text" id="sGeoSiteURL"></label>
+            </div>
+            <div class="row-2">
+              <label class="field"><span data-i18n="geoUpdateDays">Auto-update (days, 0=off)</span><input type="number" id="sGeoDays" min="0"></label>
+              <div class="field"><span>&nbsp;</span><button class="btn" id="geoUpdateBtn" type="button" onclick="updateGeo()" data-i18n="updateGeoNow">Update geo files now</button></div>
+            </div>
+            <div class="muted" id="geoStatusText"></div>
+            <div class="row-2">
+              <label class="field"><span data-i18n="latencyURL">Latency Test URL</span><input type="text" id="sLatURL"></label>
+              <label class="field"><span data-i18n="latencyTimeout">Timeout (s)</span><input type="number" id="sLatTimeout" min="1" max="30"></label>
+            </div>
+            <label class="field"><span data-i18n="subUA">Default Subscription User-Agent</span><input type="text" id="sSubUA"></label>
+          </div>
+        </div>
+
+        <div class="nx-card">
+          <h3 class="nx-card-title" style="margin-bottom:10px" data-i18n="setAdvanced">Config Template &amp; Backup</h3>
+          <div class="form-stack">
+            <label class="field"><span data-i18n="configTemplate">Config Template JSON (optional merge)</span>
+              <textarea id="sConfigTemplate" rows="5" placeholder='{"routing":{"rules":[]}}'></textarea>
+            </label>
+            <div class="row-actions">
+              <button class="btn" type="button" id="pw2ImportBtn" onclick="importPassWall2()" data-i18n="importPW2">Import from PassWall2</button>
+              <a class="btn" href="/api/backup" download="noxray-openwrt-state.json" data-i18n="exportBackup">Export Backup</a>
+              <label class="btn" style="cursor:pointer"><span data-i18n="restoreBackup">Restore Backup</span><input type="file" accept=".json,application/json" style="display:none" onchange="restoreBackup(this)"></label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="save-bar">
+        <button class="btn primary" onclick="saveAllSettings()" data-i18n="saveSettings">Save &amp; Apply Settings</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" id="bottomNav">
+    <button data-sec="dashboard" class="active">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+      <span data-i18n="mobileHome">Home</span>
+    </button>
+    <button data-sec="servers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/></svg>
+      <span data-i18n="navServers">Servers</span>
+    </button>
+    <button data-sec="chains">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg>
+      <span data-i18n="navChains">Chains</span>
+    </button>
+    <button data-sec="routing">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10"/><path d="M18 7a6 6 0 0 1-6 6H6"/></svg>
+      <span data-i18n="navRouting">Routing</span>
+    </button>
+    <button data-sec="connections">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+      <span data-i18n="mobileLive">Live</span>
+    </button>
+    <button data-sec="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>
+      <span data-i18n="navSettings">More</span>
+    </button>
+  </nav>
+</div>
+
+<div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeModal()">
+  <div class="modal" id="modalBox"></div>
+</div>
+
+<script src="/i18n.js"></script>
+<script src="/routing.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

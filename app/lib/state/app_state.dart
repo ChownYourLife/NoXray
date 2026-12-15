@@ -156,6 +156,7 @@ class AppState extends ChangeNotifier {
 
   // TUN mode
   int? _tunPort;
+  int? _tunDirectPort;
   String? _tunBindInterface;
   List<String> _tunBootstrapDNS = [];
   String? _tunPreferredName;
@@ -829,8 +830,8 @@ class AppState extends ChangeNotifier {
       _tunBindInterface = null;
     }
     final wantApi = store.settings.hotSwap;
-    final ports = await Net.freePorts(wantApi ? 3 : 2);
-    final available = ports.where((port) => port != _tunPort).toList();
+    final ports = await Net.freePorts(wantApi ? 4 : 3);
+    final available = ports.where((port) => port != _tunPort && port != _tunDirectPort).toList();
     _metricsPort = available.firstOrNull;
     _apiPort = wantApi && available.length > 1 ? available[1] : null;
     _hotSwapGen = 0;
@@ -1079,6 +1080,7 @@ class AppState extends ChangeNotifier {
     _autoMemberIds = const [];
     autoActiveNodeId = null;
     if (!holdTun) _tunPort = null;
+    _tunDirectPort = null;
     _tunBindInterface = null;
     _tunNetworkFingerprint = null;
     if (killSwitchEngaged && !keepKillSwitch) {
@@ -1145,7 +1147,8 @@ class AppState extends ChangeNotifier {
     final port = _tunPort;
     final interface = _tunBindInterface;
     if (!_tunWanted || port == null || (interface == null && Platform.isMacOS)) return null;
-    return TunContext(inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS);
+    return TunContext(
+        inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS, directPort: _tunDirectPort);
   }
 
   /// The network's DNS servers for looking up server addresses in TUN mode.
@@ -1163,8 +1166,8 @@ class AppState extends ChangeNotifier {
     return '$interface|${customDNS ? '' : (await NetworkInfo.networkProvidedDNS()).join(',')}';
   }
 
-  /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local port
-  /// the frontend forwards to (kept while the frontend runs).
+  /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local ports: the
+  /// one the frontend forwards to (kept while the frontend runs) and the one that goes around the TUN.
   Future<void> _prepareTunEnvironment() async {
     if (!Platform.isMacOS) {
       // shortcut: Windows and Linux don't read the network's own DNS servers, so public ones look up the
@@ -1178,10 +1181,11 @@ class AppState extends ChangeNotifier {
     }
     final used = store.settings.inbound.listeningPorts.toSet();
     final port = _tunPort;
+    final free = (await Net.freePorts(used.length + 3)).where((p) => p != port && !used.contains(p)).toList();
+    if (free.length < 2) throw NxError(tr('No free local port for TUN mode.'));
+    _tunDirectPort = free[1];
     if (port != null && !used.contains(port) && !await Net.isPortOpen(port)) return;
-    final free = (await Net.freePorts(used.length + 3)).where((p) => !used.contains(p)).firstOrNull;
-    if (free == null) throw NxError(tr('No free local port for TUN mode.'));
-    _tunPort = free;
+    _tunPort = free[0];
   }
 
   Future<void> _prepareMacTunNetwork() async {
@@ -2073,9 +2077,12 @@ class AppState extends ChangeNotifier {
     refreshing.add(id);
     notifyListeners();
     final userAgent = sub.userAgent.trim().isEmpty ? store.settings.subscriptionUserAgent : sub.userAgent;
-    final proxyPort = isConnected && isDesktop && sub.updateViaProxy
-        ? store.settings.inbound.httpPort
-        : null;
+    // TUN captures NoXray's own requests too, so there a direct update needs the inbound that goes around it.
+    final proxyPort = !isConnected
+        ? null
+        : sub.updateViaProxy && supportsLocalProxy
+            ? store.settings.inbound.httpPort
+            : (tunRunning ? _tunDirectPort : null);
     try {
       final response = await SubscriptionFetcher.fetch(url, userAgent: userAgent, proxyPort: proxyPort);
       final decoded = SubscriptionDecoder.decode(response.body);
@@ -2260,7 +2267,7 @@ class AppState extends ChangeNotifier {
       // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
       leakReport = await LeakReport.run(
         // Per-app TUN captures only the picked apps, not NoXray: then it takes the HTTP inbound too.
-        proxyPort: isConnected && (!tunRunning || perApps.isNotEmpty) && (isDesktop || Platform.isAndroid) ? store.settings.inbound.httpPort : null,
+        proxyPort: isConnected && (!tunRunning || perApps.isNotEmpty) && supportsLocalProxy ? store.settings.inbound.httpPort : null,
         viaNoXray: isConnected,
       );
     } on Object catch (e) {
