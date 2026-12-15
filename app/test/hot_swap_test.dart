@@ -15,7 +15,7 @@ void main() {
 
   test('XrayApi hot-swaps outbounds and rules on a running core without restarting', () async {
     Paths.base = Directory.systemTemp.createTempSync('noxray-hotswap').path;
-    final ports = await Net.freePorts(2);
+    final ports = await Net.freePorts(3);
     final apiPort = ports[0];
     final socksPort = ports[1];
     final nodeA = ProxyLink.parse('trojan://pw@127.0.0.1:443#A');
@@ -23,7 +23,7 @@ void main() {
     final store = AppStore()
       ..nodes = [nodeA, nodeB]
       ..settings.inbound.socksPort = socksPort
-      ..settings.inbound.httpPort = socksPort + 1
+      ..settings.inbound.httpPort = ports[2]
       ..routing.bypassIran = false
       ..routing.bypassLAN = false;
 

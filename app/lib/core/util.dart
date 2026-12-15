@@ -68,6 +68,7 @@ extension NxStrings on String {
 /// Android's VPN shares loopback with every app on the phone, so there Xray's HTTP inbound needs this
 /// password (user "noxray"); otherwise apps left out of the per-app VPN could use it anyway.
 /// AppState replaces it with one saved on disk, so a VPN that outlives the app keeps working with it.
+/// On desktop only the TUN's direct inbound (TunContext.directPort) asks for it.
 String localProxyPassword = newId();
 
 /// A random UUID in the upper-case form Swift's UUID uses (state.json stays compatible).

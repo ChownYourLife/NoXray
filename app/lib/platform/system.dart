@@ -12,6 +12,9 @@ import '../core/util.dart' show localProxyPassword;
 bool get isDesktop => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
 bool get isMobile => Platform.isAndroid || Platform.isIOS;
 
+/// Where [httpGet] can go through NoXray's own HTTP inbound.
+bool get supportsLocalProxy => isDesktop || Platform.isAndroid;
+
 /// Where NoXray keeps its files.
 class Paths {
   static late String base;
@@ -201,7 +204,7 @@ Future<HttpResult> httpGet(
     ..userAgent = 'NoXray'
     ..findProxy = (_) => proxyPort == null
         ? 'DIRECT'
-        : 'PROXY ${Platform.isAndroid ? 'noxray:$localProxyPassword@' : ''}127.0.0.1:$proxyPort';
+        : 'PROXY noxray:$localProxyPassword@127.0.0.1:$proxyPort'; // inbounds without a password ignore it
   try {
     final request = await client.getUrl(url).timeout(timeout);
     headers.forEach(request.headers.set);
