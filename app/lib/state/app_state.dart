@@ -255,7 +255,11 @@ class AppState extends ChangeNotifier {
 
   bool get supportsSystemProxy => isDesktop;
   bool get supportsTun => isDesktop;
-  bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid;
+  bool get supportsKillSwitch => Platform.isMacOS || Platform.isAndroid || Platform.isWindows;
+
+  /// Windows has it only as part of TUN mode: without TUN it protects nothing, so it shows as off.
+  bool get killSwitchOn =>
+      store.settings.killSwitch.enabled && (!Platform.isWindows || _tunWanted || killSwitchEngaged);
   bool get usesVpn => isMobile;
 
   /// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
@@ -474,7 +478,7 @@ class AppState extends ChangeNotifier {
       }
       _markProxy(false);
     }
-    if (Platform.isMacOS && helperState.isUsable && await KillSwitch.isActive()) {
+    if (Platform.isMacOS && (helperState.isUsable || helperState.status == HelperStatus.outdated) && await KillSwitch.isActive()) {
       final ks = store.settings.killSwitch;
       if (ks.enabled && ks.keepOnDisconnect) {
         killSwitchEngaged = true;
@@ -617,6 +621,8 @@ class AppState extends ChangeNotifier {
       'startOnBoot': s.startOnBoot,
       'allowAutomation': s.allowAutomation,
       'autoReconnect': s.autoReconnect,
+      'killSwitch': s.killSwitch.enabled,
+      'keepOnDisconnect': s.killSwitch.keepOnDisconnect,
     }).catchError((Object _) {}));
   }
 
@@ -730,6 +736,7 @@ class AppState extends ChangeNotifier {
     _set(ConnStatus.connecting);
     _restartAttempts = 0;
     _tunRestartAttempts = 0;
+    final wasBlocking = killSwitchEngaged;
     try {
       if (usesVpn) {
         await _startVpn(target);
@@ -754,7 +761,8 @@ class AppState extends ChangeNotifier {
       failedStage = connectStage ?? ConnectStage.startingCore;
       connectStage = null;
       logs.add('Connect failed: $message', LogLevel.error);
-      await _teardown(keepKillSwitch: false);
+      // A failed reconnect isn't a reconnect: lockdown, or the block after a crash, stays.
+      await _teardown(keepKillSwitch: wasBlocking && store.settings.killSwitch.enabled);
       _set(ConnStatus.failed, failure: message);
       show(message, error: true);
     }
@@ -960,12 +968,13 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    // On Windows the TUN carries it: see _startTunIfNeeded and _stopTun.
     final ks = store.settings.killSwitch;
-    if (supportsKillSwitch && ks.enabled) {
+    if (Platform.isMacOS && ks.enabled) {
       await KillSwitch.enable(allowLAN: ks.allowLAN, allowDNS: ks.allowDNS, tunInterface: tunMode ? tunInterface : null);
       if (!killSwitchEngaged) logs.add('Kill switch engaged.');
       killSwitchEngaged = true;
-    } else if (killSwitchEngaged) {
+    } else if (Platform.isMacOS && killSwitchEngaged) {
       try {
         await KillSwitch.disable();
       } on Object {
@@ -1057,7 +1066,9 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (systemProxyApplied) await _clearProxyQuietly();
-    await _stopTun();
+    // Windows blocks by leaving the TUN up with no core behind it.
+    final holdTun = Platform.isWindows && keepKillSwitch && killSwitchEngaged;
+    if (!holdTun) await _stopTun();
     await _stopCore();
     _dnsCache.clear();
     _runningConfigText = null;
@@ -1067,7 +1078,7 @@ class AppState extends ChangeNotifier {
     _runningTarget = null;
     _autoMemberIds = const [];
     autoActiveNodeId = null;
-    _tunPort = null;
+    if (!holdTun) _tunPort = null;
     _tunBindInterface = null;
     _tunNetworkFingerprint = null;
     if (killSwitchEngaged && !keepKillSwitch) {
@@ -1095,8 +1106,8 @@ class AppState extends ChangeNotifier {
     if (killSwitchEngaged) {
       _set(ConnStatus.failed,
           failure: tr('Xray stopped. The kill switch is blocking traffic until you reconnect or turn it off.'));
-      // Nothing can pass a dead core anyway; give the system its DNS back.
-      _stopTun();
+      // Nothing can pass a dead core anyway; give the system its DNS back. (On Windows the TUN is the block.)
+      if (!Platform.isWindows) _stopTun();
     } else {
       _teardown(keepKillSwitch: false).then((_) => _set(ConnStatus.failed, failure: tr('Xray stopped unexpectedly.')));
     }
@@ -1118,7 +1129,7 @@ class AppState extends ChangeNotifier {
     } on Object catch (e) {
       logs.add('Reconnect failed: ${_message(e)}', LogLevel.error);
       if (killSwitchEngaged) {
-        await _stopTun();
+        if (!Platform.isWindows) await _stopTun();
         _set(ConnStatus.failed, failure: tr('Reconnect failed. The kill switch is blocking traffic.'));
       } else {
         await _teardown(keepKillSwitch: false);
@@ -1210,7 +1221,10 @@ class AppState extends ChangeNotifier {
     final tun = store.settings.tun;
     final level = store.settings.inbound.logLevel;
     final apps = perApps;
-    final signature = '$name|$port|${tun.mtu}|$level|${apps.join('\n')}';
+    final ks = store.settings.killSwitch;
+    final blockAll = Platform.isWindows && ks.enabled;
+    final block = !blockAll ? 'dns' : (ks.allowLAN ? 'allexceptlan' : 'all');
+    final signature = '$name|$port|${tun.mtu}|$level|$block|${apps.join('\n')}';
     if (tunRunning && signature == _tunSignature && await _tunAlive()) return;
     await ensureTunReady();
     logs.add('Starting TUN mode on $name…');
@@ -1218,17 +1232,22 @@ class AppState extends ChangeNotifier {
       if (!Platform.isMacOS) {
         final xray = CoreManager.locate();
         if (xray == null) throw NxError(missingCoreMessage);
-        await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps);
+        await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps, block: block);
       } else {
         await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level, apps: apps);
       }
     } on Object catch (e) {
       tunRunning = false;
       _tunSignature = null;
+      if (Platform.isWindows) killSwitchEngaged = false;
       throw NxError(tr('TUN mode couldn\'t start: {0}', [_message(e)]));
     }
     tunRunning = true;
     _tunSignature = signature;
+    if (Platform.isWindows) {
+      if (blockAll != killSwitchEngaged) logs.add(blockAll ? 'Kill switch engaged.' : 'Kill switch released.');
+      killSwitchEngaged = blockAll;
+    }
     _lastServices = await _proxy?.networkSignature() ?? '';
     _startTunMonitor();
     logs.add(apps.isEmpty
@@ -1249,6 +1268,10 @@ class AppState extends ChangeNotifier {
     _tunSignature = null;
     tunInterface = null;
     _tunPreferredName = null;
+    if (Platform.isWindows && killSwitchEngaged) {
+      killSwitchEngaged = false;
+      logs.add('Kill switch released.');
+    }
     if (!needed) return;
     try {
       await (Platform.isMacOS ? TunFrontend.stop() : XrayTun.stop());
@@ -1282,8 +1305,13 @@ class AppState extends ChangeNotifier {
     for (final line in _tunLogTail(6)) {
       logs.add('[tun] $line', LogLevel.error);
     }
+    // Windows drops the firewall rules with the process that made them: say so instead of claiming to block.
+    final unblocked = Platform.isWindows && killSwitchEngaged;
+    if (unblocked) killSwitchEngaged = false;
+    final unblockedMessage = tr('TUN mode stopped, so the kill switch no longer blocks traffic. Reconnect to be protected again.');
     if (!isConnected) {
       if (Platform.isMacOS && TunFrontend.dnsTakenOver) await _stopTun();
+      if (unblocked && !isTransitioning) _set(ConnStatus.failed, failure: unblockedMessage);
       return;
     }
     if (store.settings.autoReconnect && _tunRestartAttempts < 3) {
@@ -1302,7 +1330,7 @@ class AppState extends ChangeNotifier {
           failure: tr('TUN mode stopped. The kill switch is blocking traffic until you reconnect or turn it off.'));
     } else {
       await _teardown(keepKillSwitch: false);
-      _set(ConnStatus.failed, failure: tr('TUN mode stopped unexpectedly.'));
+      _set(ConnStatus.failed, failure: unblocked ? unblockedMessage : tr('TUN mode stopped unexpectedly.'));
     }
   }
 
@@ -1468,7 +1496,7 @@ class AppState extends ChangeNotifier {
       failedStage = connectStage ?? ConnectStage.startingCore;
       connectStage = null;
       logs.add('Restart failed: $message', LogLevel.error);
-      await _teardown(keepKillSwitch: usesVpn ? store.settings.killSwitch.enabled : killSwitchEngaged);
+      await _teardown(keepKillSwitch: store.settings.killSwitch.enabled);
       _set(ConnStatus.failed, failure: message);
       show(message, error: true);
     }
@@ -2351,20 +2379,22 @@ class AppState extends ChangeNotifier {
           ? tr('On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.')
           : tr("The kill switch isn't available on this platform yet."), error: true);
       return;
+    } else if (enabled && Platform.isWindows && !_tunWanted) {
+      show(tr('On Windows the kill switch works in TUN mode. Switch to TUN mode first.'), error: true);
+      return;
     }
     mutate((s) => s.settings.killSwitch.enabled = enabled, aspects: {AppAspect.settings, AppAspect.status});
-    if (!isOn && !enabled && killSwitchEngaged && usesVpn) {
+    if (!isOn && !enabled && killSwitchEngaged) {
+      // After a crash the system proxy still points at the dead core: give everything back, not just pf.
       await _teardown(keepKillSwitch: false);
-    } else if (!isOn && !enabled && killSwitchEngaged) {
-      try {
-        await KillSwitch.disable();
-      } on Object {
-        // ignore
-      }
-      killSwitchEngaged = false;
-      logs.add('Kill switch released.');
-      _notify({AppAspect.status});
+      if (status == ConnStatus.failed && !killSwitchEngaged) _set(ConnStatus.disconnected);
     }
+  }
+
+  /// Lockdown is what keeps a disconnected kill switch blocking, so turning it off then releases it.
+  Future<void> setKeepOnDisconnect(bool keep) async {
+    mutate((s) => s.settings.killSwitch.keepOnDisconnect = keep, aspects: {AppAspect.settings, AppAspect.status});
+    if (!keep && status == ConnStatus.disconnected && killSwitchEngaged) await _teardown(keepKillSwitch: false);
   }
 
   /// System proxy, TUN or manual. Choosing TUN installs what it needs first (admin prompt).

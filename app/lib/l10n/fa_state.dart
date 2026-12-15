@@ -72,6 +72,10 @@ const faState = <String, String>{
   '“{0}” is no longer in {1}. Switched to {2}.': '«{0}» دیگر در {1} نیست. به {2} تغییر کرد.',
   'On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.':
       'در گوشی‌ها از تنظیم سیستمی «VPN همیشه روشن» همراه با «مسدود کردن اتصال‌های بدون VPN» استفاده کنید.',
+  'TUN mode stopped, so the kill switch no longer blocks traffic. Reconnect to be protected again.':
+      'حالت TUN متوقف شد، بنابراین کیل‌سوییچ دیگر ترافیک را مسدود نمی‌کند. برای محافظت دوباره، وصل شوید.',
+  'On Windows the kill switch works in TUN mode. Switch to TUN mode first.':
+      'در ویندوز کیل‌سوییچ در حالت TUN کار می‌کند. اول به حالت TUN بروید.',
   "The kill switch isn't available on this platform yet.":
       'کیل‌سوییچ هنوز در این پلتفرم در دسترس نیست.',
   "TUN mode isn't available on this platform yet.": 'حالت TUN هنوز در این پلتفرم در دسترس نیست.',

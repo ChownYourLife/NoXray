@@ -87,7 +87,9 @@ class NoXrayVpnService : VpnService() {
                 pendingRetry = worker.schedule({ connect(start, retry + 1) }, delay, TimeUnit.SECONDS)
                 return
             }
-            if (start.optBoolean("killSwitch") && tun != null) {
+            // The current setting: it may have changed since this start request was saved (tile, always-on, restarts).
+            val killSwitch = Controls.prefs(this).getBoolean(Controls.KILL_SWITCH, start.optBoolean("killSwitch"))
+            if (killSwitch && tun != null) {
                 emit("blocking", e.message)
             } else {
                 release()

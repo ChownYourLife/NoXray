@@ -94,7 +94,7 @@ class _StatusStrip extends StatelessWidget {
     ].join(' · ');
     final (guard, guardColor) = state.killSwitchEngaged
         ? (tr('Kill switch blocking'), NX.alert)
-        : state.store.settings.killSwitch.enabled
+        : state.killSwitchOn
             ? (tr('Kill switch on'), NX.blueText)
             : (tr('Kill switch off'), NX.secondaryText);
     return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [

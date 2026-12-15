@@ -22,6 +22,18 @@ import 'system_proxy.dart' show WindowsProcesses;
 class XrayTun {
   static String get interfaceName => Platform.isLinux ? 'noxray0' : 'NoXray';
   static const _gateway = '198.18.0.1/30';
+  /// Android's VPN uses the same: a source address for IPv6 sent into the TUN.
+  static const _gateway6 = 'fd00:198:18::1/126';
+
+  /// Xray skips IPv6 on Windows when it's turned off there; on Linux a disabled IPv6 would fail the start.
+  static bool _ipv6(bool windows) {
+    if (windows) return true;
+    try {
+      return File('/proc/sys/net/ipv6/conf/default/disable_ipv6').readAsStringSync().trim() == '0';
+    } on FileSystemException {
+      return false;
+    }
+  }
 
   /// What the system resolver is pointed at; NoXray's Xray answers it (the gateway's neighbour).
   static const dnsAddress = XrayConfigBuilder.tunDNSAddress;
@@ -39,12 +51,15 @@ class XrayTun {
   static bool wintunPresent(String xray) => File(p.join(p.dirname(xray), 'wintun.dll')).existsSync();
 
   /// [apps] empty: full TUN, every app goes to NoXray. Otherwise only those apps do.
+  /// [block] (Windows): what may not leave outside the TUN, 'dns' unless the kill switch is on (then 'all' or
+  /// 'allexceptlan'). Xray always lets its own exe out, so NoXray's other Xray, run from the same file, passes too.
   static Json config({
     required int socksPort,
     required int mtu,
     required String logLevel,
     required List<String> apps,
     bool windows = true,
+    String block = 'dns',
   }) =>
       {
         'log': {'loglevel': logLevel, 'access': 'none'},
@@ -55,13 +70,14 @@ class XrayTun {
             'settings': {
               'name': windows ? 'NoXray' : 'noxray0',
               'mtu': mtu,
-              'gateway': [_gateway],
-              'autoSystemRoutingTable': ['0.0.0.0/0'],
+              // IPv6 too, or apps with their own DoH or IPv6 literals go around the TUN (as on macOS).
+              'gateway': [_gateway, if (_ipv6(windows)) _gateway6],
+              'autoSystemRoutingTable': ['0.0.0.0/0', if (_ipv6(windows)) '::/0'],
               'autoOutboundsInterface': 'auto',
               if (windows) ...{
                 'dns': [dnsAddress],
                 // Windows also asks the other interfaces' DNS servers; this keeps every query in the TUN.
-                'autoSystemWfpBlockLeak': ['dns'],
+                'autoSystemWfpBlockLeak': [block],
               },
             },
             'sniffing': {
@@ -198,13 +214,18 @@ rm -f $files
   /// Writes the config and the watchdog, then starts them elevated and waits for the adapter.
   /// Each way it can fail has its own message: no rights, no pkexec, no adapter (with Xray's log).
   static Future<void> start(
-      {required String xray, required int socksPort, required int mtu, required String logLevel, required List<String> apps}) async {
+      {required String xray,
+      required int socksPort,
+      required int mtu,
+      required String logLevel,
+      required List<String> apps,
+      String block = 'dns'}) async {
     await stop();
     final exe = CoreManager.runnable(xray);
     await Paths.writePrivate(
         _config,
         jsonEncode(config(
-            socksPort: socksPort, mtu: mtu, logLevel: logLevel, apps: apps, windows: Platform.isWindows)));
+            socksPort: socksPort, mtu: mtu, logLevel: logLevel, apps: apps, windows: Platform.isWindows, block: block)));
     int? launcherExit;
     if (Platform.isWindows) {
       // BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page, garbling non-ASCII paths.

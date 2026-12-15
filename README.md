@@ -51,7 +51,7 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 | | Platform | Status |
 |---|---|---|
 | 🍎 | macOS 12 or newer | ✅ System proxy, TUN mode, per-app routing, kill switch, menu bar and open at login |
-| 🪟 | Windows | ✅ System proxy, per-app routing (Wintun), tray and open at login · 🔜 Full TUN and kill switch |
+| 🪟 | Windows | ✅ System proxy, TUN mode and per-app routing (Wintun), kill switch in TUN mode, tray and open at login |
 | 🐧 | Linux (GNOME, KDE) | ✅ System proxy, tray and open at login · 🔜 TUN and kill switch |
 | 🤖 | Android | 🧪 Preview APK (interface only) · 🔜 VPN service |
 | 📱 | iOS | 🔜 Coming soon |

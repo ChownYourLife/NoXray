@@ -362,7 +362,7 @@ class DesktopIntegration with TrayListener, WindowListener {
           ]),
         ),
       if (s.supportsKillSwitch)
-        MenuItem.checkbox(key: 'killswitch', label: tr('Kill switch'), checked: s.store.settings.killSwitch.enabled),
+        MenuItem.checkbox(key: 'killswitch', label: tr('Kill switch'), checked: s.killSwitchOn),
       MenuItem.separator(),
       MenuItem(key: 'import', label: tr('Import from clipboard')),
       MenuItem(key: 'open', label: tr('Open NoXray')),
@@ -399,7 +399,7 @@ class DesktopIntegration with TrayListener, WindowListener {
     } else if (key == 'import') {
       s.importFromClipboard();
     } else if (key == 'killswitch') {
-      s.setKillSwitch(!s.store.settings.killSwitch.enabled);
+      s.setKillSwitch(!s.killSwitchOn);
     } else if (key == 'auto') {
       s.select(const Target.auto());
     } else if (key.startsWith('node:')) {

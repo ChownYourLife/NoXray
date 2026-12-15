@@ -518,7 +518,7 @@ class _KillSwitchSection extends StatelessWidget {
       title: tr('Keep blocking after I disconnect'),
       subtitle: tr('Lockdown: nothing goes out until you reconnect or turn the kill switch off.'),
       value: ks.keepOnDisconnect,
-      onChanged: (v) => state.mutate((s) => s.settings.killSwitch.keepOnDisconnect = v),
+      onChanged: state.setKeepOnDisconnect,
     );
     if (state.usesVpn) {
       return _Section(
@@ -535,18 +535,32 @@ class _KillSwitchSection extends StatelessWidget {
         ],
       );
     }
+    final allowLAN = SettingSwitch(
+      title: tr('Allow the local network'),
+      subtitle: Platform.isWindows
+          ? tr('Printers, shared folders, router admin pages.')
+          : tr('Printers, AirDrop, router admin pages.'),
+      value: ks.allowLAN,
+      onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowLAN = v),
+    );
+    if (Platform.isWindows) {
+      return _Section(
+        title: tr('Kill switch'),
+        note: tr('Works in TUN mode: apps can only reach the internet through the tunnel, even if Xray stops. If NoXray itself closes or crashes, the block ends.'),
+        children: [
+          SettingSwitch(title: tr('Kill switch'), value: state.killSwitchOn, onChanged: state.setKillSwitch),
+          allowLAN,
+          keep,
+        ],
+      );
+    }
     return _Section(
       title: tr('Kill switch'),
       note: tr(
           'Uses the macOS packet filter so only Xray can reach the internet. Needs the NoXray helper (installed once with your password).'),
       children: [
         SettingSwitch(title: tr('Kill switch'), value: ks.enabled, onChanged: state.setKillSwitch),
-        SettingSwitch(
-          title: tr('Allow the local network'),
-          subtitle: tr('Printers, AirDrop, router admin pages.'),
-          value: ks.allowLAN,
-          onChanged: (v) => state.mutate((s) => s.settings.killSwitch.allowLAN = v),
-        ),
+        allowLAN,
         SettingSwitch(
           title: tr('Allow plain DNS'),
           subtitle: tr('Lets plain DNS queries out so server names can be looked up. Turning it off is stricter, and NoXray then looks names up through Xray.'),

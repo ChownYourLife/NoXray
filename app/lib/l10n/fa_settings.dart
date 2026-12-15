@@ -117,6 +117,9 @@ const faSettings = <String, String>{
       'با فیلتر بستهٔ macOS کاری می‌کند که فقط Xray به اینترنت دسترسی داشته باشد. به ابزار کمکی NoXray نیاز دارد (یک بار با رمز عبور شما نصب می‌شود).',
   'Allow the local network': 'اجازه به شبکهٔ محلی',
   'Printers, AirDrop, router admin pages.': 'چاپگرها، AirDrop، صفحه‌های مدیریت روتر.',
+  'Printers, shared folders, router admin pages.': 'چاپگرها، پوشه‌های اشتراکی، صفحه‌های مدیریت روتر.',
+  'Works in TUN mode: apps can only reach the internet through the tunnel, even if Xray stops. If NoXray itself closes or crashes, the block ends.':
+      'در حالت TUN کار می‌کند: برنامه‌ها فقط از داخل تونل به اینترنت می‌رسند، حتی اگر Xray متوقف شود. اگر خود NoXray بسته شود یا از کار بیفتد، مسدودسازی پایان می‌یابد.',
   'Allow plain DNS': 'اجازه به DNS ساده',
   'Lets plain DNS queries out so server names can be looked up. Turning it off is stricter, and NoXray then looks names up through Xray.':
       'اجازه می‌دهد درخواست‌های DNS ساده بیرون بروند تا نام سرورها پیدا شوند. خاموش کردنش سخت‌گیرانه‌تر است و NoXray نام‌ها را از طریق Xray پیدا می‌کند.',
