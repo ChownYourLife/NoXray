@@ -197,6 +197,7 @@ class XrayConfigBuilder {
         }
         activeMixed.add((mp, 'mixed-${mp.port}', outTag));
       }
+      _preconnect(outbounds);
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
@@ -495,6 +496,19 @@ class XrayConfigBuilder {
       };
     }
     return root;
+  }
+
+  /// Keeps eight REALITY connections ready, so a request doesn't wait for the handshakes. Members of
+  /// a group are left out: each server in it would hold eight idle connections.
+  void _preconnect(List<Json> outbounds) {
+    final members = {for (final b in _balancers) ...b.members};
+    for (final outbound in outbounds) {
+      final stream = _obj(outbound['streamSettings']);
+      if ('${outbound['protocol']}'.toLowerCase() != 'vless' || members.contains(outbound['tag'])) continue;
+      if ('${stream['security']}'.toLowerCase() != 'reality') continue;
+      if (TransportSettings.normalize('${stream['network'] ?? 'tcp'}') != 'tcp') continue;
+      outbound['settings'] = <String, dynamic>{'testpre': 8, ..._obj(outbound['settings'])};
+    }
   }
 
   List<Json> _nodeOutbounds(Node node, String tag, String? dialerProxy, bool isEntry, bool isExit) {
