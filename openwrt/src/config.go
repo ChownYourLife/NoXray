@@ -285,6 +285,7 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 		})
 	}
 
+	b.preconnect(outbounds)
 	directOutbound, blockOutbound := directAndBlock()
 	remote, direct, err := dnsEndpoints(st.Settings.DNS, st.Routing.Mode == "direct")
 	if err != nil {
@@ -625,6 +626,32 @@ func (b *configBuilder) nodeOutbounds(node Node, tag, dialerProxy string, isEntr
 		ob["settings"] = settings
 	}
 	return []map[string]any{ob}, nil
+}
+
+// preconnect keeps eight REALITY connections ready, so a request doesn't wait for the handshakes.
+// Members of a group are left out: each server in it would hold eight idle connections.
+func (b *configBuilder) preconnect(outbounds []map[string]any) {
+	members := map[string]bool{}
+	for _, spec := range b.balancers {
+		for _, tag := range spec.members {
+			members[tag] = true
+		}
+	}
+	for _, ob := range outbounds {
+		proto, _ := ob["protocol"].(string)
+		tag, _ := ob["tag"].(string)
+		ss, _ := ob["streamSettings"].(map[string]any)
+		settings, _ := ob["settings"].(map[string]any)
+		security, _ := ss["security"].(string)
+		network, _ := ss["network"].(string)
+		if !strings.EqualFold(proto, "vless") || !strings.EqualFold(security, "reality") ||
+			normalizeNetwork(network) != "tcp" || settings == nil || members[tag] {
+			continue
+		}
+		if _, set := settings["testpre"]; !set {
+			settings["testpre"] = 8
+		}
+	}
 }
 
 func setDialerProxy(ob map[string]any, dialer string) {

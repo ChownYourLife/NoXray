@@ -357,6 +357,42 @@ void main() {
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 
+  test('only REALITY over TCP keeps connections ready, outside groups and delay tests', () {
+    Node vless(String query) => ProxyLink.parse('vless://$uuid@v.example:443?sni=s.example&pbk=K&$query');
+    final reality = vless('security=reality&type=tcp');
+    final group = ProxyChain()
+      ..hops = [reality.id, vless('security=reality&type=tcp').id]
+      ..strategy = 'leastPing';
+    final panel = CustomConfig.nodesFromJson({
+      'outbounds': [
+        {
+          'tag': 'proxy',
+          'protocol': 'vless',
+          'settings': legacy.first['settings'],
+          'streamSettings': {'network': 'raw', 'security': 'reality', 'realitySettings': <String, dynamic>{}},
+        }
+      ]
+    }).single;
+    final others = [vless('security=reality&type=xhttp'), vless('security=tls&type=tcp')];
+    final store = AppStore()
+      ..nodes = [reality, panel, ...others]
+      ..chains = [group];
+    store.nodes.add(vless('security=reality&type=tcp')..id = group.hops.last);
+    final builder = XrayConfigBuilder(store);
+    List<Object?> ready(Json config) => [
+          for (final o in config['outbounds'] as List)
+            if ('${o['protocol']}' == 'vless') (o['settings'] as Map)['testpre']
+        ];
+    for (final node in [reality, panel]) {
+      expect(ready(builder.buildMain(Target.node(node.id))), [8]);
+    }
+    for (final node in others) {
+      expect(ready(builder.buildMain(Target.node(node.id))), [null]);
+    }
+    expect(ready(builder.buildMain(Target.chain(group.id))), [null, null]);
+    expect(ready(builder.buildLatencyTest([(Target.node(reality.id), 42000)]).config), [null]);
+  });
+
   test('in TUN mode the direct inbound skips the proxy and needs its password', () async {
     final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     target.listen((request) => (request.response..write('direct')).close());
