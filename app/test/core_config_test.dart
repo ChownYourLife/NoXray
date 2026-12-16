@@ -400,6 +400,60 @@ void main() {
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 
+  test('split DNS looks up everything routed direct with the direct resolver only, in rule order', () {
+    final node = Node()
+      ..id = 'aaaa1111'
+      ..proto = ProxyProtocol.vless
+      ..address = 'example.com'
+      ..port = 443
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    RoutingRule rule(String domain, RuleOutbound outbound) => RoutingRule()
+      ..domains = [domain]
+      ..outbound = outbound;
+    final store = AppStore()
+      ..nodes = [node]
+      ..routing.mode = RoutingMode.rule
+      ..routing.bypassIran = false
+      ..routing.bypassLAN = false
+      ..routing.rules = [
+        rule('a.shop.com', RuleOutbound.direct),
+        rule('ads.com', RuleOutbound.block),
+        rule('shop.com', RuleOutbound.proxy),
+        rule('bank.com', RuleOutbound.direct),
+        rule('late.com', RuleOutbound.proxy),
+      ]
+      ..settings.dns.directServer = 'https://dns.example.ir/dns-query';
+    List<Map> split({TunContext? tun}) =>
+        (at(XrayConfigBuilder(store).buildMain(Target.node(node.id), tun: tun), ['dns', 'servers']) as List)
+            .whereType<Map>()
+            .where((s) => s['domains'] != null)
+            .toList();
+    Map direct(List<String> domains) => {
+          'address': 'https://dns.example.ir/dns-query',
+          'domains': domains,
+          'skipFallback': true,
+          'finalQuery': true,
+          'tag': XrayConfigBuilder.dnsDirectTag,
+        };
+
+    final servers = split();
+    expect(servers, hasLength(3), reason: 'a trailing proxied group needs no entry of its own');
+    expect(servers[0], direct(['domain:a.shop.com']));
+    expect(servers[1]['domains'], ['domain:shop.com']);
+    expect(servers[1]['tag'], XrayConfigBuilder.dnsRemoteTag);
+    expect(servers[2], direct(['domain:bank.com']));
+
+    // In TUN mode the direct resolver's own name must come from the bootstrap DNS, or it waits on itself.
+    final tun = split(tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['8.8.8.8']));
+    expect(tun.first['address'], '8.8.8.8');
+    expect(tun.first['domains'], ['full:example.com', 'full:dns.example.ir']);
+
+    store.routing.mode = RoutingMode.global;
+    expect(split(), isEmpty);
+    store.routing.bypassLAN = true;
+    expect(split().single, direct(['full:localhost', 'domain:local', 'domain:lan']));
+  });
+
   test('TUN DNS uses tag-based routing, strips +local://, and orders proxied domains before bypassIran', () {
     final node = Node()
       ..name = 'edge'
