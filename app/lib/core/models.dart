@@ -12,6 +12,7 @@ enum ProxyProtocol {
   http('HTTP'),
   hysteria2('Hysteria2'),
   wireguard('WireGuard'),
+  tailscale('Tailscale'),
   custom('Custom');
 
   const ProxyProtocol(this.displayName);
@@ -214,13 +215,15 @@ class Node {
   String id = newId();
   String name = '';
   ProxyProtocol proto = ProxyProtocol.vless;
+
+  /// Tailscale: the exit node's name or Tailscale IP (empty: the first one that is online).
   String address = '';
   int port = 443;
 
   /// VLESS / VMess user id.
   String uuid = '';
 
-  /// Trojan / Shadowsocks / SOCKS / HTTP password, Hysteria2 auth.
+  /// Trojan / Shadowsocks / SOCKS / HTTP password, Hysteria2 auth, Tailscale auth key (empty: browser sign-in).
   String password = '';
 
   /// SOCKS / HTTP user name.
@@ -244,6 +247,9 @@ class Node {
 
   /// For [ProxyProtocol.custom]: an outbound object, an array of outbounds, or a full Xray config.
   String customJSON = '';
+
+  /// Tailscale: a Headscale server's address, empty for Tailscale's own.
+  String controlURL = '';
 
   /// Owning subscription, null for servers added by hand.
   String? subscriptionID;
@@ -269,6 +275,7 @@ class Node {
     ..hysteria = HysteriaSettings.fromJson(jObj(j, 'hysteria'))
     ..wireguard = WireGuardSettings.fromJson(jObj(j, 'wireguard'))
     ..customJSON = jStr(j, 'customJSON')
+    ..controlURL = jStr(j, 'controlURL')
     ..subscriptionID = jStrOpt(j, 'subscriptionID')
     ..createdAt = jDate(j, 'createdAt') ?? DateTime.now();
 
@@ -290,6 +297,7 @@ class Node {
         'hysteria': hysteria.toJson(),
         'wireguard': wireguard.toJson(),
         'customJSON': customJSON,
+        'controlURL': controlURL,
         if (subscriptionID != null) 'subscriptionID': subscriptionID,
         'createdAt': isoDate(createdAt),
       };
@@ -302,6 +310,7 @@ class Node {
   }
 
   String get endpoint {
+    if (proto == ProxyProtocol.tailscale) return address.isEmpty ? proto.displayName : address;
     if (address.isEmpty) return proto == ProxyProtocol.custom ? 'custom config' : '—';
     final host = address.contains(':') ? '[$address]' : address;
     return '$host:$port';

@@ -259,7 +259,7 @@ class _ServerPickerState extends State<_ServerPicker> {
   Widget build(BuildContext context) {
     final query = _query.toLowerCase();
     final nodes = widget.nodes
-        .where((n) => n.proto != ProxyProtocol.custom || n.customJSON.isNotEmpty)
+        .where((n) => n.proto != ProxyProtocol.tailscale && (n.proto != ProxyProtocol.custom || n.customJSON.isNotEmpty))
         .where((n) => query.isEmpty || n.displayName.toLowerCase().contains(query))
         .toList();
     return NxGlassDialog(

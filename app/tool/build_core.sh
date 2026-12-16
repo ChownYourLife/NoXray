@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds NoDelay's Xray core from source: the fork and commit pinned in tool/xray_core.env,
-# compiled the same way as on the NoDelay servers. NoXray ships only this core.
+# compiled the same way as on the NoDelay servers, plus NoXray's own Tailscale outbound (core/).
+# NoXray ships only this core.
 #
 # Usage: bash tool/build_core.sh [--force] [target ...]
 #   targets: macos (universal arm64 + x86_64, needs a Mac), windows-x64, windows-arm64,
@@ -19,7 +20,7 @@
 #   XRAY_SRC=/path/to/Xray-core  build that checkout as it is (core development) instead of
 #                                fetching the pinned commit
 #   XRAY_REPO, XRAY_COMMIT       override tool/xray_core.env
-#   GOTOOLCHAIN=go1.27.3         compile with exactly the Go version the servers use
+#   GOTOOLCHAIN=go1.27.5         compile with exactly this Go version
 #   GOPROXY                      if Go can't download modules from where you are
 #   ANDROID_NDK_HOME             the Android NDK (otherwise the newest in $ANDROID_HOME/ndk/)
 set -euo pipefail
@@ -74,6 +75,10 @@ fi
 # --- Source -------------------------------------------------------------------------------------
 
 pin() { sed -n "s/^$1=//p" "$APP_DIR/tool/xray_core.env" | tail -1 | tr -d '\r[:space:]'; }
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi
+}
+
 REPO="${XRAY_REPO:-$(pin XRAY_REPO)}"
 COMMIT="${XRAY_COMMIT:-$(pin XRAY_COMMIT)}"
 
@@ -111,9 +116,29 @@ download_hint() {
   echo "If that download or the module downloads failed, install a newer Go (brew upgrade go), set GOPROXY" >&2
   echo "(for example GOPROXY=https://goproxy.io,direct), or connect through a proxy first." >&2
 }
+
+# NoXray's own outbounds (core/) and the modules they need go over the checkout only while Go builds:
+# the checkout, which can be yours (XRAY_SRC), stays as it is.
+TAILSCALE="tailscale.com@$(pin TAILSCALE_VERSION)"
+OVERLAY="$OUT_ROOT/overlay"
+mkdir -p "$OVERLAY"
+cp "$SRC/go.mod" "$SRC/go.sum" "$OVERLAY/"
+(cd "$SRC" && go get -modfile="$OVERLAY/go.mod" "$TAILSCALE" 2>/dev/null) || { download_hint; fail "Go couldn't download $TAILSCALE."; }
+# Go picks its version by the checkout's go.mod, and Tailscale may need a newer one.
+export GOTOOLCHAIN="${GOTOOLCHAIN:-go$(sed -n 's/^go \([0-9][0-9.]*\).*/\1/p' "$OVERLAY/go.mod" | head -1)+auto}"
+OWN_FILES="$(cd "$APP_DIR/core" && find . -type f -name '*.go' ! -name '*_test.go' | sed 's|^\./||' | LC_ALL=C sort)"
+{
+  echo '{"Replace": {'
+  while read -r file; do echo "\"$SRC/$file\": \"$APP_DIR/core/$file\","; done <<< "$OWN_FILES" | sed '$ s/,$//'
+  echo '}}'
+} > "$OVERLAY/overlay.json"
+# ts_omit_logtail: leaves out Tailscale's log upload.
+export GOFLAGS="$GOFLAGS -mod=mod '-modfile=$OVERLAY/go.mod' '-overlay=$OVERLAY/overlay.json' -tags=ts_omit_logtail"
+
 MODULE="$(cd "$SRC" && go list -m)" || { download_hint; fail "Go couldn't prepare the build."; }
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"
-[[ -n "${XRAY_SRC:-}" ]] || STAMP="$REPO@$COMMIT $GO_VERSION"
+OWN_HASH="$(cd "$APP_DIR/core" && while read -r file; do cat "$file"; done <<< "$OWN_FILES" | sha256_of /dev/stdin)"
+[[ -n "${XRAY_SRC:-}" ]] || STAMP="$REPO@$COMMIT $GO_VERSION $TAILSCALE own:$OWN_HASH"
 
 go_build() { # output goos goarch [extra linker flags] [package] [extra go build flags...]
   local out="$1" goos="$2" goarch="$3" extra="${4:-}" pkg="${5:-./main}"
@@ -129,10 +154,6 @@ go_build() { # output goos goarch [extra linker flags] [package] [extra go build
 
 GEO_DIR="$OUT_ROOT/geo"
 GEO_BASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
-
-sha256_of() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi
-}
 
 fetch_geo() {
   mkdir -p "$GEO_DIR"
@@ -165,8 +186,11 @@ package() { # folder: the extras every target ships with the binary
   cat > "$dir/SOURCE.txt" <<EOF
 NoDelay's Xray core, licensed under the Mozilla Public License 2.0 (see LICENSE).
 Source code: ${REPO%.git} at commit $COMMIT
-Built with $GO_VERSION: CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" ./main
+Built with $GO_VERSION: CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags=ts_omit_logtail -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" ./main
+It also contains NoXray's Tailscale outbound (https://github.com/ChownYourLife/NoXray, app/core) and $TAILSCALE, under this license:
+
 EOF
+  cat "$(cd "$SRC" && go list -m -f '{{.Dir}}' tailscale.com)/LICENSE" >> "$dir/SOURCE.txt"
   local file
   for file in geoip.dat geosite.dat; do
     if [[ -s "$GEO_DIR/$file" ]]; then cp "$GEO_DIR/$file" "$dir/$file"; fi

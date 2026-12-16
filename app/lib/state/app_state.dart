@@ -19,6 +19,7 @@ import '../core/models.dart';
 import '../core/share_link.dart';
 import '../core/traffic_history.dart';
 import '../core/subscription.dart';
+import '../core/tailscale.dart';
 import '../core/util.dart';
 import '../l10n/l10n.dart';
 import '../platform/core_manager.dart';
@@ -180,7 +181,8 @@ class AppState extends ChangeNotifier {
       if (connection != null) {
         if (connection.outbound == XrayConfigBuilder.dnsTag ||
             connection.inbound == XrayConfigBuilder.dnsDirectTag ||
-            connection.inbound == XrayConfigBuilder.dnsRemoteTag) {
+            connection.inbound == XrayConfigBuilder.dnsRemoteTag ||
+            connection.inbound == XrayConfigBuilder.dnsTailnetTag) {
           if (store.settings.inbound.accessLog) logs.add(line);
           return;
         }
@@ -218,6 +220,7 @@ class AppState extends ChangeNotifier {
 
   /// Adds what went through the proxy since the last poll to today's count for the running target.
   void _recordTraffic() {
+    _checkTailscale();
     final up = traffic.totalUpload, down = traffic.totalDownload;
     // Xray's counters start again at 0 with every core start.
     final dUp = up >= _seenUp ? up - _seenUp : up;
@@ -739,6 +742,10 @@ class AppState extends ChangeNotifier {
     _tunRestartAttempts = 0;
     final wasBlocking = killSwitchEngaged;
     try {
+      final node = target.isNode ? store.node(target.id) : null;
+      if (node != null && _needsSignIn(node)) {
+        await _orCancel(signInToTailscale(node));
+      }
       if (usesVpn) {
         await _startVpn(target);
       } else {
@@ -800,7 +807,7 @@ class AppState extends ChangeNotifier {
   Map<String, String> get _xrayEnvironment => {'XRAY_LOCATION_ASSET': Paths.assetsDir};
 
   Json _desktopConfigMap(Target target, {bool emitWarnings = false, String proxyOutboundTag = XrayConfigBuilder.proxyTag}) {
-    final builder = XrayConfigBuilder(store, assets: _assets());
+    final builder = XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir);
     final config = builder.buildMain(
       target,
       metricsPort: _metricsPort,
@@ -903,7 +910,7 @@ class AppState extends ChangeNotifier {
     // Before the build: on first use it puts the geo files in place, which the routing rules read.
     if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
     _metricsPort = Platform.isAndroid ? null : (await Net.freePorts(1)).firstOrNull;
-    final builder = XrayConfigBuilder(store, assets: _assets());
+    final builder = XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir);
     final config = builder.buildMain(target,
         metricsPort: _metricsPort, vpn: Platform.isAndroid, socketDir: Platform.isAndroid ? Paths.runDir : null);
     if (Platform.isAndroid) Paths.deleteSockets();
@@ -1366,7 +1373,7 @@ class AppState extends ChangeNotifier {
     if (usesVpn) {
       final String signature;
       try {
-        signature = _vpnSignature(XrayConfigBuilder(store, assets: _assets())
+        signature = _vpnSignature(XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir)
             .buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid));
       } on Object catch (e) {
         show(_message(e), error: true);
@@ -1416,6 +1423,10 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  /// One Tailscale device can't run twice, and the old outbound stays in the core after a swap.
+  static Object _tailscaleIn(Json config) =>
+      [for (final o in config['outbounds'] as List? ?? const []) if (o is Map && o['protocol'] == 'tailscale') o];
+
   Future<bool> _tryHotSwap(Target target, Json sameTagMap) async {
     final xray = CoreManager.locate();
     final apiPort = _apiPort;
@@ -1428,7 +1439,7 @@ class AppState extends ChangeNotifier {
     final nextMap = sameOutbounds
         ? sameTagMap
         : _desktopConfigMap(target, emitWarnings: true, proxyOutboundTag: nextTag);
-    if (!_canHotSwap(running, nextMap)) return false;
+    if (!_canHotSwap(running, nextMap) || !_jsonEqual(_tailscaleIn(running), _tailscaleIn(nextMap))) return false;
 
     final nextOutbounds = (nextMap['outbounds'] as List).cast<Json>();
     final newOutbounds = [
@@ -1764,6 +1775,12 @@ class AppState extends ChangeNotifier {
 
   void select(Target target) {
     if (store.selected == target) return;
+    final node = target.isNode ? store.node(target.id) : null;
+    if (isOn && node != null && _needsSignIn(node)) {
+      // The running server stays until then: the browser needs it.
+      unawaited(_signInThen(node, () => select(target)));
+      return;
+    }
     mutate((s) => s.selected = target, aspects: {AppAspect.selection});
     if (!isOn) logs.add('Selected ${nameOf(target)}.');
   }
@@ -1809,8 +1826,11 @@ class AppState extends ChangeNotifier {
     if (index < 0) {
       addNodes([node]);
     } else {
+      if (store.nodes[index].controlURL != node.controlURL) _forgetTailscale(node.id);
       mutate((s) => s.nodes[index] = node);
     }
+    // Once signed in, a running config takes in the user's devices.
+    if (_needsSignIn(node)) unawaited(_signInThen(node, _storeDidChange));
   }
 
   void duplicate(Node node) {
@@ -1824,6 +1844,9 @@ class AppState extends ChangeNotifier {
 
   void deleteNodes(Set<String> ids) {
     if (ids.isEmpty) return;
+    final tailscale = [
+      for (final n in store.nodes) if (n.proto == ProxyProtocol.tailscale && ids.contains(n.id)) n.id,
+    ];
     mutate((s) {
       s.nodes.removeWhere((n) => ids.contains(n.id));
       for (final chain in s.chains) {
@@ -1849,6 +1872,93 @@ class AppState extends ChangeNotifier {
       latencies.remove(id);
       latencyHistory.remove(id);
     }
+    tailscale.forEach(_forgetTailscale);
+  }
+
+  // MARK: Tailscale
+
+  bool _needsSignIn(Node node) =>
+      node.proto == ProxyProtocol.tailscale && !TailscaleStatus.read(Paths.tailscaleDir, node).signedIn;
+
+  /// Deletes a Tailscale server's identity. The device stays in the user's Tailscale account.
+  void _forgetTailscale(String id) {
+    try {
+      Directory(TailscaleStatus.folder(Paths.tailscaleDir, id)).deleteSync(recursive: true);
+    } on FileSystemException {
+      // Not a Tailscale server, or never signed in.
+    }
+  }
+
+  String? _expiredLink;
+
+  /// Devices have to sign in again now and then (after 180 days by default), also while running.
+  void _checkTailscale() {
+    for (final node in store.nodes) {
+      if (node.proto != ProxyProtocol.tailscale || _signIns.containsKey(node.id)) continue;
+      final status = TailscaleStatus.read(Paths.tailscaleDir, node);
+      if (status.state != 'sign-in' || status.url.isEmpty || status.url == _expiredLink) continue;
+      _expiredLink = status.url;
+      if (_runningTarget == Target.node(node.id)) {
+        show(tr('Tailscale needs you to sign in again. Disconnect, then connect.'), error: true);
+      } else {
+        show(tr('Sign in to Tailscale in your browser.'));
+        unawaited(launchUrl(Uri.parse(status.url), mode: LaunchMode.externalApplication));
+      }
+    }
+  }
+
+  final _signIns = <String, Future<void>>{};
+
+  Future<void> _signInThen(Node node, void Function() then) async {
+    try {
+      await signInToTailscale(node);
+      show(tr('Signed in to Tailscale.'));
+      then();
+    } on Object catch (e) {
+      show(_message(e), error: true);
+    }
+  }
+
+  /// Signs [node] in with a core of its own, before any traffic depends on it: the browser couldn't
+  /// load the sign-in page through a server that isn't connected yet.
+  Future<void> signInToTailscale(Node node) =>
+      _signIns[node.id] ??= _signInToTailscale(node).whenComplete(() => unawaited(_signIns.remove(node.id)));
+
+  Future<void> _signInToTailscale(Node node) async {
+    final xray = Platform.isAndroid ? '' : CoreManager.locate();
+    if (xray == null) throw NxError(missingCoreMessage);
+    final port = (await Net.freePorts(1)).firstOrNull;
+    if (port == null) throw NxError('No free local ports');
+    final built = XrayConfigBuilder(AppStore()..nodes = [node], tailscaleDir: Paths.tailscaleDir)
+        .buildLatencyTest([(Target.node(node.id), port)], tun: tunRunning ? _tunContext : null);
+    if (built.failures[0] case final failure?) throw NxError(failure);
+    final status = TailscaleStatus.file(Paths.tailscaleDir, node);
+    if (status.existsSync()) status.deleteSync();
+    await LatencyTester.withTestCore(
+      config: built.config,
+      port: port,
+      xrayPath: xray,
+      launchThroughHelper: Platform.isMacOS && killSwitchEngaged && helperState.isUsable,
+      body: () async {
+        // The outbound starts Tailscale with its first connection.
+        unawaited(LatencyTester.measure(Uri.http('100.100.100.100'), port, const Duration(seconds: 5)));
+        final deadline = DateTime.now().add(const Duration(minutes: 5));
+        String? opened;
+        while (DateTime.now().isBefore(deadline)) {
+          if (store.node(node.id) == null) throw NxError('The selected server no longer exists.');
+          final now = TailscaleStatus.read(Paths.tailscaleDir, node);
+          if (now.signedIn) return;
+          if (now.state == 'error') throw NxError(tr("Tailscale didn't sign in: {0}", [now.message]));
+          if (now.state == 'sign-in' && now.url.isNotEmpty && now.url != opened) {
+            opened = now.url;
+            show(tr('Sign in to Tailscale in your browser.'));
+            await launchUrl(Uri.parse(now.url), mode: LaunchMode.externalApplication);
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+        throw NxError(tr("Tailscale sign-in didn't finish. If your network needs an admin to approve devices, approve this one and try again."));
+      },
+    );
   }
 
   void sortByLatency(String? subscriptionId) {
@@ -2284,7 +2394,13 @@ class AppState extends ChangeNotifier {
   /// [rounds] > 1 is "spam ping": that many requests per target within a second, showing their median.
   /// [timeout] overrides the per-request timeout from the settings.
   Future<void> testLatency(List<Target> targets, {int rounds = 1, Duration? timeout}) async {
-    final pending = targets.where((t) => !testing.contains(t.id)).toList();
+    // A Tailscale device can't run in a test core while the main one may be running it.
+    final pending = targets
+        .where((t) => !testing.contains(t.id) && store.node(t.id)?.proto != ProxyProtocol.tailscale)
+        .toList();
+    if (targets.length == 1 && store.node(targets.single.id)?.proto == ProxyProtocol.tailscale) {
+      show(tr("Tailscale servers don't have a delay test."));
+    }
     if (pending.isEmpty) return;
     if (Platform.isIOS) {
       show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
@@ -2659,7 +2775,7 @@ class AppState extends ChangeNotifier {
       );
     }
     try {
-      return prettyJson(XrayConfigBuilder(store, assets: _assets())
+      return prettyJson(XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir)
           .buildMain(target, metricsPort: _metricsPort ?? 0, tun: context));
     } on Object catch (e) {
       return '// ${_message(e)}';

@@ -138,6 +138,7 @@ const faServers = <String, String>{
   'Downloads it once: share links, an Xray config or a QR picture. To keep a list up to date, add it as a subscription instead.': 'یک بار دانلود می‌کند: لینک اشتراک، پیکربندی Xray یا تصویر QR. برای به‌روز ماندن یک فهرست، آن را به‌عنوان اشتراک اضافه کنید.',
   'From a file…': 'از فایل…',
   'From a web address…': 'از نشانی وب…',
+  'Sign in to Tailscale…': 'ورود به Tailscale…',
   'Import from a web address': 'وارد کردن از نشانی وب',
   'NoXray needs the camera to scan. Allow it in the system settings.': 'NoXray برای اسکن به دوربین نیاز دارد. در تنظیمات سیستم اجازه دهید.',
   'Paste from clipboard': 'چسباندن از کلیپ‌بورد',
@@ -156,4 +157,9 @@ const faServers = <String, String>{
   'Picks the fastest working server and switches automatically': 'سریع‌ترین سرور سالم را انتخاب و به‌صورت خودکار جابه‌جا می‌کند',
   'Details…': 'جزئیات…',
   'Delay': 'تأخیر',
+  'Exit node (optional)': 'نود خروجی (اختیاری)',
+  'Auth key (optional)': 'کلید ورود (اختیاری)',
+  'Control server (optional)': 'سرور کنترل (اختیاری)',
+  'Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.':
+      'بعد از ذخیره، مرورگر برای ورود باز می‌شود، مگر اینکه کلید ورود بدهید. اگر این سرور را انتخاب کنید، ترافیک اینترنت از نود خروجی رد می‌شود (اگر خالی بگذارید، اولین نود آنلاین). دستگاه‌های Tailscale شما با هر سروری در دسترس می‌مانند.',
 };

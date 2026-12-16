@@ -64,7 +64,7 @@ class _NodeEditorState extends State<NodeEditor> {
   }
 
   void _save() {
-    if (node.proto != ProxyProtocol.custom && node.address.trim().isEmpty) {
+    if (!const {ProxyProtocol.custom, ProxyProtocol.tailscale}.contains(node.proto) && node.address.trim().isEmpty) {
       setState(() => _error = tr('The server address is empty.'));
       return;
     }
@@ -197,6 +197,17 @@ class _NodeEditorState extends State<NodeEditor> {
           _int('MTU', w.mtu, (v) => w.mtu = v, hint: '1420'),
           _int(tr('Keep-alive (s)'), w.keepAlive, (v) => w.keepAlive = v),
         ];
+      case ProxyProtocol.tailscale:
+        return [
+          _text(tr('Exit node (optional)'), node.address, (v) => node.address = v.trim(), hint: 'home-server'),
+          _text(tr('Auth key (optional)'), node.password, (v) => node.password = v.trim(), hint: 'tskey-auth-…', mono: true),
+          _text(tr('Control server (optional)'), node.controlURL, (v) => node.controlURL = v.trim(),
+              hint: 'https://headscale.example.com'),
+          Text(
+            tr('Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.'),
+            style: const TextStyle(fontSize: 12.5, color: NX.secondaryText),
+          ),
+        ];
       case ProxyProtocol.custom:
         return [
           _text(tr('Xray JSON (outbound, outbounds or a full config)'), node.customJSON, (v) => node.customJSON = v,
@@ -314,7 +325,7 @@ class _NodeEditorState extends State<NodeEditor> {
                 node.proto,
                 [for (final p in ProxyProtocol.values) (p, p == ProxyProtocol.custom ? tr('Custom') : p.displayName)],
                 (v) => node.proto = v),
-            if (node.proto != ProxyProtocol.custom)
+            if (!const {ProxyProtocol.custom, ProxyProtocol.tailscale}.contains(node.proto))
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(flex: 3, child: _text(tr('Address'), node.address, (v) => node.address = v.trim())),
                 const SizedBox(width: 10),
@@ -323,7 +334,7 @@ class _NodeEditorState extends State<NodeEditor> {
             ..._credentials(),
             if (_streamed) ..._transport(),
             if (_streamed) ..._security(),
-            if (node.proto != ProxyProtocol.custom && node.proto != ProxyProtocol.wireguard) ...[
+            if (!const {ProxyProtocol.custom, ProxyProtocol.wireguard, ProxyProtocol.tailscale}.contains(node.proto)) ...[
               _section(tr('Advanced')),
               _text('FinalMask (fm) JSON', node.finalmaskJSON, (v) => node.finalmaskJSON = v, maxLines: 6, mono: true),
             ],
