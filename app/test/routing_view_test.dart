@@ -1,8 +1,11 @@
 // Visual routing (ported from the OpenWrt web UI): flow tiles count and filter rules, on phone and desktop, LTR and RTL.
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/l10n/l10n.dart';
+import 'package:noxray/platform/system.dart';
 import 'package:noxray/state/app_state.dart';
 import 'package:noxray/ui/routing.dart';
 import 'package:noxray/ui/theme.dart';
@@ -53,6 +56,52 @@ void main() {
       await tester.tap(find.text(tr('{0} disabled', [1])));
       await tester.pump();
       expect(rows(), 'old');
+      await tester.pumpWidget(const SizedBox.shrink());
+      state.dispose();
+    });
+  }
+
+  for (final (size, lang) in [(const Size(390, 844), 'fa'), (const Size(1280, 860), 'en')]) {
+    testWidgets('a preset opens in the editor and is added (${size.width.toInt()} wide, $lang)', (tester) async {
+      Paths.base = Directory.systemTemp.createTempSync('noxray-presets').path; // adding a rule schedules a save
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      appLanguage.value = lang;
+      addTearDown(() => appLanguage.value = 'en');
+      final state = AppState()..ready = true;
+      await tester.pumpWidget(AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          builder: (context, child) =>
+              Directionality(textDirection: lang == 'fa' ? TextDirection.rtl : TextDirection.ltr, child: child!),
+          home: const Scaffold(body: RoutingPage()),
+        ),
+      ));
+      Future<void> open() async {
+        await tester.tap(find.text(tr('Add rule')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(tr('Presets: games, AI, streaming…')));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.byType(ActionChip), findsNWidgets(42));
+      await tester.tap(find.text(tr('Cancel')));
+      await tester.pumpAndSettle();
+      expect(find.text(tr('New rule')), findsNothing);
+
+      await open();
+      await tester.ensureVisible(find.text('Steam'));
+      await tester.tap(find.text('Steam'));
+      await tester.pumpAndSettle();
+      expect(find.text(tr('New rule')), findsOneWidget);
+      expect(state.store.routing.rules, isEmpty); // nothing is saved until Add
+      await tester.tap(find.text(tr('Add')));
+      await tester.pump();
+      final rule = state.store.routing.rules.single;
+      expect((rule.name, rule.domains.single, rule.outbound), ('Steam', 'geosite:steam', RuleOutbound.proxy));
       await tester.pumpWidget(const SizedBox.shrink());
       state.dispose();
     });
