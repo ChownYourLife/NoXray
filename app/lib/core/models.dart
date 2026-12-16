@@ -969,6 +969,10 @@ class AppSettings {
   /// Opt-in live hot-swap via Xray API so server/rule changes keep active connections open.
   bool hotSwap = false;
 
+  /// Android: TCP Fast Open for Shadowsocks. Off by default, because some networks lose what the app
+  /// sends right after such a handshake, and the connection hangs for about seven seconds.
+  bool shadowsocksFastOpen = false;
+
   /// Geo files for [GeoSource.custom].
   String geoipURL = '';
   String geositeURL = '';
@@ -1033,6 +1037,7 @@ class AppSettings {
     ..autoConnectOnLaunch = jBool(j, 'autoConnectOnLaunch', false)
     ..plainLook = jBool(j, 'plainLook', false)
     ..hotSwap = jBool(j, 'hotSwap', false)
+    ..shadowsocksFastOpen = jBool(j, 'shadowsocksFastOpen', false)
     ..autoReconnect = jBool(j, 'autoReconnect', true)
     ..startOnBoot = jBool(j, 'startOnBoot', false)
     ..allowAutomation = jBool(j, 'allowAutomation', false)
@@ -1064,6 +1069,7 @@ class AppSettings {
         'autoConnectOnLaunch': autoConnectOnLaunch,
         'plainLook': plainLook,
         'hotSwap': hotSwap,
+        'shadowsocksFastOpen': shadowsocksFastOpen,
         'autoReconnect': autoReconnect,
         'startOnBoot': startOnBoot,
         'allowAutomation': allowAutomation,

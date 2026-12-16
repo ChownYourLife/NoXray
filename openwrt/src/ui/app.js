@@ -10,7 +10,8 @@ let state = {
     inbound: { mixedEnabled: false, mixedPort: 10808, allowLAN: false, sniffing: true, logLevel: "warning", accessLog: true, extraMixedPorts: [] },
     killSwitch: { enabled: false, keepOnDisconnect: true },
     latencyTestURL: "https://www.gstatic.com/generate_204", latencyTimeout: 6,
-    subscriptionUserAgent: "v2rayN/7.0", geoSource: "loyalsoldier", geoipURL: "", geositeURL: "", geoUpdateDays: 7, configTemplate: ""
+    subscriptionUserAgent: "v2rayN/7.0", geoSource: "loyalsoldier", geoipURL: "", geositeURL: "", geoUpdateDays: 7, configTemplate: "",
+    shadowsocksFastOpen: false
   }
 };
 let status = {};
@@ -890,6 +891,7 @@ function fillSettingsForm() {
   document.getElementById("sMuxConc").value = s.mux?.concurrency ?? 8;
   document.getElementById("sMuxXudp").value = s.mux?.xudpConcurrency ?? 16;
   document.getElementById("sMuxUdp443").value = s.mux?.xudpProxyUDP443 || "reject";
+  document.getElementById("sSsFastOpen").checked = !!s.shadowsocksFastOpen;
 
   document.getElementById("sGeoSource").value = s.geoSource || "loyalsoldier";
   document.getElementById("sGeoIPURL").value = s.geoipURL || "";
@@ -986,6 +988,7 @@ async function saveAllSettings() {
       xudpConcurrency: Number(document.getElementById("sMuxXudp").value) || 16,
       xudpProxyUDP443: document.getElementById("sMuxUdp443").value,
     },
+    shadowsocksFastOpen: document.getElementById("sSsFastOpen").checked,
     geoSource: document.getElementById("sGeoSource").value,
     geoipURL: document.getElementById("sGeoIPURL").value.trim(),
     geositeURL: document.getElementById("sGeoSiteURL").value.trim(),

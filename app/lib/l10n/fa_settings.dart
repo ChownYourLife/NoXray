@@ -154,6 +154,9 @@ const faSettings = <String, String>{
   'UDP 443: reject': 'UDP 443: رد',
   'UDP 443: allow': 'UDP 443: اجازه',
   'UDP 443: skip': 'UDP 443: بدون Mux',
+  'Fast Open for Shadowsocks': 'Fast Open برای Shadowsocks',
+  'Opens new connections one round trip sooner. On some networks they then hang for several seconds; turn it off if that happens.':
+      'اتصال‌های جدید را یک رفت‌وبرگشت زودتر باز می‌کند. در بعضی شبکه‌ها اتصال‌ها بعد از آن چند ثانیه گیر می‌کنند؛ اگر چنین شد، آن را خاموش کنید.',
   'Delay test address': 'آدرس تست تأخیر',
   'Delay test timeout (seconds)': 'مهلت تست تأخیر (ثانیه)',
   'Subscription User-Agent': 'User-Agent اشتراک',

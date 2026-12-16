@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -170,5 +171,68 @@ func TestRealityPreconnect(t *testing.T) {
 	}
 	if got := count(BuildTestConfig(st.Nodes[0], st.Settings.DNS)); got != 0 {
 		t.Error("delay test pre-connects")
+	}
+}
+
+func TestShadowsocksFastOpen(t *testing.T) {
+	ss := func(id string) Node {
+		return Node{ID: id, Proto: "shadowsocks", Address: "s.example", Port: 8388, Method: "aes-256-gcm", Password: "p"}
+	}
+	custom := func(id, sockopt string) Node {
+		return Node{ID: id, Proto: "custom", CustomJSON: `{"outbounds":[{"tag":"proxy","protocol":"shadowsocks",` +
+			`"settings":{"servers":[{"address":"s.example","port":8388,"method":"aes-256-gcm","password":"p"}]},` +
+			`"streamSettings":{"sockopt":{` + sockopt + `}}},{"tag":"fragment","protocol":"freedom"}]}`}
+	}
+	st := dnsTestState()
+	st.Nodes = []Node{ss("entry"), ss("exit"), custom("off", `"tcpFastOpen":false`), custom("fragment", `"dialerProxy":"fragment"`),
+		{ID: "trojan", Proto: "trojan", Address: "t.example", Port: 443, Password: "p"}}
+	hops := []string{"entry", "exit"}
+	st.Chains = []ProxyChain{{ID: "chain", Hops: hops}, {ID: "group", Hops: hops, Strategy: "leastPing"}}
+	values := func(raw []byte, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var config struct {
+			Outbounds []struct {
+				Tag            string
+				StreamSettings struct{ Sockopt struct{ TCPFastOpen any } }
+			}
+		}
+		if err := json.Unmarshal(raw, &config); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, ob := range config.Outbounds {
+			if strings.HasPrefix(ob.Tag, tagProxy) {
+				got[ob.Tag] = ob.StreamSettings.Sockopt.TCPFastOpen
+			}
+		}
+		return fmt.Sprint(got)
+	}
+	build := func(target Target) string {
+		raw, _, err := BuildMainConfig(st, target, BuildOptions{})
+		return values(raw, err)
+	}
+	if got := build(Target{Kind: "node", ID: "entry"}); got != "map[proxy:<nil>]" {
+		t.Error("off by default: tcpFastOpen is ", got)
+	}
+	if err := json.Unmarshal([]byte(`{"shadowsocksFastOpen":true}`), &st.Settings); err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[Target]string{
+		{Kind: "node", ID: "entry"}:    "map[proxy:true]",
+		{Kind: "node", ID: "off"}:      "map[proxy:false]",
+		{Kind: "node", ID: "fragment"}: "map[proxy:<nil> proxy~fragment:<nil>]",
+		{Kind: "node", ID: "trojan"}:   "map[proxy:<nil>]",
+		{Kind: "chain", ID: "chain"}:   "map[proxy:<nil> proxy-hop1:true]",
+		{Kind: "chain", ID: "group"}:   "map[proxy.m0:true proxy.m1:true]",
+	} {
+		if got := build(target); got != want {
+			t.Errorf("%s: tcpFastOpen is %s, want %s", target.ID, got, want)
+		}
+	}
+	if got := values(BuildTestConfig(st.Nodes[0], st.Settings.DNS)); got != "map[proxy:<nil>]" {
+		t.Error("delay test: tcpFastOpen is ", got)
 	}
 }

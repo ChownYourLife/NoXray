@@ -198,6 +198,7 @@ class XrayConfigBuilder {
         activeMixed.add((mp, 'mixed-${mp.port}', outTag));
       }
       _preconnect(outbounds);
+      if (vpn && _settings.shadowsocksFastOpen) _fastOpen(outbounds);
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
@@ -508,6 +509,20 @@ class XrayConfigBuilder {
       if ('${stream['security']}'.toLowerCase() != 'reality') continue;
       if (TransportSettings.normalize('${stream['network'] ?? 'tcp'}') != 'tcp') continue;
       outbound['settings'] = <String, dynamic>{'testpre': 8, ..._obj(outbound['settings'])};
+    }
+  }
+
+  /// Puts a Shadowsocks request into the TCP handshake (Fast Open), which saves a round trip.
+  /// An outbound that dials through another one is left out, because that one opens the connection.
+  void _fastOpen(List<Json> outbounds) {
+    for (final outbound in outbounds) {
+      if ('${outbound['protocol']}'.toLowerCase() != 'shadowsocks' || outbound['proxySettings'] != null) continue;
+      final stream = _obj(outbound['streamSettings']);
+      final sockopt = _obj(stream['sockopt']);
+      if (sockopt['dialerProxy'] != null) continue;
+      sockopt.putIfAbsent('tcpFastOpen', () => true);
+      stream['sockopt'] = sockopt;
+      outbound['streamSettings'] = stream;
     }
   }
 

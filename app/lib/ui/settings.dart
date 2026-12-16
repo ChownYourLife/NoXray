@@ -698,6 +698,13 @@ class _TuningSection extends StatelessWidget {
             onChanged: (v) => state.mutate((x) => x.settings.mux.xudpProxyUDP443 = v),
           ),
         ]),
+      if (Platform.isAndroid)
+        SettingSwitch(
+          title: tr('Fast Open for Shadowsocks'),
+          subtitle: tr('Opens new connections one round trip sooner. On some networks they then hang for several seconds; turn it off if that happens.'),
+          value: s.shadowsocksFastOpen,
+          onChanged: (v) => state.mutate((x) => x.settings.shadowsocksFastOpen = v),
+        ),
       SettingRow(
         title: tr('Delay test address'),
         below: CommitField(

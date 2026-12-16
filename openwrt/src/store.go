@@ -231,6 +231,9 @@ type AppSettings struct {
 	GeoSiteURL            string             `json:"geositeURL"`
 	GeoUpdateDays         int                `json:"geoUpdateDays"`
 	ConfigTemplate        string             `json:"configTemplate"`
+	// Off by default: some networks lose what the client sends right after a Fast Open handshake,
+	// and the connection hangs for about seven seconds.
+	ShadowsocksFastOpen bool `json:"shadowsocksFastOpen"`
 }
 
 type State struct {

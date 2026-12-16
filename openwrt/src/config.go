@@ -286,6 +286,9 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 	}
 
 	b.preconnect(outbounds)
+	if st.Settings.ShadowsocksFastOpen {
+		fastOpen(outbounds)
+	}
 	directOutbound, blockOutbound := directAndBlock()
 	remote, direct, err := dnsEndpoints(st.Settings.DNS, st.Routing.Mode == "direct")
 	if err != nil {
@@ -651,6 +654,30 @@ func (b *configBuilder) preconnect(outbounds []map[string]any) {
 		if _, set := settings["testpre"]; !set {
 			settings["testpre"] = 8
 		}
+	}
+}
+
+// fastOpen puts a Shadowsocks request into the TCP handshake, which saves a round trip. An outbound
+// that dials through another one is left out, because that one opens the connection.
+func fastOpen(outbounds []map[string]any) {
+	for _, ob := range outbounds {
+		proto, _ := ob["protocol"].(string)
+		ss, _ := ob["streamSettings"].(map[string]any)
+		so, _ := ss["sockopt"].(map[string]any)
+		if !strings.EqualFold(proto, "shadowsocks") || ob["proxySettings"] != nil || so["dialerProxy"] != nil {
+			continue
+		}
+		if ss == nil {
+			ss = map[string]any{}
+		}
+		if so == nil {
+			so = map[string]any{}
+		}
+		if _, set := so["tcpFastOpen"]; !set {
+			so["tcpFastOpen"] = true
+		}
+		ss["sockopt"] = so
+		ob["streamSettings"] = ss
 	}
 }
 

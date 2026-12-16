@@ -212,6 +212,13 @@ void main() {
       ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
       (
+        'Android VPN with Shadowsocks 2022 and Fast Open',
+        XrayConfigBuilder(AppStore()
+              ..nodes = nodes
+              ..settings.shadowsocksFastOpen = true)
+            .buildMain(Target.node(nodes[7].id), vpn: true)
+      ),
+      (
         'config template',
         XrayConfigBuilder(AppStore()
               ..nodes = nodes
@@ -391,6 +398,48 @@ void main() {
     }
     expect(ready(builder.buildMain(Target.chain(group.id))), [null, null]);
     expect(ready(builder.buildLatencyTest([(Target.node(reality.id), 42000)]).config), [null]);
+  });
+
+  test('Shadowsocks Fast Open: off by default, Android only, not where another outbound dials', () {
+    Node ss(String name) =>
+        ProxyLink.parse('ss://${base64Url.encode(utf8.encode('aes-256-gcm:p'))}@s.example:8388#$name');
+    Node custom(Json sockopt) => CustomConfig.nodesFromJson({
+          'outbounds': [
+            {
+              ...legacy[3],
+              'tag': 'proxy',
+              'streamSettings': {'sockopt': sockopt}
+            },
+            {'tag': 'fragment', 'protocol': 'freedom'},
+          ]
+        }).single;
+    final (entry, exit) = (ss('entry'), ss('exit'));
+    final (off, fragment) = (custom({'tcpFastOpen': false}), custom({'dialerProxy': 'fragment'}));
+    final trojan = ProxyLink.parse('trojan://p@t.example:443#trojan');
+    final hops = [entry.id, exit.id];
+    final (chain, group) = (ProxyChain()..hops = hops, ProxyChain()..hops = hops..strategy = 'leastPing');
+    final store = AppStore()
+      ..nodes = [entry, exit, off, fragment, trojan]
+      ..chains = [chain, group];
+    final builder = XrayConfigBuilder(store);
+    List<Object?> fastOpen(Json config, [String tag = 'proxy']) => [
+          for (final o in config['outbounds'] as List)
+            if ('${o['tag']}'.startsWith(tag)) at(o, ['streamSettings', 'sockopt', 'tcpFastOpen'])
+        ];
+    expect(fastOpen(builder.buildMain(Target.node(entry.id), vpn: true)), [null]);
+    store.settings = AppSettings.fromJson((AppSettings()..shadowsocksFastOpen = true).toJson());
+    for (final (target, want) in [
+      (Target.node(entry.id), [true]),
+      (Target.node(off.id), [false]),
+      (Target.node(fragment.id), [null, null]),
+      (Target.node(trojan.id), [null]),
+      (Target.chain(chain.id), [true, null]),
+      (Target.chain(group.id), [true, true]),
+    ]) {
+      expect(fastOpen(builder.buildMain(target, vpn: true)), want);
+    }
+    expect(fastOpen(builder.buildMain(Target.node(entry.id))), [null]);
+    expect(fastOpen(builder.buildLatencyTest([(Target.node(entry.id), 42000)]).config, 't0'), [null]);
   });
 
   test('in TUN mode the direct inbound skips the proxy and needs its password', () async {
