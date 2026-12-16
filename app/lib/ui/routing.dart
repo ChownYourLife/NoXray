@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -98,13 +100,14 @@ class _RoutingPageState extends State<RoutingPage> {
             onPressed: () async {
               final box = buttonContext.findRenderObject() as RenderBox?;
               if (box == null || !box.hasSize) return;
-              final make = await showNxMenu<RoutingRule Function()>(
+              final make = await showNxMenu<_MakeRule>(
                 context: buttonContext,
                 anchor: box.localToGlobal(Offset.zero) & box.size,
-                items: _templates(state),
+                items: _templates(context, state),
                 minWidth: 250,
               );
-              if (make != null && context.mounted) showRuleEditor(context, make());
+              final rule = await make?.call();
+              if (rule != null && context.mounted) showRuleEditor(context, rule);
             },
             icon: const Icon(Icons.add_rounded, size: 16),
             label: Text(tr('Add rule')),
@@ -190,36 +193,152 @@ class _RoutingPageState extends State<RoutingPage> {
     ]);
   }
 
-  static List<NxMenuEntry<RoutingRule Function()>> _templates(AppState state) {
-    RoutingRule template(String name, RuleOutbound outbound,
-            {List<String> domains = const [], List<String> ips = const []}) =>
-        RoutingRule()
-          ..name = name
-          ..outbound = outbound
-          ..domains = List.of(domains)
-          ..ips = List.of(ips);
-    NxMenuEntry<RoutingRule Function()> item(String title, IconData icon, RoutingRule Function() make) =>
+  static List<NxMenuEntry<_MakeRule>> _templates(BuildContext context, AppState state) {
+    NxMenuEntry<_MakeRule> item(String title, IconData icon, _MakeRule make) =>
         NxMenuAction(value: make, icon: icon, label: title);
     final firstNode = state.store.nodes.firstOrNull;
     return [
-      item(tr('Empty rule'), Icons.add_circle_outline_rounded, () => template(tr('New rule'), RuleOutbound.direct)),
+      item(tr('Empty rule'), Icons.add_circle_outline_rounded, () => _template(tr('New rule'), RuleOutbound.direct)),
+      item(tr('Presets: games, AI, streaming…'), Icons.apps_rounded,
+          () => showNxDialog<RoutingRule>(context: context, builder: (_) => const _PresetPicker())),
       const NxMenuDivider(),
       item(tr('Send domains through the proxy'), Icons.shield_outlined,
-          () => template(tr('Always proxy'), RuleOutbound.proxy, domains: ['example.com'])),
+          () => _template(tr('Always proxy'), RuleOutbound.proxy, domains: ['example.com'])),
       item(tr('Send domains directly'), Icons.arrow_outward_rounded,
-          () => template(tr('Always direct'), RuleOutbound.direct, domains: ['example.com'])),
+          () => _template(tr('Always direct'), RuleOutbound.direct, domains: ['example.com'])),
       item(tr('Block domains'), Icons.block_rounded,
-          () => template(tr('Block'), RuleOutbound.block, domains: ['example.com'])),
+          () => _template(tr('Block'), RuleOutbound.block, domains: ['example.com'])),
       const NxMenuDivider(),
       item(tr('Telegram through the proxy'), Icons.telegram,
-          () => template('Telegram', RuleOutbound.proxy, domains: ['geosite:telegram'], ips: ['geoip:telegram'])),
+          () => _template('Telegram', RuleOutbound.proxy, domains: ['geosite:telegram'], ips: ['geoip:telegram'])),
       item(tr('BitTorrent directly'), Icons.download_rounded,
-          () => template('BitTorrent', RuleOutbound.direct)..protocols = ['bittorrent']),
+          () => _template('BitTorrent', RuleOutbound.direct)..protocols = ['bittorrent']),
       if (firstNode != null)
         item(tr('Route sites through a specific server…'), Icons.dns_outlined,
-            () => template(tr('Via server'), RuleOutbound.node(firstNode.id), domains: ['example.com'])),
+            () => _template(tr('Via server'), RuleOutbound.node(firstNode.id), domains: ['example.com'])),
     ];
   }
+}
+
+/// Builds the rule an "Add rule" menu entry opens in the editor; null when the preset picker is cancelled.
+typedef _MakeRule = FutureOr<RoutingRule?> Function();
+
+RoutingRule _template(String name, RuleOutbound outbound,
+        {List<String> domains = const [], List<String> ips = const []}) =>
+    RoutingRule()
+      ..name = name
+      ..outbound = outbound
+      ..domains = List.of(domains)
+      ..ips = List.of(ips);
+
+/// The same presets as the OpenWrt web UI (routeTemplates in openwrt/src/ui/routing.js), by heading.
+List<(String, List<RoutingRule>)> _presets() {
+  List<RoutingRule> sites(Map<String, String> names) => [
+        for (final MapEntry(key: tag, value: name) in names.entries)
+          _template(name, RuleOutbound.proxy,
+              domains: ['geosite:$tag'], ips: [if (tag == 'telegram') 'geoip:telegram']), // the app dials bare IPs
+      ];
+  return [
+    (
+      tr('Common'),
+      [
+        _template(tr('Iranian sites and IPs'), RuleOutbound.direct,
+            domains: ['domain:ir', 'domain:xn--mgba3a4f16a', 'geosite:category-ir'], ips: ['geoip:ir']),
+        _template(tr('Ad networks'), RuleOutbound.block, domains: ['geosite:category-ads-all']),
+        _template('QUIC (UDP 443)', RuleOutbound.block)
+          ..network = 'udp'
+          ..ports = '443',
+        _template(tr('Game services'), RuleOutbound.proxy, domains: ['geosite:category-games']),
+      ]
+    ),
+    (
+      tr('Work & AI'),
+      sites(const {
+        'openai': 'ChatGPT / OpenAI',
+        'anthropic': 'Claude',
+        'google-gemini': 'Gemini',
+        'github': 'GitHub',
+        'gitlab': 'GitLab',
+        'docker': 'Docker',
+        'notion': 'Notion',
+        'slack': 'Slack',
+        'zoom': 'Zoom',
+      })
+    ),
+    (
+      tr('Gaming'),
+      sites(const {'steam': 'Steam', 'epicgames': 'Epic Games', 'xbox': 'Xbox', 'playstation': 'PlayStation'})
+    ),
+    (
+      tr('Streaming'),
+      sites(const {
+        'youtube': 'YouTube',
+        'netflix': 'Netflix',
+        'spotify': 'Spotify',
+        'twitch': 'Twitch',
+        'disney': 'Disney Plus',
+        'hbo': 'HBO',
+      })
+    ),
+    (
+      tr('Social & chat'),
+      sites(const {
+        'telegram': 'Telegram',
+        'whatsapp': 'WhatsApp',
+        'instagram': 'Instagram',
+        'discord': 'Discord',
+        'twitter': 'X / Twitter',
+        'signal': 'Signal',
+        'reddit': 'Reddit',
+        'tiktok': 'TikTok',
+        'facebook': 'Facebook',
+        'linkedin': 'LinkedIn',
+      })
+    ),
+    (
+      tr('Services'),
+      sites(const {
+        'google': 'Google',
+        'google-play': 'Google Play',
+        'apple': 'Apple',
+        'microsoft': 'Microsoft',
+        'amazon': 'Amazon',
+        'cloudflare': 'Cloudflare',
+        'dropbox': 'Dropbox',
+        'adobe': 'Adobe',
+        'speedtest': 'Speedtest',
+      })
+    ),
+  ];
+}
+
+class _PresetPicker extends StatelessWidget {
+  const _PresetPicker();
+
+  @override
+  Widget build(BuildContext context) => NxGlassDialog(
+        maxWidth: 600,
+        title: Text(tr('Presets'), style: NX.display(19)),
+        content: SizedBox(
+          width: 560,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr('Pick one, then choose where its traffic goes.'),
+                  style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
+              for (final (heading, rules) in _presets()) ...[
+                const SizedBox(height: 14),
+                SectionLabel(heading),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final rule in rules)
+                    ActionChip(label: Text(rule.name), onPressed: () => Navigator.pop(context, rule)),
+                ]),
+              ],
+            ]),
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel')))],
+      );
 }
 
 /// "All rules" tile wired to the Proxy, Direct and Block tiles, as in the OpenWrt web UI. Tapping a tile filters the list.
