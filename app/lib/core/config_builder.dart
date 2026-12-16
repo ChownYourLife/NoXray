@@ -1106,55 +1106,68 @@ class XrayConfigBuilder {
     return direct;
   }
 
+  /// Domains to look up directly (true) or through the proxy (false), in routing order: the first
+  /// match wins in Xray's DNS too, so a name resolves the same way its traffic goes.
+  List<(bool, List<String>)> _dnsGroups(RoutingMode mode) {
+    final groups = <(bool, List<String>)>[];
+    if (mode == RoutingMode.direct) return groups;
+    void add(bool direct, Iterable<String> domains) {
+      if (domains.isEmpty) return;
+      if (groups.isEmpty || groups.last.$1 != direct) groups.add((direct, []));
+      groups.last.$2.addAll(domains);
+    }
+
+    if (mode == RoutingMode.rule) {
+      for (final rule in _routing.rules) {
+        if (!rule.enabled || rule.outbound.kind == RuleOutboundKind.block) continue;
+        add(rule.outbound.kind == RuleOutboundKind.direct,
+            rule.domains.map(normalizeDomainMatcher).whereType<String>());
+      }
+    }
+    if (_routing.bypassLAN) add(true, _lanDomains);
+    if (mode == RoutingMode.rule && _routing.bypassIran) add(true, _iranDomainMatchers());
+    // Everything unmatched already goes to the remote server.
+    if (groups.isNotEmpty && !groups.last.$1) groups.removeLast();
+    return groups;
+  }
+
   Json _dnsObject(RoutingMode mode, List<String> serverDomains) {
     final servers = <Object>[];
     final remoteRaw = _settings.dns.remoteServer.trim();
     final remoteAddr = _tunSafeDns(remoteRaw.isEmpty ? 'https://1.1.1.1/dns-query' : remoteRaw, 'Remote');
     final remoteIsLocalhost = remoteAddr.toLowerCase() == 'localhost';
     servers.add(remoteIsLocalhost ? 'localhost' : {'address': remoteAddr, 'tag': dnsRemoteTag});
-    if (_tun != null && serverDomains.isNotEmpty) {
-      // Server addresses must never depend on the proxy they lead to.
-      for (final address in _bootstrapDnsServers()) {
-        servers.add({
-          'address': address,
-          'domains': serverDomains,
-          'skipFallback': true,
-          'tag': dnsDirectTag,
-        });
+    final groups = _dnsGroups(mode);
+    final directAddr = groups.isEmpty ? null : _effectiveDirectDns();
+    if (_tun != null) {
+      // Server addresses must never depend on the proxy they lead to, nor the direct resolver's
+      // own host name on itself.
+      final resolverHost = directAddr == null ? '' : Uri.tryParse(directAddr)?.host ?? '';
+      final bootstrapDomains = {
+        ...serverDomains,
+        if (resolverHost.isNotEmpty && !resolverHost.trimChars('[]').isIpAddress) 'full:$resolverHost',
+      }.toList();
+      if (bootstrapDomains.isNotEmpty) {
+        for (final address in _bootstrapDnsServers()) {
+          servers.add({
+            'address': address,
+            'domains': bootstrapDomains,
+            'skipFallback': true,
+            'tag': dnsDirectTag,
+          });
+        }
       }
     }
-    if (mode == RoutingMode.rule && _routing.bypassIran) {
-      // Proxied user rules (such as .ir sites routed via proxy) must resolve remotely before
-      // bypassIran sends all remaining Iranian domains to direct DNS.
-      final proxiedDomains = <String>[];
-      for (final r in _routing.rules) {
-        if (!r.enabled) continue;
-        final kind = r.outbound.kind;
-        if (kind != RuleOutboundKind.proxy &&
-            kind != RuleOutboundKind.node &&
-            kind != RuleOutboundKind.chain) {
-          continue;
-        }
-        proxiedDomains.addAll(r.domains.map(normalizeDomainMatcher).whereType<String>());
-      }
-      if (proxiedDomains.isNotEmpty) {
-        servers.add({
-          'address': remoteAddr,
-          'domains': proxiedDomains,
-          'skipFallback': true,
-          if (!remoteIsLocalhost) 'tag': dnsRemoteTag,
-        });
-      }
-      final domains = _iranDomainMatchers();
-      if (domains.isNotEmpty) {
-        final directAddr = _effectiveDirectDns();
-        servers.add({
-          'address': directAddr,
-          'domains': domains,
-          'skipFallback': true,
-          if (directAddr.toLowerCase() != 'localhost') 'tag': dnsDirectTag,
-        });
-      }
+    for (final (direct, domains) in groups) {
+      servers.add({
+        'address': direct ? directAddr! : remoteAddr,
+        'domains': domains,
+        'skipFallback': true,
+        // Without this, a failed direct lookup is retried through the proxy.
+        if (direct) 'finalQuery': true,
+        if (direct ? directAddr!.toLowerCase() != 'localhost' : !remoteIsLocalhost)
+          'tag': direct ? dnsDirectTag : dnsRemoteTag,
+      });
     }
     final dns = <String, dynamic>{};
     final hosts = _parseHosts(_settings.dns.hosts);
@@ -1186,6 +1199,8 @@ class XrayConfigBuilder {
     '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', //
     '224.0.0.0/4', '255.255.255.255/32', '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
   ];
+
+  static const _lanDomains = ['full:localhost', 'domain:local', 'domain:lan'];
 
   List<String> _iranDomainMatchers() {
     final domains = ['domain:ir'];
@@ -1267,7 +1282,7 @@ class XrayConfigBuilder {
       if (_routing.bypassLAN) {
         add({'ip': privateCIDRs, 'outboundTag': directTag});
         add({
-          'domain': ['full:localhost', 'domain:local', 'domain:lan'],
+          'domain': _lanDomains,
           'outboundTag': directTag
         });
       }
