@@ -17,6 +17,7 @@ import (
 	mdns "github.com/miekg/dns"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/stats"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
 	"github.com/xtls/xray-core/proxy/tailscale"
@@ -244,5 +245,136 @@ func TestOutbound(t *testing.T) {
 			t.Error("asked to sign in again: ", s)
 		}
 		x.Close()
+	}
+}
+
+// Behind another outbound, nothing may leave this device by itself: not its sign-in, its relay
+// connections, its name lookups or its search for direct paths.
+func TestChain(t *testing.T) {
+	netns.SetEnabled(false)
+	defer netns.SetEnabled(true)
+	const peerPort = 41999
+	stun, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stun.Close()
+	strangers := make(chan net.Addr, 100) // who looks for its own address, the peer aside
+	go func() {
+		b := make([]byte, 1500)
+		for {
+			_, from, err := stun.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			if from.(*net.UDPAddr).Port != peerPort {
+				strangers <- from
+			}
+		}
+	}()
+	derpMap := integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1")
+	for _, region := range derpMap.Regions {
+		region.Nodes[0].STUNPort = stun.LocalAddr().(*net.UDPAddr).Port
+	}
+	control := &testcontrol.Server{
+		DERPMap: derpMap, DNSConfig: &tailcfg.DNSConfig{Proxied: true}, MagicDNSDomain: "tail-scale.ts.net", AllOnline: true, Logf: logger.Discard,
+	}
+	control.HTTPTestServer = httptest.NewServer(control)
+	defer control.HTTPTestServer.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	peer := &tsnet.Server{Dir: t.TempDir(), Hostname: "peer", ControlURL: control.BaseURL(), UserLogf: logger.Discard, Port: peerPort}
+	defer peer.Close()
+	status, err := peer.Up(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := peer.Listen("tcp", ":7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go echo(c)
+		}
+	}()
+
+	start := func(dialerProxy string) *core.Instance {
+		// Only Xray's DNS knows control.test, so looking it up on this network fails.
+		config, err := serial.LoadJSONConfig(strings.NewReader(fmt.Sprintf(`{
+			"log": {"loglevel": "warning"}, "stats": {}, "policy": {"system": {"statsOutboundUplink": true}},
+			"dns": {"hosts": {"control.test": "127.0.0.1"}},
+			"outbounds": [
+				{"protocol": "tailscale", "settings": {"stateDir": %q, "hostname": "chained", "controlUrl": %q},
+				 "streamSettings": {"sockopt": {"dialerProxy": %q}}},
+				{"tag": "front", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}
+			]}`, t.TempDir(), strings.Replace(control.BaseURL(), "127.0.0.1", "control.test", 1), dialerProxy)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		instance, err := core.New(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return instance
+	}
+	dial := func(x *core.Instance) net.Conn {
+		c, err := core.Dial(ctx, x, xnet.TCPDestination(xnet.ParseAddress(status.TailscaleIPs[0].String()), 7))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	x := start("front")
+	defer x.Close()
+	c := dial(x)
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(40 * time.Second))
+	message := make([]byte, 1<<20)
+	go c.Write(message)
+	if _, err := io.ReadFull(c, message); err != nil {
+		t.Fatal("peer behind another outbound: ", err)
+	}
+	counter := x.GetFeature(stats.ManagerType()).(stats.Manager).GetCounter("outbound>>>front>>>traffic>>>uplink")
+	if counter == nil || counter.Value() < int64(len(message)) {
+		t.Error("the relay connection went around the other outbound")
+	}
+	time.Sleep(3 * time.Second) // the search for direct paths goes on in the background
+	select {
+	case from := <-strangers:
+		t.Error("UDP left from ", from)
+	default:
+	}
+	lc, _ := peer.LocalClient()
+	if status, err = lc.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range status.Peer {
+		if p.HostName == "chained" && p.CurAddr != "" {
+			t.Error("a direct path to ", p.CurAddr)
+		}
+	}
+
+	// Without the other outbound it must fail, not connect by itself.
+	nodes := control.NumNodes()
+	y := start("gone")
+	c = dial(y)
+	defer c.Close()
+	time.AfterFunc(5*time.Second, func() { y.Close() })
+	go c.Write([]byte("hello"))
+	if _, err := io.ReadFull(c, make([]byte, 5)); err == nil {
+		t.Error("connected without the outbound in front of it")
+	}
+	if control.NumNodes() != nodes {
+		t.Error("signed in without the outbound in front of it")
 	}
 }

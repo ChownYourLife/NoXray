@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
+	"tailscale.com/types/key"
 )
 
 // StatusFile, in the state folder, tells NoXray where sign-in stands. It outlives the process.
@@ -53,7 +55,10 @@ func init() {
 	// Tailscale would otherwise upload its logs to log.tailscale.com.
 	envknob.SetNoLogsNoSupport()
 	common.Must(common.RegisterConfig((*Config)(nil), func(ctx context.Context, config interface{}) (interface{}, error) {
-		h := &Handler{config: config.(*Config)}
+		h := &Handler{config: config.(*Config), instance: core.MustFromContext(ctx)}
+		if s, _ := session.StreamSettingsFromContext(ctx).(*internet.MemoryStreamConfig); s != nil && s.SocketSettings != nil {
+			h.dialerProxy = s.SocketSettings.DialerProxy
+		}
 		return h, core.RequireFeatures(ctx, func(d dns.Client, p policy.Manager) {
 			h.dns = d
 			h.policy = p
@@ -65,14 +70,17 @@ func init() {
 type device struct {
 	*tsnet.Server
 	cancel context.CancelFunc
+	chain  *chain        // nil when it connects by itself
 	ready  chan struct{} // closed when signed in, connected and the exit node is set
 	suffix string        // the tailnet's MagicDNS domain; set before ready
 }
 
 type Handler struct {
-	config *Config
-	dns    dns.Client
-	policy policy.Manager
+	config      *Config
+	instance    *core.Instance
+	dialerProxy string // the outbound in front of this one
+	dns         dns.Client
+	policy      policy.Manager
 
 	mu     sync.Mutex
 	device *device
@@ -119,8 +127,18 @@ func (h *Handler) start() (*device, error) {
 		cancel: cancel,
 		ready:  make(chan struct{}),
 	}
-	err := d.Start()
-	if err == nil {
+	var err error
+	if h.dialerProxy != "" {
+		d.chain, err = startChain(h.config.StateDir, func(destination net.Destination) (net.Conn, error) {
+			return core.Dial(session.SetForcedOutboundTagToContext(ctx, h.dialerProxy), h.instance, destination)
+		})
+		if err != nil {
+			cancel()
+			return nil, errors.New("couldn't start Tailscale behind ", h.dialerProxy).Base(err)
+		}
+		d.SystemDial = d.chain.DialContext
+	}
+	if err = d.Start(); err == nil {
 		var watcher interface {
 			Next() (ipn.Notify, error)
 			Close() error
@@ -132,12 +150,20 @@ func (h *Handler) start() (*device, error) {
 		}
 	}
 	if err != nil {
-		cancel()
-		d.Server.Close()
+		d.close()
 		return nil, errors.New("couldn't start Tailscale").Base(err)
 	}
 	h.device = d
 	return d, nil
+}
+
+func (d *device) close() error {
+	d.cancel()
+	err := d.Server.Close()
+	if d.chain != nil {
+		d.chain.Close(d.Dir)
+	}
+	return err
 }
 
 func (h *Handler) status() (s Status) {
@@ -218,6 +244,10 @@ func (h *Handler) configure(ctx context.Context, d *device) error {
 	}
 	if status.CurrentTailnet != nil {
 		d.suffix = strings.ToLower(strings.Trim(status.CurrentTailnet.MagicDNSSuffix, "."))
+	}
+	if d.chain != nil {
+		// Mullvad's servers have no relay: their traffic would leave from this network.
+		maps.DeleteFunc(status.Peer, func(_ key.NodePublic, p *ipnstate.PeerStatus) bool { return p.Location != nil })
 	}
 	prefs := ipn.Prefs{RouteAll: true}
 	if h.config.ExitNode == "" {
@@ -371,8 +401,7 @@ func (h *Handler) Close() error {
 	if h.device == nil {
 		return nil
 	}
-	h.device.cancel()
-	err := h.device.Server.Close()
+	err := h.device.close()
 	h.device = nil
 	return err
 }

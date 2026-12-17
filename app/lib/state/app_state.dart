@@ -742,9 +742,9 @@ class AppState extends ChangeNotifier {
     _tunRestartAttempts = 0;
     final wasBlocking = killSwitchEngaged;
     try {
-      final node = target.isNode ? store.node(target.id) : null;
-      if (node != null && _needsSignIn(node)) {
-        await _orCancel(signInToTailscale(node));
+      final device = store.tailscaleIn(target);
+      if (device != null && _needsSignIn(device)) {
+        await _orCancel(signInToTailscale(device, through: target));
       }
       if (usesVpn) {
         await _startVpn(target);
@@ -1423,9 +1423,12 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
-  /// One Tailscale device can't run twice, and the old outbound stays in the core after a swap.
-  static Object _tailscaleIn(Json config) =>
-      [for (final o in config['outbounds'] as List? ?? const []) if (o is Map && o['protocol'] == 'tailscale') o];
+  /// One Tailscale device can't run twice, and the old outbound stays in the core after a swap, as
+  /// do the servers in front of it.
+  static Object _tailscaleIn(Json config) => [
+        for (final o in config['outbounds'] as List? ?? const [])
+          if (o is Map && (o['protocol'] == 'tailscale' || '${o['tag']}'.startsWith('tailnet-hop'))) o
+      ];
 
   Future<bool> _tryHotSwap(Target target, Json sameTagMap) async {
     final xray = CoreManager.locate();
@@ -1898,7 +1901,7 @@ class AppState extends ChangeNotifier {
       final status = TailscaleStatus.read(Paths.tailscaleDir, node);
       if (status.state != 'sign-in' || status.url.isEmpty || status.url == _expiredLink) continue;
       _expiredLink = status.url;
-      if (_runningTarget == Target.node(node.id)) {
+      if (_runningTarget case final running? when store.tailscaleIn(running) == node) {
         show(tr('Tailscale needs you to sign in again. Disconnect, then connect.'), error: true);
       } else {
         show(tr('Sign in to Tailscale in your browser.'));
@@ -1921,16 +1924,18 @@ class AppState extends ChangeNotifier {
 
   /// Signs [node] in with a core of its own, before any traffic depends on it: the browser couldn't
   /// load the sign-in page through a server that isn't connected yet.
-  Future<void> signInToTailscale(Node node) =>
-      _signIns[node.id] ??= _signInToTailscale(node).whenComplete(() => unawaited(_signIns.remove(node.id)));
+  /// With a chain that ends in it as [through], the sign-in takes that chain too.
+  Future<void> signInToTailscale(Node node, {Target? through}) => _signIns[node.id] ??=
+      _signInToTailscale(node, through ?? Target.node(node.id)).whenComplete(() => unawaited(_signIns.remove(node.id)));
 
-  Future<void> _signInToTailscale(Node node) async {
+  Future<void> _signInToTailscale(Node node, Target target) async {
     final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) throw NxError(missingCoreMessage);
     final port = (await Net.freePorts(1)).firstOrNull;
     if (port == null) throw NxError('No free local ports');
-    final built = XrayConfigBuilder(AppStore()..nodes = [node], tailscaleDir: Paths.tailscaleDir)
-        .buildLatencyTest([(Target.node(node.id), port)], tun: tunRunning ? _tunContext : null);
+    final nodes = target.isNode ? [node] : store.nodes;
+    final built = XrayConfigBuilder(AppStore()..nodes = nodes..chains = store.chains, tailscaleDir: Paths.tailscaleDir)
+        .buildLatencyTest([(target, port)], tun: tunRunning ? _tunContext : null);
     if (built.failures[0] case final failure?) throw NxError(failure);
     final status = TailscaleStatus.file(Paths.tailscaleDir, node);
     if (status.existsSync()) status.deleteSync();
@@ -2396,9 +2401,9 @@ class AppState extends ChangeNotifier {
   Future<void> testLatency(List<Target> targets, {int rounds = 1, Duration? timeout}) async {
     // A Tailscale device can't run in a test core while the main one may be running it.
     final pending = targets
-        .where((t) => !testing.contains(t.id) && store.node(t.id)?.proto != ProxyProtocol.tailscale)
+        .where((t) => !testing.contains(t.id) && store.tailscaleIn(t) == null)
         .toList();
-    if (targets.length == 1 && store.node(targets.single.id)?.proto == ProxyProtocol.tailscale) {
+    if (targets.length == 1 && store.tailscaleIn(targets.single) != null) {
       show(tr("Tailscale servers don't have a delay test."));
     }
     if (pending.isEmpty) return;

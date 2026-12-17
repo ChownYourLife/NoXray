@@ -1130,6 +1130,13 @@ class AppStore {
     return null;
   }
 
+  /// The Tailscale server that [target] is or, as a chain, ends in.
+  Node? tailscaleIn(Target target) {
+    final hops = target.isChain ? chain(target.id) : null;
+    final last = target.isNode ? node(target.id) : (hops == null || hops.isGroup ? null : node(hops.hops.lastOrNull ?? ''));
+    return last?.proto == ProxyProtocol.tailscale ? last : null;
+  }
+
   ProxyChain? chain(String id) {
     for (final c in chains) {
       if (c.id == id) return c;
