@@ -22,10 +22,17 @@ func main() {
 	noTProxy := flag.Bool("no-tproxy", false, "disable nftables and policy routing (for local dev/testing)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	probe := flag.Bool("probe", false, "run one isolated latency test from stdin")
+	signIn := flag.String("sign-in", "", "sign in the Tailscale device in this folder, with the config from stdin")
 	bootGuard := flag.Bool("boot-guard", false, "install the configured kill switch before networking starts")
 	flag.Parse()
 	if *probe {
 		fmt.Println(runProbe(os.Stdin))
+		return
+	}
+	if *signIn != "" {
+		if err := runSignIn(os.Stdin, *signIn); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 

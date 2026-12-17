@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,7 @@ type FirewallConfig struct {
 	KillSwitch    bool
 	LANDevice     string
 	PrivateDirect []netip.Prefix
+	Tailnet       bool // the config carries 100.64.0.0/10 to the user's Tailscale devices
 }
 
 var (
@@ -64,7 +66,11 @@ func RenderNftRules(cfg FirewallConfig) string {
 
 	var b strings.Builder
 	b.WriteString(reset + "table inet noxray {\n")
-	b.WriteString(formatNftSet("bypass_v4", "ipv4_addr", bypassV4CIDRs))
+	bypassV4 := bypassV4CIDRs
+	if cfg.Tailnet {
+		bypassV4 = slices.DeleteFunc(slices.Clone(bypassV4), func(s string) bool { return s == tailnetCIDR })
+	}
+	b.WriteString(formatNftSet("bypass_v4", "ipv4_addr", bypassV4))
 	b.WriteString(formatNftSet("bypass_v6", "ipv6_addr", bypassV6CIDRs))
 
 	if cfg.Mode == FirewallTProxy {

@@ -8,6 +8,8 @@ on:
   push:
     paths:
       - "openwrt/**"
+      - "app/core/**"
+      - "app/tool/overlay.sh"
       - "app/tool/xray_core.env"
       - ".github/workflows/openwrt.yml"
 
