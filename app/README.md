@@ -173,8 +173,12 @@ stays as it is. It adds about 14 MB to each core binary.
   addresses, because `tsnet` would otherwise send them out directly.
 - `TAILSCALE_VERSION` in `tool/xray_core.env` pins the library. Change it and rebuild to update.
 - The core is built with `ts_omit_logtail`, which removes Tailscale's log upload.
-- A Tailscale server can't be part of a chain, a group or Auto, and has no delay test: one device
-  can't run in two cores at once.
+- A Tailscale server can be the last server of a chain, through `dialerProxy` like the others.
+  `chain.go` then sends its sign-in, name lookups and relay traffic through the servers before it, and
+  turns off Tailscale's UDP and pings, which would leave from the user's own network. A chained
+  device therefore always uses a relay, and can't use Mullvad exit nodes, which have none.
+- It can't be part of a group or Auto, and has no delay test: one device can't run in two cores at
+  once.
 - With Headscale, devices are found by name only if their names end in `ts.net`. Their addresses
   always work.
 

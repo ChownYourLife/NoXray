@@ -152,6 +152,7 @@ class XrayConfigBuilder {
       }
 
       final mode = _routing.mode;
+      _running.clear();
       var outbounds = <Json>[..._signedInOutbounds(target, proxyOutboundTag)];
       final targetTags = <Target, String>{target: proxyOutboundTag};
 
@@ -210,12 +211,18 @@ class XrayConfigBuilder {
       // The user's Tailscale devices stay reachable whichever server is selected.
       _tailnetTag = null;
       if (mode != RoutingMode.direct && tailscaleDir != null) {
-        final tailnets = store.nodes.where(_isSignedIn).map((n) => Target.node(n.id));
-        final running = tailnets.where(targetTags.containsKey).firstOrNull;
+        final running = outbounds.where((o) => o['protocol'] == 'tailscale').firstOrNull;
         if (running != null) {
-          _tailnetTag = targetTags[running];
-        } else if (tailnets.firstOrNull case final tailnet?) {
-          outbounds.addAll(_targetOutbounds(tailnet, _tailnetTag = 'tailnet'));
+          _tailnetTag = '${running['tag']}';
+        } else if (store.nodes.where(_isSignedIn).firstOrNull case final device?) {
+          // A chain that ends in the device is how the user wants it reached, so never go around it.
+          final chain = store.chains.where((c) => c.hops.length > 1 && store.tailscaleIn(Target.chain(c.id)) == device).firstOrNull;
+          try {
+            outbounds.addAll(_targetOutbounds(chain == null ? Target.node(device.id) : Target.chain(chain.id), 'tailnet'));
+            _tailnetTag = 'tailnet';
+          } on ConfigBuildError catch (e) {
+            _warn('${e.message} Your Tailscale devices can\'t be reached.');
+          }
         }
       }
       outbounds.add(_directOutbound());
@@ -410,12 +417,20 @@ class XrayConfigBuilder {
   /// [_targetOutbounds] for a config that carries traffic: a Tailscale server has to be signed in
   /// first, as the browser couldn't load the sign-in page through it.
   List<Json> _signedInOutbounds(Target target, String tag) {
-    final node = target.isNode ? _nodes[target.id] : null;
-    if (tailscaleDir != null && node?.proto == ProxyProtocol.tailscale && !_isSignedIn(node!)) {
-      throw ConfigBuildError('“${node.displayName}”: sign in to Tailscale first.');
+    final device = store.tailscaleIn(target);
+    if (tailscaleDir != null && device != null) {
+      if (!_isSignedIn(device)) throw ConfigBuildError('“${device.displayName}”: sign in to Tailscale first.');
+      if (_running.contains(device.id)) {
+        throw ConfigBuildError('“${device.displayName}” can\'t run twice, by itself and in a chain or in two chains.');
+      }
     }
-    return _targetOutbounds(target, tag);
+    final outbounds = _targetOutbounds(target, tag);
+    if (device != null) _running.add(device.id);
+    return outbounds;
   }
+
+  /// The Tailscale devices in the config so far.
+  final Set<String> _running = {};
 
   List<Json> _targetOutbounds(Target target, String tag) {
     if (target.isAuto) {
@@ -435,9 +450,10 @@ class XrayConfigBuilder {
     if (chain == null) throw ConfigBuildError('The selected chain no longer exists.');
     if (chain.hops.isEmpty) throw ConfigBuildError('Chain “${chain.name}” has no servers.');
     final hops = chain.hops.map((id) => _nodes[id]).whereType<Node>().toList();
-    // It dials by itself, and one device can't run twice, as it would in two places of a config.
-    if (hops.any((n) => n.proto == ProxyProtocol.tailscale)) {
-      throw ConfigBuildError('“${chain.name}”: Tailscale can\'t be part of a chain or group.');
+    if (hops.take(chain.isGroup ? hops.length : hops.length - 1).any((n) => n.proto == ProxyProtocol.tailscale)) {
+      throw ConfigBuildError(chain.isGroup
+          ? '“${chain.name}”: Tailscale can\'t be part of a group.'
+          : '“${chain.name}”: Tailscale can only be the last server of a chain.');
     }
     if (chain.isGroup) {
       // Deleted members are left out; the group works while one remains.

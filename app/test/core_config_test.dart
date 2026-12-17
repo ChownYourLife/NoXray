@@ -478,8 +478,29 @@ void main() {
     TailscaleStatus.file(base.path, tailscale)
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('{"state":"signed-in"}');
-    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
     expect(XrayConfigBuilder(store).autoCandidates(), [vless]);
+
+    // At the end of a chain it connects only through the servers before it, also while another server is
+    // selected: around them, the network would see the Tailscale server the chain hides.
+    List<Map> devices(Json config) =>
+        (config['outbounds'] as List).cast<Map>().where((o) => o['protocol'] == 'tailscale').toList();
+    final chained = build(const Target.chain('chain'), tun: tunContext);
+    expect(devices(chained).single['tag'], 'proxy');
+    expect(devices(chained).single['streamSettings'], {'sockopt': {'dialerProxy': 'proxy-hop1'}});
+    final besideChain = build(const Target.node('aaaa1111'), tun: tunContext);
+    expect(devices(besideChain).single['streamSettings'], {'sockopt': {'dialerProxy': 'tailnet-hop1'}});
+    expect((besideChain['outbounds'] as List).map((o) => o['tag']), containsAll(['proxy', 'tailnet-hop1', 'tailnet']));
+    // One device can't run twice: a rule for it alone is skipped.
+    store.routing.rules.add(RoutingRule()..domains = ['example.net']..outbound = const RuleOutbound.node('bbbb2222'));
+    expect(devices(build(const Target.chain('chain'))), hasLength(1));
+    store.routing.rules.removeLast();
+    store.chains.single.hops = ['bbbb2222', 'aaaa1111'];
+    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
+    store.chains.single
+      ..hops = ['aaaa1111', 'bbbb2222']
+      ..strategy = ProxyChain.strategies.first;
+    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
+    store.chains.clear();
 
     final beside = build(const Target.node('aaaa1111'), tun: tunContext);
     expect((beside['outbounds'] as List).where((o) => o['protocol'] == 'tailscale').single, {
@@ -508,7 +529,7 @@ void main() {
     expect(rulesOf(selected).firstWhere((r) => (r['ip'] as List?)?.contains('100.64.0.0/10') ?? false)['outboundTag'], 'proxy');
 
     if (!core.existsSync()) return;
-    for (final config in [beside, selected, build(const Target.node('aaaa1111'))]) {
+    for (final config in [beside, selected, chained, besideChain, build(const Target.node('aaaa1111'))]) {
       final file = File('${base.path}/config.json')..writeAsStringSync(jsonEncode(config));
       final run = await Process.run(core.path, ['run', '-test', '-c', file.path],
           environment: {'XRAY_LOCATION_ASSET': core.parent.path});

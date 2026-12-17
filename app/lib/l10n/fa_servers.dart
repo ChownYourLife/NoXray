@@ -98,6 +98,8 @@ const faServers = <String, String>{
   'Several servers in a row, or a group that switches on its own': 'چند سرور پشت سر هم، یا گروهی که خودش سرور را عوض می‌کند',
   'Traffic enters the first server and leaves for the internet from the last. Use a chain to hide your real address from the exit server, or to reach a server that is blocked from your network.':
       'ترافیک وارد سرور اول می‌شود و از سرور آخر به اینترنت می‌رود. از زنجیره استفاده کنید تا آدرس واقعی‌تان از سرور خروجی پنهان بماند، یا به سروری برسید که در شبکهٔ شما مسدود است.',
+  'Tailscale stays last. Its own connection goes through the servers before it, also while another server is selected.':
+      'Tailscale همیشه آخر می‌ماند. اتصال خودش از سرورهای قبل از آن رد می‌شود، حتی وقتی سرور دیگری انتخاب شده باشد.',
   'Add at least two servers to build a chain or a group.': 'برای ساختن زنجیره یا گروه دست‌کم دو سرور اضافه کنید.',
   'Selected': 'انتخاب‌شده',
   'You': 'شما',
