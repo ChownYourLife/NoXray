@@ -47,6 +47,7 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 - 📊 Subscription usage and expiry
 - 🔗 Multi-server proxy chains
 - 🧩 All major protocols
+- 🖧 Built-in Tailscale: reach your devices with any server, or browse through an exit node
 
 ## 💻 Platforms
 
@@ -116,6 +117,9 @@ This program will not transfer any information to other networked systems unless
 requested by the user or the person installing or operating it. In practice it connects only to:
 
 - the servers and subscription addresses you add;
+- Tailscale's servers (or your own control server), only if you add a Tailscale server. Tailscale then
+  sees this device the way it sees any device in your account. The logs its own app uploads are left
+  out of NoXray;
 - GitHub, on Windows at startup, to see whether a newer NoXray release exists;
 - GitHub, once a week by default, to update the geo files (you can change their addresses or turn
   the updates off in Settings);
@@ -128,7 +132,8 @@ None of these get anything about you beyond what any web request carries, such a
 ## 📄 License
 
 NoXray is under the [MIT License](LICENSE). The Xray core it ships is under the Mozilla Public
-License 2.0 (its `LICENSE` file is next to it), and Wintun is under its own license.
+License 2.0 (its `LICENSE` file is next to it). The Tailscale library inside the core is under the
+BSD 3-Clause License, and Wintun is under its own license.
 
 <div align="center">
 

@@ -1,5 +1,6 @@
 # Builds NoDelay's Xray core for Windows from source: the fork and commit pinned in
-# tool\xray_core.env, compiled the same way as on the NoDelay servers. NoXray ships only this core.
+# tool\xray_core.env, compiled the same way as on the NoDelay servers, plus NoXray's own Tailscale
+# outbound (core\). NoXray ships only this core.
 #
 # Usage: powershell -ExecutionPolicy Bypass -File tool\build_core.ps1 [-Arch x64|arm64] [-Force]
 #   -Arch   default: this computer's
@@ -97,13 +98,38 @@ function Download-Hint {
     Write-Host "(for example `$env:GOPROXY = 'https://goproxy.io,direct'), or connect through a proxy first." -ForegroundColor Yellow
 }
 
+# NoXray's own outbounds (core\) and the modules they need go over the checkout only while Go builds:
+# the checkout, which can be yours (XRAY_SRC), stays as it is.
+$Tailscale = "tailscale.com@" + $pin["TAILSCALE_VERSION"]
+$Overlay = Join-Path $OutRoot "overlay"
+New-Item -ItemType Directory -Force -Path $Overlay | Out-Null
+Copy-Item -Force (Join-Path $Src "go.mod"), (Join-Path $Src "go.sum") $Overlay
+$Own = Join-Path $AppDir "core"
+$replace = [ordered]@{}
+$ownHash = ""
+foreach ($file in Get-ChildItem -Recurse -File -Filter *.go $Own | Where-Object { $_.Name -notlike "*_test.go" } | Sort-Object FullName) {
+    $replace[(Join-Path $Src $file.FullName.Substring($Own.Length + 1))] = $file.FullName
+    $ownHash += (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.Substring(0, 12)
+}
+# Without a BOM, which Go's JSON reader refuses.
+[IO.File]::WriteAllText((Join-Path $Overlay "overlay.json"), (@{ Replace = $replace } | ConvertTo-Json))
+
 Push-Location $Src
 try {
+    $get = Try-Run go @("get", "-modfile=$Overlay\go.mod", $Tailscale)
+    if ($get.Code -ne 0) { Write-Host $get.Output; Download-Hint; Fail "Go couldn't download $Tailscale." }
+    # Go picks its version by the checkout's go.mod, and Tailscale may need a newer one.
+    if (-not $env:GOTOOLCHAIN) {
+        $env:GOTOOLCHAIN = "go" + (Select-String -Path "$Overlay\go.mod" -Pattern '^go\s+([0-9.]+)' | Select-Object -First 1).Matches.Groups[1].Value + "+auto"
+    }
+    # ts_omit_logtail: leaves out Tailscale's log upload.
+    $env:GOFLAGS = "$env:GOFLAGS -mod=mod '-modfile=$Overlay\go.mod' '-overlay=$Overlay\overlay.json' -tags=ts_omit_logtail".Trim()
     $Module = (& go list -m)
     if ($LASTEXITCODE -ne 0) { Download-Hint; Fail "Go couldn't prepare the build." }
     $GoVersion = (& go env GOVERSION)
+    $TailscaleDir = (& go list -m -f "{{.Dir}}" tailscale.com)
 } finally { Pop-Location }
-if (-not $env:XRAY_SRC) { $Stamp = "$Repo@$Commit $GoVersion" }
+if (-not $env:XRAY_SRC) { $Stamp = "$Repo@$Commit $GoVersion $Tailscale own:$ownHash" }
 
 # --- Geo files ----------------------------------------------------------------------------------
 
@@ -169,8 +195,10 @@ $repoUrl = $Repo -replace '\.git$', ''
 @(
     "NoDelay's Xray core, licensed under the Mozilla Public License 2.0 (see LICENSE).",
     "Source code: $repoUrl at commit $Commit",
-    "Built with ${GoVersion}: CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags=`"-s -w -buildid= -X $Module/core.build=$Build`" ./main"
-) | Set-Content -Encoding ASCII (Join-Path $Dir "SOURCE.txt")
+    "Built with ${GoVersion}: CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags=ts_omit_logtail -ldflags=`"-s -w -buildid= -X $Module/core.build=$Build`" ./main",
+    "It also contains NoXray's Tailscale outbound (https://github.com/ChownYourLife/NoXray, app/core) and $Tailscale, under this license:",
+    ""
+) + (Get-Content (Join-Path $TailscaleDir "LICENSE")) | Set-Content -Encoding ASCII (Join-Path $Dir "SOURCE.txt")
 foreach ($file in @("geoip.dat", "geosite.dat")) {
     $geo = Join-Path $GeoDir $file
     if (Test-Path $geo) { Copy-Item -Force $geo (Join-Path $Dir $file) }

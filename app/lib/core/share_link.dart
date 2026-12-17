@@ -527,7 +527,8 @@ class ProxyLink {
   // MARK: Export
 
   /// Whether [export] gives a link for this node, without making it.
-  static bool canExport(Node node) => node.proto != ProxyProtocol.http && node.proto != ProxyProtocol.custom;
+  static bool canExport(Node node) =>
+      !const {ProxyProtocol.http, ProxyProtocol.tailscale, ProxyProtocol.custom}.contains(node.proto);
 
   /// Builds a share link for a node (null for protocols without a standard link format).
   static String? export(Node node) {
@@ -576,7 +577,7 @@ class ProxyLink {
         q.add(('mtu', '${w.mtu}'));
         if (w.keepAlive > 0) q.add(('keepalive', '${w.keepAlive}'));
         return 'wireguard://${Pct.encode(w.secretKey)}@$host:${node.port}?${_queryString(q)}#$name';
-      case ProxyProtocol.http || ProxyProtocol.custom:
+      case ProxyProtocol.http || ProxyProtocol.tailscale || ProxyProtocol.custom:
         return null;
     }
   }

@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/custom_config.dart';
 import 'package:noxray/core/models.dart';
+import 'package:noxray/core/tailscale.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
 import 'package:noxray/platform/core_manager.dart';
@@ -435,6 +436,85 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('Tailscale: an imported id stays in its folder, and only web links are opened', () {
+    expect(TailscaleStatus.folder('/base', '../../Documents'), '/base/device-______Documents');
+    expect(TailscaleStatus.folder('/base', ''), '/base/device-');
+    final base = Directory.systemTemp.createTempSync('noxray-tailscale');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final node = Node();
+    for (final (link, opened) in [('https://login.tailscale.com/a/1', 'https://login.tailscale.com/a/1'), ('file:///etc/passwd', '')]) {
+      TailscaleStatus.file(base.path, node)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"state":"sign-in","url":"$link"}');
+      expect(TailscaleStatus.read(base.path, node).url, opened);
+    }
+  });
+
+  test('Tailscale: devices are reachable with any server once signed in, in configs the core takes', () async {
+    final base = Directory.systemTemp.createTempSync('noxray-tailscale');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final vless = Node()
+      ..id = 'aaaa1111'
+      ..address = 'example.com'
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    final tailscale = Node()
+      ..id = 'bbbb2222'
+      ..proto = ProxyProtocol.tailscale
+      ..address = 'home'
+      ..controlURL = 'https://headscale.example.org';
+    final store = AppStore()
+      ..nodes = [vless, tailscale]
+      ..chains = [ProxyChain()..id = 'chain'..hops = ['aaaa1111', 'bbbb2222']];
+    const tunContext = TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['8.8.8.8']);
+    Json build(Target target, {TunContext? tun}) =>
+        XrayConfigBuilder(store, tailscaleDir: base.path).buildMain(target, tun: tun);
+    List<Map> rulesOf(Json config) => (at(config, ['routing', 'rules']) as List).cast<Map>();
+
+    // Not signed in: it can't carry anything yet, and the other servers work without it.
+    expect(() => build(const Target.node('bbbb2222')), throwsA(isA<ConfigBuildError>()));
+    expect((build(const Target.node('aaaa1111'))['outbounds'] as List).map((o) => o['protocol']), isNot(contains('tailscale')));
+
+    TailscaleStatus.file(base.path, tailscale)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('{"state":"signed-in"}');
+    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
+    expect(XrayConfigBuilder(store).autoCandidates(), [vless]);
+
+    final beside = build(const Target.node('aaaa1111'), tun: tunContext);
+    expect((beside['outbounds'] as List).where((o) => o['protocol'] == 'tailscale').single, {
+      'tag': 'tailnet',
+      'protocol': 'tailscale',
+      'settings': {
+        'stateDir': '${base.path}/device-bbbb2222',
+        'hostname': 'noxray',
+        'controlUrl': 'https://headscale.example.org',
+        'exitNode': 'home',
+      },
+    });
+    final rules = rulesOf(beside);
+    int ruleFor(String ip) => rules.indexWhere((r) => (r['ip'] as List?)?.contains(ip) ?? false);
+    expect(rules[ruleFor('100.64.0.0/10')]['outboundTag'], 'tailnet');
+    expect(ruleFor('100.64.0.0/10'), lessThan(ruleFor('192.168.0.0/16')));
+    final servers = (at(beside, ['dns', 'servers']) as List).whereType<Map>();
+    expect(servers.singleWhere((s) => s['address'] == '100.100.100.100')['domains'], ['domain:ts.net']);
+    expect(servers.firstWhere((s) => s['address'] == '8.8.8.8')['domains'],
+        containsAll(['domain:tailscale.com', 'full:headscale.example.org']),
+        reason: 'Tailscale must not look up its servers through itself');
+
+    // As the selected server it runs once, for the internet and the devices.
+    final selected = build(const Target.node('bbbb2222'), tun: tunContext);
+    expect((selected['outbounds'] as List).where((o) => o['protocol'] == 'tailscale').single['tag'], 'proxy');
+    expect(rulesOf(selected).firstWhere((r) => (r['ip'] as List?)?.contains('100.64.0.0/10') ?? false)['outboundTag'], 'proxy');
+
+    if (!core.existsSync()) return;
+    for (final config in [beside, selected, build(const Target.node('aaaa1111'))]) {
+      final file = File('${base.path}/config.json')..writeAsStringSync(jsonEncode(config));
+      final run = await Process.run(core.path, ['run', '-test', '-c', file.path],
+          environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+      expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+    }
+  });
 
   test('split DNS looks up everything routed direct with the direct resolver only, in rule order', () {
     final node = Node()

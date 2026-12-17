@@ -194,4 +194,11 @@ const faState = <String, String>{
   '{0}: {1}% data used · {2}.': '{0}: {1}٪ مصرف شده · {2}.',
   '{0}: {1}% of data used.': '{0}: {1}٪ از حجم مصرف شده است.',
   '{0}: {1}.': '{0}: {1}.',
+  "Tailscale servers don't have a delay test.": 'سرورهای Tailscale تست تأخیر ندارند.',
+  'Signed in to Tailscale.': 'وارد Tailscale شدید.',
+  'Sign in to Tailscale in your browser.': 'در مرورگر وارد Tailscale شوید.',
+  "Tailscale didn't sign in: {0}": 'ورود به Tailscale انجام نشد: {0}',
+  "Tailscale sign-in didn't finish. If your network needs an admin to approve devices, approve this one and try again.":
+      'ورود به Tailscale تمام نشد. اگر شبکهٔ شما برای افزودن دستگاه تأیید مدیر می‌خواهد، این دستگاه را تأیید کنید و دوباره امتحان کنید.',
+  'Tailscale needs you to sign in again. Disconnect, then connect.': 'باید دوباره وارد Tailscale شوید. اتصال را قطع و دوباره وصل کنید.',
 };

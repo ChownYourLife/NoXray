@@ -5,15 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../core/models.dart';
 import '../l10n/l10n.dart';
 import '../platform/system.dart';
+import 'node_editor.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum _Import { clipboard, file, url, qr }
+enum _Import { clipboard, file, url, qr, tailscale }
 
-/// The Import button's menu: clipboard, a file, a web address, or a QR code (the screen on
-/// desktop, the camera on phones). [anchor] is the button, in global coordinates.
+/// The Import button's menu: clipboard, a file, a web address, a QR code (the screen on
+/// desktop, the camera on phones), or a Tailscale sign-in. [anchor] is the button, in global coordinates.
 Future<void> showImportMenu(BuildContext context, Rect anchor) async {
   final state = AppScope.read(context);
   final picked = await showNxMenu<_Import>(context: context, anchor: anchor, items: [
@@ -24,9 +26,12 @@ Future<void> showImportMenu(BuildContext context, Rect anchor) async {
         value: _Import.qr,
         icon: Icons.qr_code_scanner_rounded,
         label: isDesktop ? tr('Scan a QR code on the screen') : tr('Scan a QR code')),
+    NxMenuAction(value: _Import.tailscale, icon: Icons.devices_rounded, label: tr('Sign in to Tailscale…')),
   ]);
   if (picked == null || !context.mounted) return;
   switch (picked) {
+    case _Import.tailscale:
+      await showNodeEditor(context, Node()..proto = ProxyProtocol.tailscale);
     case _Import.clipboard:
       await state.importFromClipboard();
     case _Import.file:
