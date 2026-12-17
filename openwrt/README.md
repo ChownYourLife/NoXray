@@ -6,7 +6,7 @@ Single-binary OpenWrt router client embedding NoDelay's custom Xray core (`app/t
 
 - OpenWrt with `fw4` and `nftables`. The firewall and DNS paths were tested on OpenWrt 25.12.6 in ARMv7 and ARM64 VMs. Older releases have not been retested.
 - A build for `arm64` (`aarch64`), `armv7` (`armv7l`), or `amd64` (`x86_64`)
-- ~65 MB free flash/overlay space (`~30 MB` binary + `~27 MB` geo files) and ~256+ MB RAM
+- ~80 MB free flash/overlay space (`~46 MB` binary + `~27 MB` geo files) and ~256+ MB RAM
 - Required router packages
   - `kmod-nft-tproxy`
   - `kmod-nft-socket`
@@ -53,6 +53,27 @@ The dashboard graph shows up to 60 seconds of proxy and direct traffic. Drag acr
 In **Chains**, use **Test delay** beside a chain or **Test all** to measure all chains and groups. The dashboard can also test the selected chain. Each result measures an HTTP request to the configured latency test URL through the ordered hops. Groups sample a member using a fresh instance of the configured balancer, so the member can differ from the live session. A failed request or timeout appears as **Failed**. Tests use up to two isolated processes and leave the active target unchanged.
 
 In **Routing**, select a destination to filter the list or search by name, address or target. The counts summarize rules, not traffic volume. Drag the priority number or use the arrows in the unfiltered list. Click **Add rule** to search the presets or build a custom match. Choose a destination and priority, review the preview and save. An enabled rule matches a listed domain or destination IP and must satisfy the additional filters. **Options** contains regional bypass, ad and QUIC blocking, and domain strategy.
+
+## Tailscale
+
+In **Servers**, click **+ Add server** and choose `tailscale`. Every field is optional: an exit node, an auth key and, for Headscale, the address of your control server. Save, click **Sign in** beside the server, then open the sign-in page. With an auth key you can skip the page.
+
+- When you connect to this server, internet traffic leaves through the exit node.
+- With any other server, your Tailscale devices (`100.64.0.0/10` and `*.ts.net`) stay reachable from the LAN. **Direct** mode turns this off.
+- In a chain Tailscale has to be the last server, and its own connection goes through the servers before it. It can't be in a group.
+- Tailscale always goes through its relay servers over TCP, so expect more latency than with the official client.
+- Only TCP and UDP reach your devices, so `ping` gets no answer. Devices are reachable over IPv4 only.
+- There is no delay test for Tailscale servers.
+
+`dnsmasq` drops private addresses in DNS answers, so `*.ts.net` names don't resolve on the LAN until you allow them:
+
+```sh
+uci add_list dhcp.@dnsmasq[0].rebind_domain='ts.net'
+uci commit dhcp
+/etc/init.d/dnsmasq restart
+```
+
+The router's Tailscale keys are in `/etc/noxray/tailscale`. Deleting the server in NoXray deletes its keys. Remove the device in your Tailscale or Headscale account too.
 
 ## Prevent unintended WAN traffic
 

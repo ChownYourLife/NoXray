@@ -117,23 +117,7 @@ download_hint() {
   echo "(for example GOPROXY=https://goproxy.io,direct), or connect through a proxy first." >&2
 }
 
-# NoXray's own outbounds (core/) and the modules they need go over the checkout only while Go builds:
-# the checkout, which can be yours (XRAY_SRC), stays as it is.
-TAILSCALE="tailscale.com@$(pin TAILSCALE_VERSION)"
-OVERLAY="$OUT_ROOT/overlay"
-mkdir -p "$OVERLAY"
-cp "$SRC/go.mod" "$SRC/go.sum" "$OVERLAY/"
-(cd "$SRC" && go get -modfile="$OVERLAY/go.mod" "$TAILSCALE" 2>/dev/null) || { download_hint; fail "Go couldn't download $TAILSCALE."; }
-# Go picks its version by the checkout's go.mod, and Tailscale may need a newer one.
-export GOTOOLCHAIN="${GOTOOLCHAIN:-go$(sed -n 's/^go \([0-9][0-9.]*\).*/\1/p' "$OVERLAY/go.mod" | head -1)+auto}"
-OWN_FILES="$(cd "$APP_DIR/core" && find . -type f -name '*.go' ! -name '*_test.go' | sed 's|^\./||' | LC_ALL=C sort)"
-{
-  echo '{"Replace": {'
-  while read -r file; do echo "\"$SRC/$file\": \"$APP_DIR/core/$file\","; done <<< "$OWN_FILES" | sed '$ s/,$//'
-  echo '}}'
-} > "$OVERLAY/overlay.json"
-# ts_omit_logtail: leaves out Tailscale's log upload.
-export GOFLAGS="$GOFLAGS -mod=mod '-modfile=$OVERLAY/go.mod' '-overlay=$OVERLAY/overlay.json' -tags=ts_omit_logtail"
+source "$APP_DIR/tool/overlay.sh"
 
 MODULE="$(cd "$SRC" && go list -m)" || { download_hint; fail "Go couldn't prepare the build."; }
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"

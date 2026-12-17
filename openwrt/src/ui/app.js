@@ -511,21 +511,43 @@ function renderNodeRow(n, subName) {
           <span>${esc(n.name || n.address || n.proto)}</span>
         </div>
         <div class="item-sub">
-          <span>${esc(n.address)}:${n.port || ""}</span>
+          <span>${n.proto === "tailscale" ? esc([n.address, n.controlURL].filter(Boolean).join(" · ")) : `${esc(n.address)}:${n.port || ""}`}</span>
           ${subName ? `<span class="badge blue">${esc(subName)}</span>` : ""}
           ${n.summary ? `<span>${esc(n.summary)}</span>` : ""}
         </div>
       </div>
       <div class="row-actions node-tools" onclick="event.stopPropagation()">
+        ${n.proto === "tailscale" ? signInButton(n) : `
         <button class="btn sm ping-btn" data-ping="${esc(n.id)}" title="${esc(t('pingHint'))}" aria-live="polite" aria-busy="${busy}" ${busy || pingBatch ? "disabled" : ""} onclick="pingNode(state.nodes.find(n => n.id === this.dataset.ping))">${pingLabel(n)}</button>
-        <button class="btn sm delay-btn" data-delay="${esc(n.id)}" title="${esc(t('testDelay'))}" ${delayPending.has(n.id) ? "disabled" : ""} onclick="testSingle(this.dataset.delay)">${routeIcon("arrow")}<bdi>${esc(delay)}</bdi></button>
+        <button class="btn sm delay-btn" data-delay="${esc(n.id)}" title="${esc(t('testDelay'))}" ${delayPending.has(n.id) ? "disabled" : ""} onclick="testSingle(this.dataset.delay)">${routeIcon("arrow")}<bdi>${esc(delay)}</bdi></button>`}
         <button class="btn sm" onclick="openNodeModal('${esc(n.id)}')">${esc(t("edit"))}</button>
-        <button class="btn sm" onclick="copyNodeLink('${esc(n.id)}')">${esc(t("copyLink"))}</button>
+        ${n.proto === "tailscale" ? "" : `<button class="btn sm" onclick="copyNodeLink('${esc(n.id)}')">${esc(t("copyLink"))}</button>`}
         <button class="btn sm" onclick="duplicateNode('${esc(n.id)}')">${esc(t("duplicate"))}</button>
         <button class="btn sm danger" onclick="deleteNode('${esc(n.id)}')">×</button>
       </div>
     </div>
   `;
+}
+
+function signInButton(n) {
+  const s = status.tailscale?.[n.id] || {};
+  if (s.state === "signed-in") return `<span class="badge blue">${esc(t("tsSignedIn"))}</span>`;
+  if (s.state === "sign-in" && s.url) return `<a class="btn sm primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(t("tsOpen"))}</a>`;
+  const busy = signingIn.has(n.id);
+  return `<button class="btn sm primary" ${busy ? "disabled" : ""} onclick="signIn('${esc(n.id)}')">${esc(t(busy ? "tsWaiting" : "tsSignIn"))}</button>`;
+}
+
+const signingIn = new Set();
+async function signIn(id) {
+  signingIn.add(id);
+  renderServers();
+  try {
+    const s = await api("POST", "/api/nodes/" + encodeURIComponent(id) + "/sign-in");
+    status.tailscale = {...status.tailscale, [id]: s};
+    if (s.state === "error") setErr(s.message);
+  } catch (e) { setErr(e.message); }
+  signingIn.delete(id);
+  renderServers();
 }
 
 function renderGroupChevron() {
@@ -1329,7 +1351,7 @@ function openNodeModal(id) {
       <div class="row-2">
         <label class="field"><span>Protocol</span>
           <select id="nProto" onchange="toggleNodeFields()">
-            ${["vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "wireguard", "custom"].map(p => `<option value="${p}" ${n.proto === p ? "selected" : ""}>${p}</option>`).join("")}
+            ${["vless", "vmess", "trojan", "shadowsocks", "socks", "http", "hysteria2", "wireguard", "tailscale", "custom"].map(p => `<option value="${p}" ${n.proto === p ? "selected" : ""}>${p}</option>`).join("")}
           </select>
         </label>
         <label class="field"><span>Name</span><input id="nName" value="${esc(n.name || "")}"></label>
@@ -1380,6 +1402,12 @@ function openNodeModal(id) {
           <label class="field"><span>WG Addresses</span><input id="nWgAddrs" value="${esc(n.wireguard?.addresses || "172.16.0.2/32")}"></label>
         </div>
       </div>
+      <div id="nTsFields" class="form-stack" style="display:none">
+        <label class="field"><span>${esc(t("tsExit"))}</span><input id="nTsExit" value="${esc(n.proto === "tailscale" ? n.address : "")}" placeholder="home-server"></label>
+        <label class="field"><span>${esc(t("tsKey"))}</span><input id="nTsKey" value="${esc(n.proto === "tailscale" ? n.password : "")}" placeholder="tskey-auth-…"></label>
+        <label class="field"><span>${esc(t("tsControl"))}</span><input id="nTsControl" value="${esc(n.controlURL || "")}" placeholder="https://headscale.example.com"></label>
+        <div class="muted">${esc(t("tsHint"))}</div>
+      </div>
       <div id="nCustomFields" style="display:none">
         <label class="field"><span>Custom Xray Outbound / Config JSON</span><textarea id="nCustomJSON" rows="10">${esc(n.customJSON || "")}</textarea></label>
       </div>
@@ -1394,7 +1422,8 @@ function openNodeModal(id) {
 
 function toggleNodeFields() {
   const p = document.getElementById("nProto").value;
-  document.getElementById("nStdFields").style.display = p === "custom" ? "none" : "block";
+  document.getElementById("nStdFields").style.display = p === "custom" || p === "tailscale" ? "none" : "block";
+  document.getElementById("nTsFields").style.display = p === "tailscale" ? "grid" : "none";
   document.getElementById("nCustomFields").style.display = p === "custom" ? "block" : "none";
   document.getElementById("nHyFields").style.display = p === "hysteria2" ? "grid" : "none";
   document.getElementById("nWgFields").style.display = p === "wireguard" ? "grid" : "none";
@@ -1449,6 +1478,11 @@ async function saveNodeModal(id) {
     },
     customJSON: document.getElementById("nCustomJSON").value,
   };
+  if (proto === "tailscale") {
+    node.address = document.getElementById("nTsExit").value.trim();
+    node.password = document.getElementById("nTsKey").value.trim();
+    node.controlURL = document.getElementById("nTsControl").value.trim();
+  }
   try {
     const res = await api("POST", "/api/nodes", node);
     state = res.state;
@@ -1519,7 +1553,7 @@ function openChainModal(kind, id) {
         ${["leastPing","leastLoad","roundRobin","random"].map(s=>`<option ${s===c.strategy?"selected":""}>${s}</option>`).join("")}
       </select></label>` : `<div class="muted">${t("hopsHint")}</div>`}
       <div id="chainPath"></div>
-      <select class="nx-select" id="chAdd" onchange="if(this.value){hopDraft.hops.push(this.value);renderHopDraft()}"></select>
+      <select class="nx-select" id="chAdd" onchange="if(this.value){hopDraft.hops.splice(hopDraft.hops.length-(endsInTailscale()?1:0),0,this.value);renderHopDraft()}"></select>
       <div id="hopError" role="alert"></div>
       <div class="row-actions" style="justify-content:flex-end">
         <button class="btn" onclick="closeModal()">${t("cancel")}</button>
@@ -1529,6 +1563,10 @@ function openChainModal(kind, id) {
   renderHopDraft();
 }
 
+// Tailscale stays last: nothing can run behind it.
+const isTailscale = id => state.nodes.some(n => n.id === id && n.proto === "tailscale");
+const endsInTailscale = () => isTailscale(hopDraft.hops.at(-1));
+
 function renderHopDraft() {
   const {hops,group}=hopDraft;
   const groups=state.chains.filter(x=>x.strategy);
@@ -1536,20 +1574,22 @@ function renderHopDraft() {
   const add=routeEl("chAdd");
   add.replaceChildren(new Option(t(group?"chooseMember":"chooseHop"),""));
   for (const n of items) {
+    if (n.proto === "tailscale" && (group || endsInTailscale())) continue;
     if ((n.strategy && (group || hops.length)) || (group && hops.includes(n.id))) continue;
     add.add(new Option([n.name||n.address||n.id,n.strategy||n.proto,n.latencyMs>0?n.latencyMs+" ms":""].filter(Boolean).join(" · "),n.id));
   }
   const fixedEntry=groups.some(g=>g.id===hops[0]);
+  const last=hops.length-(endsInTailscale()?2:1);
   routeEl("chainPath").innerHTML=hops.map((id,i)=>{
     const n=items.find(n=>n.id===id);
     return `<div class="setting-row">
       <span class="badge">${i+1}</span><div class="setting-info" style="flex:1"><strong>${esc(n?.name||n?.address||t("unavailable"))}</strong><small>${esc(n?.strategy||n?.proto)}</small></div>
       <div class="row-actions">
-        <button class="rule-tool" aria-label="${t("goUp")}" onclick="changeHop(${i},-1)" ${i<=(fixedEntry?1:0)?"disabled":""}>${routeIcon("up")}</button>
-        <button class="rule-tool" aria-label="${t("goDown")}" onclick="changeHop(${i},1)" ${(!i&&fixedEntry)||i===hops.length-1?"disabled":""}>${routeIcon("down")}</button>
+        <button class="rule-tool" aria-label="${t("goUp")}" onclick="changeHop(${i},-1)" ${i<=(fixedEntry?1:0)||i>last?"disabled":""}>${routeIcon("up")}</button>
+        <button class="rule-tool" aria-label="${t("goDown")}" onclick="changeHop(${i},1)" ${(!i&&fixedEntry)||i>=last?"disabled":""}>${routeIcon("down")}</button>
         <button class="rule-tool" aria-label="${t("del")}" onclick="changeHop(${i},0)">${routeIcon("trash")}</button>
       </div></div>`;
-  }).join("");
+  }).join("")+(endsInTailscale()&&hops.length>1?`<div class="muted">${t("tsLast")}</div>`:"");
 }
 function changeHop(i,delta) {
   const hops=hopDraft.hops;
@@ -1634,8 +1674,10 @@ async function refreshAll() {
 refreshAll();
 setInterval(async () => {
   try {
+    const devices = JSON.stringify(status.tailscale);
     status = await api("GET", "/api/status");
     renderStatus();
+    if (devices !== JSON.stringify(status.tailscale)) renderServers();
     if (activeSec === "connections") await loadConnections();
     if (activeSec === "logs") await loadLogs();
   } catch (_) {}

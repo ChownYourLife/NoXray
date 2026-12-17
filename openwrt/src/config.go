@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,6 +42,7 @@ type BuildOptions struct {
 	EnableIPv6   bool
 	Geo          *GeoIndex
 	SkipTProxyIn bool // true when validating without binding TPROXY sockets
+	TailscaleDir string
 }
 
 type balancerSpec struct {
@@ -57,6 +59,9 @@ type configBuilder struct {
 	balancers     []balancerSpec
 	loopbackRules []map[string]any
 	warnings      []string
+	tailscaleDir  string          // where Tailscale servers keep their identities; empty when only checking
+	tailnetTag    string          // the outbound that leads to the user's Tailscale devices
+	devices       map[string]bool // the Tailscale servers in the config so far
 }
 
 func newConfigBuilder(st State, geo *GeoIndex) *configBuilder {
@@ -72,7 +77,7 @@ func newConfigBuilder(st State, geo *GeoIndex) *configBuilder {
 			chains[c.ID] = c
 		}
 	}
-	return &configBuilder{st: st, geo: geo, nodes: nodes, chains: chains}
+	return &configBuilder{st: st, geo: geo, nodes: nodes, chains: chains, devices: map[string]bool{}}
 }
 
 func (b *configBuilder) warn(msg string) {
@@ -87,7 +92,7 @@ func (b *configBuilder) warn(msg string) {
 func (b *configBuilder) autoCandidates() []Node {
 	var out []Node
 	for _, n := range b.st.Nodes {
-		if IsNoticeNode(n.Name) || NodeUnsupportedReason(n) != "" {
+		if IsNoticeNode(n.Name) || NodeUnsupportedReason(n) != "" || n.Proto == "tailscale" {
 			continue
 		}
 		out = append(out, n)
@@ -182,8 +187,9 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 	}
 
 	b := newConfigBuilder(st, opts.Geo)
+	b.tailscaleDir = opts.TailscaleDir
 
-	outbounds, err := b.targetOutbounds(target, tagProxy)
+	outbounds, err := b.signedInOutbounds(target, tagProxy)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,7 +219,7 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 				continue
 			}
 			tag := "rule-" + shortID(rt.ID)
-			obs, err := b.targetOutbounds(rt, tag)
+			obs, err := b.signedInOutbounds(rt, tag)
 			if err != nil {
 				b.warn(fmt.Sprintf("Rule %q: %v (skipped)", rule.Name, err))
 				continue
@@ -268,7 +274,7 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 			outTag, ok = targetTags[tk]
 			if !ok {
 				tag := "port-" + shortID(mp.Target.ID)
-				obs, err := b.targetOutbounds(mp.Target, tag)
+				obs, err := b.signedInOutbounds(mp.Target, tag)
 				if err != nil {
 					b.warn(fmt.Sprintf("Port %d: %v (skipped).", mp.Port, err))
 					continue
@@ -285,6 +291,9 @@ func BuildMainConfig(st State, target Target, opts BuildOptions) ([]byte, []stri
 		})
 	}
 
+	if st.Routing.Mode != "direct" {
+		outbounds = append(outbounds, b.tailnetOutbounds()...)
+	}
 	b.preconnect(outbounds)
 	directOutbound, blockOutbound := directAndBlock()
 	remote, direct, err := dnsEndpoints(st.Settings.DNS, st.Routing.Mode == "direct")
@@ -488,6 +497,9 @@ func (b *configBuilder) targetOutbounds(t Target, tag string) ([]map[string]any,
 			if len(hops) == 0 {
 				return nil, fmt.Errorf("group %q has no servers left", chain.DisplayTitle())
 			}
+			if slices.ContainsFunc(hops, func(n Node) bool { return n.Proto == "tailscale" }) {
+				return nil, fmt.Errorf("%q: Tailscale can't be part of a group", chain.DisplayTitle())
+			}
 			if len(hops) == 1 {
 				return b.nodeOutbounds(hops[0], tag, "", true, true)
 			}
@@ -515,6 +527,9 @@ func (b *configBuilder) targetOutbounds(t Target, tag string) ([]map[string]any,
 				hopTag = fmt.Sprintf("%s-hop%d", tag, i+1)
 			}
 			if hopNode, exists := b.nodes[hopID]; exists {
+				if hopNode.Proto == "tailscale" && !isExit {
+					return nil, fmt.Errorf("%q: Tailscale can only be the last server of a chain", chain.DisplayTitle())
+				}
 				built, err := b.nodeOutbounds(hopNode, hopTag, prevTag, i == 0, isExit)
 				if err != nil {
 					return nil, err
@@ -566,6 +581,17 @@ func (b *configBuilder) nodeOutbounds(node Node, tag, dialerProxy string, isEntr
 			setDialerProxy(obs[len(obs)-1], dialerProxy)
 		}
 		return obs, nil
+	}
+
+	if node.Proto == "tailscale" {
+		ob, err := tailscaleOutbound(node, tag, b.tailscaleDir)
+		if err != nil {
+			return nil, err
+		}
+		if dialerProxy != "" {
+			setDialerProxy(ob, dialerProxy)
+		}
+		return []map[string]any{ob}, nil
 	}
 
 	ob, err := buildProtocolOutbound(node, tag)
@@ -1449,6 +1475,16 @@ func collectServerDomains(outbounds []map[string]any) []string {
 			continue
 		}
 		add(settings["address"])
+		if proto, _ := ob["protocol"].(string); proto == "tailscale" {
+			control, _ := settings["controlUrl"].(string)
+			if u, err := url.Parse(control); err == nil {
+				add(u.Hostname())
+			}
+			if !seen["domain:tailscale.com"] {
+				seen["domain:tailscale.com"] = true
+				out = append(out, "domain:tailscale.com")
+			}
+		}
 		if peers, ok := settings["peers"].([]any); ok {
 			for _, p := range peers {
 				if pm, ok := p.(map[string]any); ok {
@@ -1590,6 +1626,12 @@ func (b *configBuilder) buildDNSConfig(remote, direct string, serverDomains []st
 			"skipFallback": true, "finalQuery": true, "tag": tagDNSDirect,
 		})
 	}
+	if b.tailnetTag != "" {
+		servers = append(servers, map[string]any{
+			"address": magicDNS, "domains": []string{tailnetDomain},
+			"skipFallback": true, "finalQuery": true, "tag": tagDNSTailnet,
+		})
+	}
 	// Exact server names must win over any overlapping routing rules.
 	servers = append(servers, remoteServer)
 	if b.st.Routing.Mode == "rule" && b.st.Settings.DNS.SplitDNS {
@@ -1693,6 +1735,9 @@ func (b *configBuilder) buildRoutingConfig(tproxyTags []string, ruleTags map[str
 
 	add(map[string]any{"inboundTag": []string{tagDNSDirect}, "outboundTag": tagDirect})
 	add(map[string]any{"inboundTag": []string{tagDNSRemote}, "outboundTag": tagProxy})
+	if b.tailnetTag != "" {
+		add(map[string]any{"inboundTag": []string{tagDNSTailnet}, "outboundTag": b.tailnetTag})
+	}
 
 	if mode == "rule" {
 		for _, rule := range b.st.Routing.Rules {
@@ -1709,6 +1754,11 @@ func (b *configBuilder) buildRoutingConfig(tproxyTags []string, ruleTags map[str
 		}
 	}
 
+	if b.tailnetTag != "" {
+		// Before Bypass LAN, which would send 100.64.0.0/10 direct.
+		add(map[string]any{"ip": []string{tailnetCIDR}, "outboundTag": b.tailnetTag})
+		add(map[string]any{"domain": []string{tailnetDomain}, "outboundTag": b.tailnetTag})
+	}
 	if b.st.Routing.BlockAds {
 		if b.geo.Contains("geosite.dat", "category-ads-all") {
 			add(map[string]any{"domain": []string{"geosite:category-ads-all"}, "outboundTag": tagBlock})

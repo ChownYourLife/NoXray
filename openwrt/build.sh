@@ -76,7 +76,9 @@ trap cleanup EXIT
 rm -rf "$PKG_DIR"
 cp -R "$OPENWRT_DIR/src" "$PKG_DIR"
 
-export CGO_ENABLED=0 GOWORK=off
+export CGO_ENABLED=0 GOWORK=off GOFLAGS="${GOFLAGS:-}"
+download_hint() { echo "If a download failed, set GOPROXY or connect through a proxy first." >&2; }
+source "$APP_DIR/tool/overlay.sh"
 MODULE="$(cd "$SRC" && go list -m)"
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"
 
@@ -86,6 +88,8 @@ if [[ $RUN_TESTS == 1 ]]; then
   if [[ -s "$GEO_DIR/geoip.dat" && -s "$GEO_DIR/geosite.dat" ]]; then
     test_geo="$GEO_DIR"
   fi
+  # go vet changes into every package's folder, and this one is only in the overlay. git clean removes it.
+  mkdir -p "$SRC/proxy/tailscale"
   (cd "$SRC" && NOXRAY_TEST_GEO="$test_geo" go test -v ./noxray_openwrt/...)
 fi
 
@@ -114,7 +118,10 @@ build_one() {
 NoXray OpenWrt client (embedded NoDelay Xray core)
 Core repo: ${REPO%.git} @ $COMMIT
 Built with $GO_VERSION (CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch${goarm:+ GOARM=$goarm})
+It also contains NoXray's Tailscale outbound (app/core) and $TAILSCALE, under this license:
+
 EOF
+  cat "$(cd "$SRC" && go list -m -f '{{.Dir}}' tailscale.com)/LICENSE" >> "$dir/SOURCE.txt"
 
   for f in geoip.dat geosite.dat; do
     if [[ -s "$GEO_DIR/$f" ]]; then
