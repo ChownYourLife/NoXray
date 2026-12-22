@@ -156,7 +156,7 @@ void main() {
 
   test('Rules mode checks user rules, built-ins and then the proxy in Xray', () async {
     final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
-    final ports = await Net.freePorts(3);
+    final ports = await Net.freePorts(3, udp: true);
     final store = AppStore()
       ..nodes = [node]
       ..settings.inbound.socksPort = ports.first
@@ -448,7 +448,7 @@ void main() {
   test('in TUN mode the direct inbound skips the proxy and needs its password', () async {
     final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     target.listen((request) => (request.response..write('direct')).close());
-    final ports = await Net.freePorts(5);
+    final ports = await Net.freePorts(5, udp: true);
     // Nothing listens on the proxy's port and the LAN isn't bypassed: only a direct request gets through.
     final node = ProxyLink.parse('trojan://p@127.0.0.1:${ports[0]}?security=none#dead');
     final store = AppStore()
@@ -486,6 +486,161 @@ void main() {
       await target.close(force: true);
       dir.deleteSync(recursive: true);
     }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('TUN bootstrap never falls back through the proxy or the system resolver', () {
+    final node = ProxyLink.parse('trojan://p@edge.test:443#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.killSwitch.enabled = true
+      ..settings.killSwitch.allowDNS = false
+      ..settings.dns.remoteServer = 'https+local+one://resolver.test/dns-query'
+      ..settings.dns.directServer = 'tcp+local://lan.test:5353'
+      ..routing.rules = [RoutingRule()..domains = ['edge.test']..outbound = RuleOutbound.proxy];
+    final target = Target.node(node.id);
+    final builder = XrayConfigBuilder(store);
+    for (final interface in ['en0', null]) {
+      final tun = TunContext(inboundPort: 40000, bindInterface: interface, bootstrapDNS: const [
+        '127.0.0.53', '198.18.0.2', '::ffff:c612:2', '::ffff:127.0.0.53', '::', 'bad::ip', 'fe80::1',
+        '192.0.2.1', '192.0.2.1', '[2001:db8::1]', '2001:0db8:0::1',
+      ]);
+      final cfg = builder.buildMain(target, tun: tun);
+      final servers = (cfg['dns']['servers'] as List).cast<Map>();
+      expect(servers.first['address'], 'https+one://resolver.test/dns-query');
+      expect(servers[1]['address'], '192.0.2.1');
+      expect(servers[1]['finalQuery'], isNot(true));
+      expect(servers[2]['address'], '2001:db8::1');
+      expect(servers[2]['finalQuery'], isTrue);
+      for (final server in servers.skip(1).take(2)) {
+        expect(server['domains'], containsAll(['full:edge.test', 'full:resolver.test', 'full:lan.test']));
+        expect(server['skipFallback'], isTrue);
+        expect(server['tag'], XrayConfigBuilder.dnsDirectTag);
+      }
+      for (final outbounds in [
+        cfg['outbounds'] as List,
+        builder.buildLatencyTest([(target, 40001)], tun: tun).config['outbounds'] as List,
+        builder.buildPersistentTestBase([40001], apiPort: 40002, tun: tun)['outbounds'] as List,
+        builder.buildPersistentTestBatch([(target, 0)], prefix: 'test', tun: tun).outbounds,
+      ]) {
+        for (final outbound in outbounds.where((o) => o['tag'] != 'block' && o['protocol'] != 'dns')) {
+          expect(at(outbound, ['streamSettings', 'sockopt', 'domainStrategy']), 'ForceIP');
+          expect(at(outbound, ['streamSettings', 'sockopt', 'interface']), interface);
+        }
+      }
+    }
+  });
+
+  test('TUN templates keep DNS capture and bootstrap ahead of catch-all rules', () {
+    final node = ProxyLink.parse('trojan://p@edge.test:443#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.dns.hosts = 'edge.test alias.test'
+      ..settings.configTemplate = jsonEncode({
+        'dns': {'servers': ['https://resolver.test/dns-query']},
+        'outbounds': [
+          {'tag': 'extra', 'protocol': 'socks', 'settings': {'address': 'extra.test', 'port': 1080}},
+        ],
+        'routing': {
+          'rules': [
+            {'network': 'tcp,udp', 'outboundTag': 'extra'},
+          ],
+        },
+      });
+    final builder = XrayConfigBuilder(store);
+    const tun = TunContext(inboundPort: 40000, bindInterface: null, bootstrapDNS: ['192.0.2.1']);
+    final config = builder.buildMain(Target.node(node.id), tun: tun);
+    expect(at(config, ['dns', 'servers', 1, 'domains']),
+        containsAll(['full:edge.test', 'full:alias.test', 'full:resolver.test', 'full:extra.test']));
+    final rules = config['routing']['rules'] as List;
+    expect(rules.first['outboundTag'], 'dns-out');
+    expect(rules.indexWhere((r) => r['outboundTag'] == 'extra'),
+        greaterThan(rules.indexWhere((r) => r['outboundTag'] == 'direct')));
+  });
+
+  test('TUN and Android respect DNS strategy and direct domain rules without Iran bypass', () {
+    final node = ProxyLink.parse('trojan://p@192.0.2.7:443#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.dns.queryStrategy = 'UseIP'
+      ..settings.dns.directServer = '192.0.2.10'
+      ..settings.dns.remoteServer = 'udp://198.18.0.2:53'
+      ..routing.bypassIran = false
+      ..routing.rules = [
+        RoutingRule()..domains = ['work.test']..outbound = RuleOutbound.direct,
+        RoutingRule()..domains = ['conditional.test']..ports = '443'..outbound = RuleOutbound.direct,
+      ];
+    const tun = TunContext(inboundPort: 40000, bindInterface: null, bootstrapDNS: []);
+    for (final vpn in [true, false]) {
+      final cfg = XrayConfigBuilder(store).buildMain(Target.node(node.id), tun: vpn ? null : tun, vpn: vpn);
+      final dns = cfg['dns'];
+      expect(dns['queryStrategy'], 'UseIP');
+      expect(dns['servers'].first['address'], 'https://1.1.1.1/dns-query');
+      final direct = (dns['servers'] as List).where((s) => s['address'] == '192.0.2.10');
+      final domains = direct.expand((s) => s['domains'] as List);
+      expect(domains, containsAll(['domain:work.test', 'domain:lan']));
+      expect(domains, isNot(contains('domain:conditional.test')));
+    }
+  });
+
+  test('TUN resolves through the configured direct DNS over both UDP and TCP via SOCKS', () async {
+    final loopback = InternetAddress.loopbackIPv4;
+    final resolver = await RawDatagramSocket.bind(loopback, 0);
+    addTearDown(resolver.close);
+    resolver.listen((event) {
+      final packet = resolver.receive();
+      if (packet == null) return;
+      final question = packet.data;
+      resolver.send([
+        ...question.take(2), 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
+        ...question.sublist(12, 26), 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 7,
+      ], packet.address, packet.port);
+    });
+    expect(await Net.udpPortAvailable(resolver.port), isFalse);
+    final ports = await Net.freePorts(4, udp: true);
+    final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.inbound.socksPort = ports[0]
+      ..settings.inbound.httpPort = ports[1]
+      ..settings.dns.remoteServer = 'tcp://127.0.0.1:1'
+      ..settings.dns.directServer = 'udp+local://127.0.0.1:${resolver.port}'
+      ..routing.mode = RoutingMode.direct;
+    final config = XrayConfigBuilder(store).buildMain(Target.node(node.id),
+        tun: TunContext(inboundPort: ports[2], bindInterface: null, bootstrapDNS: const ['192.0.2.1']));
+    // Replace only the privileged adapter with a local port, keeping the real SOCKS hop.
+    final frontend = XrayTun.config(socksPort: ports[2], mtu: 1500, logLevel: 'warning', apps: const []);
+    (config['outbounds'] as List).add(frontend['outbounds'].first);
+    (config['inbounds'] as List).add({
+      'tag': 'probe', 'listen': '127.0.0.1', 'port': ports[3], 'protocol': 'dokodemo-door',
+      'settings': {'address': XrayConfigBuilder.tunDNSAddress, 'port': 53, 'network': 'tcp,udp'},
+    });
+    (config['routing']['rules'] as List).insert(0, {'inboundTag': ['probe'], 'outboundTag': 'noxray'});
+    final dir = Directory.systemTemp.createTempSync('noxray-tun-dns-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(config));
+    final xray = await Process.start(core.path, ['run', '-c', file.path]);
+    final log = StringBuffer();
+    xray.stdout.transform(utf8.decoder).listen(log.write);
+    xray.stderr.transform(utf8.decoder).listen(log.write);
+    addTearDown(() async {
+      xray.kill();
+      await xray.exitCode;
+    });
+    const wait = Duration(seconds: 4);
+    expect(await Net.waitForPort(ports[3], wait), isTrue, reason: log.toString());
+    final query = [0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, ...ascii.encode('one'), 4, ...ascii.encode('test'), 0, 0, 1, 0, 1];
+    final udp = await RawDatagramSocket.bind(loopback, 0);
+    addTearDown(udp.close);
+    udp.send(query, loopback, ports[3]);
+    final reply = await udp.where((e) => e == RawSocketEvent.read).map((_) => udp.receive()!.data).first.timeout(wait);
+    expect(reply.take(2), query.take(2));
+    expect(reply.skip(reply.length - 4), [192, 0, 2, 7], reason: log.toString());
+    final tcp = await Socket.connect(loopback, ports[3]);
+    addTearDown(tcp.destroy);
+    tcp.add([0, query.length, ...query]);
+    final answer = await tcp.expand((bytes) => bytes).take(reply.length + 2).toList().timeout(wait);
+    expect(answer.take(4), [0, reply.length, 0x12, 0x34]);
+    expect(answer.skip(answer.length - 4), [192, 0, 2, 7]);
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 
   test('TUN DNS uses tag-based routing, strips +local://, and orders proxied domains before bypassIran', () {
@@ -528,7 +683,7 @@ void main() {
       (s) => s is Map && s['tag'] == XrayConfigBuilder.dnsDirectTag && (s['domains'] as List).contains('full:example.com'),
     );
     final proxiedIdx = servers.indexWhere((s) => s is Map && (s['domains'] as List?)?.contains('domain:claude.ir') == true);
-    final iranIdx = servers.indexWhere((s) => s is Map && s['address'] == 'udp://8.8.8.8');
+    final iranIdx = servers.indexWhere((s) => s is Map && (s['domains'] as List?)?.contains('domain:ir') == true);
     expect(bootstrapIdx, greaterThan(0));
     expect(proxiedIdx, greaterThan(bootstrapIdx));
     expect(iranIdx, greaterThan(proxiedIdx));
@@ -542,11 +697,13 @@ void main() {
     expect(rules, contains(equals({'type': 'field', 'inboundTag': [XrayConfigBuilder.dnsRemoteTag], 'outboundTag': XrayConfigBuilder.proxyTag})));
     expect(rules.any((r) => r is Map && (r['ip'] as List?)?.contains('8.8.8.8') == true && r['port'] == '53'), isFalse);
 
-    final qCfg = XrayConfigBuilder(AppStore()
-      ..nodes = [node]
-      ..settings.dns.remoteServer = 'quic+local://dns.adguard.com')
-        .buildMain(Target.node(node.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']));
-    expect((at(qCfg, ['dns', 'servers']) as List).first, {'address': 'quic://dns.adguard.com', 'tag': XrayConfigBuilder.dnsRemoteTag});
+    // Xray supports local-only DoQ. It treats quic:// as a literal UDP hostname.
+    store.settings.dns.remoteServer = 'quic+local://dns.adguard.com';
+    expect(
+      () => XrayConfigBuilder(store).buildMain(Target.node(node.id),
+          tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1'])),
+      throwsA(isA<ConfigBuildError>()),
+    );
 
     if (core.existsSync()) {
       final dir = Directory.systemTemp.createTempSync('noxray-dns-test-');
@@ -665,7 +822,7 @@ void main() {
     expect(outbounds.any((o) => o['tag'] == 'port-aaaa1111'), isFalse);
 
     final servers = at(cfg, ['dns', 'servers']) as List;
-    final bootDomains = (servers.whereType<Map>().firstWhere((s) => s['tag'] == 'dns-direct')['domains'] as List);
+    final bootDomains = (servers.whereType<Map>().firstWhere((s) => s['tag'] == 'dns-direct' && s['domains'] != null)['domains'] as List);
     expect(bootDomains, containsAll(['full:main.example.com', 'full:extra.example.com', 'full:group.example.com']));
 
     final rules = (cfg['routing']['rules'] as List).cast<Map>();

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show InternetAddress;
 
 import 'custom_config.dart';
 import 'geo_index.dart';
@@ -11,12 +12,10 @@ class ConfigBuildError extends NxError {
   ConfigBuildError(super.message);
 }
 
-/// What the builder needs to know while macOS TUN mode is on.
+/// What the builder needs to know while desktop TUN mode is on.
 ///
-/// TUN mode uses two Xray processes: a root-owned one (started by NoXrayHelper) owns the utun
-/// interface and forwards every flow to [inboundPort], where the user's Xray, built from this
-/// config, routes it. The user's Xray binds its own connections to the physical interface so
-/// they don't loop back into the TUN, and answers the system's DNS queries itself.
+/// The elevated Xray owns the adapter and forwards flows to [inboundPort].
+/// The user's Xray routes them and answers the system resolver's DNS queries.
 class TunContext {
   const TunContext({required this.inboundPort, required this.bindInterface, required this.bootstrapDNS, this.directPort});
 
@@ -26,12 +25,34 @@ class TunContext {
   /// Local HTTP port for NoXray's own requests that must go around the TUN, which captures the app too.
   final int? directPort;
 
-  /// Physical interface (e.g. "en0") Xray binds its connections to, so they bypass the TUN. Null on Windows,
+  /// Physical interface (e.g. "en0") Xray binds its connections to, so they bypass the TUN. Null on Windows and Linux,
   /// where the TUN side recognizes NoXray's Xray by its file and sends its connections out directly.
   final String? bindInterface;
 
   /// Plain DNS servers of the physical network, used to look up server addresses.
   final List<String> bootstrapDNS;
+
+  // Xray treats IPv4-mapped IPv6 addresses as IPv4, including the tunnel's own DNS.
+  static InternetAddress? _ip(String host) {
+    final bytes = InternetAddress.tryParse(host.trimChars('[]'))?.rawAddress;
+    if (bytes == null) return null;
+    if (bytes.length == 16 && bytes[10] == 255 && bytes[11] == 255 && bytes.take(10).every((b) => b == 0)) {
+      return InternetAddress.fromRawAddress(bytes.sublist(12));
+    }
+    return InternetAddress.fromRawAddress(bytes);
+  }
+
+  /// The TUN itself and local resolver stubs can forward straight back into Xray.
+  static List<String> usableDNS(Iterable<String> values) => values
+      .map((s) => s.trim())
+      .where((s) => !s.contains('%'))
+      .map(_ip)
+      .whereType<InternetAddress>()
+      .where((ip) => !ip.isLoopback && !(ip.isLinkLocal && ip.address.contains(':')) && !ip.isMulticast && ip.rawAddress.any((b) => b != 0))
+      .map((ip) => ip.address)
+      .where((s) => s != XrayConfigBuilder.tunDNSAddress && s != '198.18.0.1')
+      .toSet()
+      .toList();
 }
 
 /// Generates Xray-core JSON configs from NoXray's model. Field names work with current cores
@@ -145,7 +166,7 @@ class XrayConfigBuilder {
       }
 
       final mode = _routing.mode;
-      var outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
+      final outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
       final retryByIP = mode == RoutingMode.rule && _routing.domainStrategy == 'IPIfNonMatch';
       final needsFallback = retryByIP && (apiPort != null || outbounds.first['tag'] != proxyOutboundTag);
       if (needsFallback) {
@@ -210,9 +231,7 @@ class XrayConfigBuilder {
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
       if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
-      if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
-
-      return _applyTemplate(_withBalancers({
+      final config = _applyTemplate(_withBalancers({
         'log': _logObject(),
         'stats': <String, dynamic>{},
         if (apiPort != null)
@@ -233,12 +252,19 @@ class XrayConfigBuilder {
             'statsOutboundDownlink': true,
           },
         },
-        'dns': _dnsObject(mode, tun == null ? const [] : _serverDomains(outbounds)),
+        'dns': _dnsObject(mode),
         'inbounds': _inbounds(activeMixed),
         'outbounds': outbounds,
         'routing': _routingObject(mode, ruleTags, activeMixed,
             proxyOutboundTag: proxyOutboundTag, retryByIP: retryByIP, needsFallback: needsFallback),
       }));
+      if (tun != null) {
+        // Templates may add servers and replace the DNS list. Apply TUN safeguards last.
+        final all = (config['outbounds'] as List).whereType<Json>();
+        _prepareTunOutbounds(all, tun);
+        _bootstrapTunDNS(config, all);
+      }
+      return config;
     } finally {
       _tun = null;
       _vpn = false;
@@ -255,7 +281,7 @@ class XrayConfigBuilder {
     _tun = tun;
     try {
       final inbounds = <Json>[];
-      var outbounds = <Json>[];
+      final outbounds = <Json>[];
       final rules = <Json>[];
       final failures = <int, String>{};
       for (var index = 0; index < items.length; index++) {
@@ -286,9 +312,9 @@ class XrayConfigBuilder {
       };
       if (tun != null) {
         // Server names are looked up with the network's own DNS, sent around the TUN.
-        if (tun.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
+        _prepareTunOutbounds(outbounds, tun);
         final bootstrap = _bootstrapDnsServers();
-        root['dns'] = {'servers': bootstrap, 'queryStrategy': 'UseIPv4'};
+        root['dns'] = {'servers': bootstrap, 'queryStrategy': _settings.dns.queryStrategy};
         rules.insert(0, {'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});
       }
       root['inbounds'] = inbounds;
@@ -305,8 +331,8 @@ class XrayConfigBuilder {
     _balancers.clear();
     _tun = tun;
     try {
-      var outbounds = <Json>[_directOutbound(), _blockOutbound()];
-      if (tun?.bindInterface case final interface?) outbounds = _bind(outbounds, interface);
+      final outbounds = <Json>[_directOutbound(), _blockOutbound()];
+      if (tun != null) _prepareTunOutbounds(outbounds, tun);
       final rules = <Json>[];
       final root = <String, dynamic>{
         'log': {'loglevel': 'error'},
@@ -329,7 +355,7 @@ class XrayConfigBuilder {
       };
       if (tun != null) {
         final bootstrap = _bootstrapDnsServers();
-        root['dns'] = {'servers': bootstrap, 'queryStrategy': 'UseIPv4'};
+        root['dns'] = {'servers': bootstrap, 'queryStrategy': _settings.dns.queryStrategy};
         rules.add({'type': 'field', 'ip': bootstrap, 'port': '53', 'outboundTag': directTag});
       }
       root['routing'] = {'domainStrategy': 'AsIs', 'rules': rules};
@@ -348,7 +374,7 @@ class XrayConfigBuilder {
     _balancers.clear();
     _tun = tun;
     try {
-      var outbounds = <Json>[];
+      final outbounds = <Json>[];
       final rules = <Json>[];
       final tags = <String>[];
       final failures = <int, String>{};
@@ -365,8 +391,8 @@ class XrayConfigBuilder {
         }
         final tag = '${prefix}_$slot';
         try {
-          var built = _targetOutbounds(target, tag);
-          if (tun?.bindInterface case final interface?) built = _bind(built, interface);
+          final built = _targetOutbounds(target, tag);
+          if (tun != null) _prepareTunOutbounds(built, tun);
           outbounds.addAll(built);
           for (final o in built) {
             final t = o['tag'];
@@ -430,7 +456,7 @@ class XrayConfigBuilder {
   }
 
   /// Merges Settings › Core › Config template into [config]: its inbounds and outbounds come after
-  /// NoXray's (so the selected server stays the default), its routing rules come first, and
+  /// NoXray's. Its rules precede user routing but follow TUN DNS handling, and
   /// everything else merges key by key with the template winning (lists are replaced).
   Json _applyTemplate(Json config) {
     final text = _settings.configTemplate.trim();
@@ -458,7 +484,10 @@ class XrayConfigBuilder {
     final outbounds = [...list(config['outbounds']), ...list(over.remove('outbounds'))];
     final routingOver = _obj(over.remove('routing'));
     final routing = _obj(config['routing']);
-    routing['rules'] = [...list(routingOver.remove('rules')), ...list(routing['rules'])];
+    final rules = [...list(routing['rules'])];
+    final first = _tun == null && !_vpn ? 0 : rules.takeWhile((r) => r['inboundTag'] != null).length;
+    rules.insertAll(first, list(routingOver.remove('rules')));
+    routing['rules'] = rules;
     if (routingOver['balancers'] is List) {
       routing['balancers'] = [...list(routing['balancers']), ...list(routingOver.remove('balancers'))];
     }
@@ -886,7 +915,7 @@ class XrayConfigBuilder {
     final direct = <String, dynamic>{'tag': directTag, 'protocol': 'freedom', 'settings': <String, dynamic>{}};
     // With a strict kill switch (no system DNS), direct traffic must resolve through Xray's own DNS.
     // Android's kill switch keeps only apps in the VPN: Xray itself still has the system DNS.
-    if (_strictKillSwitch) {
+    if (_strictKillSwitch && _tun == null) {
       direct['streamSettings'] = {
         'sockopt': {'domainStrategy': 'UseIP'}
       };
@@ -1013,9 +1042,9 @@ class XrayConfigBuilder {
 
   // MARK: TUN
 
-  /// Binds every outbound that dials out by itself to the physical interface, so Xray's own
-  /// connections bypass the TUN's routes. Hops that dial through another outbound are left alone.
-  List<Json> _bind(List<Json> outbounds, String interface) {
+  /// Windows/Linux bypass the TUN by process, macOS by interface. On all three the system
+  /// resolver points back into the TUN, so even a failed lookup must stay in Xray.
+  void _prepareTunOutbounds(Iterable<Json> outbounds, TunContext tun) {
     for (final outbound in outbounds) {
       final proto = '${outbound['protocol'] ?? ''}'.toLowerCase();
       if (const ['blackhole', 'dns', 'loopback'].contains(proto) || outbound['tag'] == blockTag) continue;
@@ -1023,25 +1052,32 @@ class XrayConfigBuilder {
       final stream = _obj(outbound['streamSettings']);
       final sockopt = _obj(stream['sockopt']);
       if (sockopt['dialerProxy'] != null) continue;
-      sockopt.putIfAbsent('interface', () => interface);
-      // Resolve server names with Xray's DNS (bootstrap servers) instead of the system resolver,
-      // which points back into the TUN.
-      sockopt.putIfAbsent('domainStrategy', () => 'UseIPv4');
+      if (tun.bindInterface case final interface?) sockopt.putIfAbsent('interface', () => interface);
+      final strategy = (sockopt['domainStrategy'] ?? 'AsIs').toString().toLowerCase();
+      if (strategy == 'asis' || strategy.isEmpty) {
+        sockopt['domainStrategy'] = 'ForceIP';
+      } else if (strategy.startsWith('useip')) {
+        sockopt['domainStrategy'] = 'ForceIP${strategy.substring(5)}';
+      }
       stream['sockopt'] = sockopt;
       outbound['streamSettings'] = stream;
     }
-    return outbounds;
   }
 
-  /// `full:` matchers for every server host name the outbounds connect to.
-  List<String> _serverDomains(List<Json> outbounds) {
-    final result = <String>[];
+  /// The proxy and its resolvers must be reachable before any proxied lookup can work.
+  void _bootstrapTunDNS(Json config, Iterable<Json> outbounds) {
+    final dns = config['dns'];
+    final servers = dns is Map ? dns['servers'] : null;
+    if (servers is! List || servers.isEmpty) throw ConfigBuildError('TUN mode needs a DNS server.');
+    final hosts = _obj(dns['hosts']);
+    final domains = <String>{};
     void add(Object? raw) {
-      if (raw is! String) return;
-      final host = raw.trim().toLowerCase().trimChars('[].');
-      if (host.isEmpty || host.isIpAddress || !host.contains('.') || host == 'localhost') return;
-      final matcher = 'full:$host';
-      if (!result.contains(matcher)) result.add(matcher);
+      while (raw is String) {
+        final host = raw.trim().toLowerCase().trimChars('[].');
+        if (host.isEmpty || host.isIpAddress || host == 'localhost' || host.startsWith('#')) return;
+        if (!domains.add('full:$host')) return;
+        raw = hosts[host] ?? hosts['full:$host'];
+      }
     }
 
     for (final outbound in outbounds) {
@@ -1056,112 +1092,137 @@ class XrayConfigBuilder {
         }
       }
     }
-    return result;
+    for (final (index, server) in servers.indexed) {
+      final address = server is Map ? server['address'] : server;
+      if (address is! String) throw ConfigBuildError('Invalid DNS server in the config template.');
+      final ip = TunContext._ip(address);
+      if (ip != null && ip.address != tunDNSAddress && ip.address != '127.0.0.53') continue;
+      final url = address.contains('://');
+      final uri = Uri.tryParse(url ? address : 'udp://$address');
+      if (uri == null || uri.host.isEmpty || uri.hasPort && !_validPort(uri.port)) {
+        throw ConfigBuildError('Invalid DNS server. Enter an IP address or DNS URL.');
+      }
+      final host = TunContext._ip(uri.host)?.address ?? uri.host;
+      if (address.toLowerCase() == 'localhost' || host == tunDNSAddress ||
+          (host == '127.0.0.53' && (!uri.hasPort || uri.port == 53))) {
+        throw ConfigBuildError('This DNS server points back into the TUN. Choose an upstream DNS server.');
+      }
+      // Local-mode sockets bypass Xray routing. The core has no routed DoQ client and
+      // silently treats unknown schemes such as quic:// as ordinary UDP hostnames.
+      final scheme = uri.scheme.replaceFirst('+local', '');
+      if (!const ['udp', 'tcp', 'https', 'h2c', 'https+one', 'h2c+one'].contains(scheme)) {
+        throw ConfigBuildError('Xray cannot route ${uri.scheme} DNS in TUN mode. Use HTTPS, TCP or UDP DNS.');
+      }
+      if (scheme != uri.scheme || !url && uri.hasPort) {
+        final routed = uri.replace(scheme: scheme).toString();
+        servers[index] = server is Map ? {...server, 'address': routed} : routed;
+      }
+      add(uri.host);
+    }
+    if (domains.isEmpty) return;
+    final bootstrap = _bootstrapDnsServers();
+    // skipFallback keeps bootstrap servers private to these domains. finalQuery stops
+    // failures from falling through to the proxy that needs this very lookup.
+    final firstMatch = servers.takeWhile((s) => s is! Map || s['domains'] == null).length;
+    servers.insertAll(firstMatch, <Json>[
+      for (final address in bootstrap)
+        {
+          'address': address,
+          'tag': dnsDirectTag,
+          'domains': domains.toList(),
+          'skipFallback': true,
+          if (address == bootstrap.last) 'finalQuery': true,
+        },
+    ]);
   }
 
   /// Plain-IP DNS servers of the physical network (never empty).
   List<String> _bootstrapDnsServers() {
-    final servers = (_tun?.bootstrapDNS ?? const <String>[])
-        .map((s) => s.trim().trimChars('[]'))
-        .where((s) => s.isIpAddress && !s.contains('%') && s != tunDNSAddress)
-        .toList();
+    final servers = TunContext.usableDNS(_tun!.bootstrapDNS);
     return servers.isEmpty ? ['1.1.1.1'] : servers.take(3).toList();
-  }
-
-  /// In TUN mode the system resolver ("localhost") is the TUN itself, so asking it from inside
-  /// Xray would loop. Local-mode TCP DNS on port 53 would be captured and loop the same way.
-  String _tunSafeDns(String server, String role) {
-    if (_tun == null) return server;
-    final lower = server.toLowerCase();
-    if (lower == 'localhost') {
-      final replacement = _bootstrapDnsServers()[0];
-      if (role == 'Remote') {
-        _warn('Remote DNS “localhost” would loop through the TUN, so $replacement is used instead.');
-      }
-      return replacement;
-    }
-    for (final scheme in const ['udp', 'tcp', 'https', 'quic', 'h2c']) {
-      final prefix = '$scheme+local://';
-      if (lower.startsWith(prefix)) {
-        return '$scheme://${server.substring(prefix.length)}';
-      }
-    }
-    return server;
   }
 
   // MARK: DNS
 
-  /// The DNS server used for directly-routed domains.
-  String _effectiveDirectDns() {
-    final configured = _settings.dns.directServer.trim();
-    final direct = configured.isEmpty ? 'localhost' : configured;
-    if (_tun != null) return _tunSafeDns(direct, 'Direct');
-    if (direct.toLowerCase() == 'localhost' && _strictKillSwitch) {
-      _warn('The kill switch blocks system DNS, so direct DNS uses 1.1.1.1 instead of “localhost”.');
-      return '1.1.1.1';
+  static const _defaultRemoteDNS = 'https://1.1.1.1/dns-query';
+
+  List<String> _resolvers({required bool direct}) {
+    final configured = (direct ? _settings.dns.directServer : _settings.dns.remoteServer).trim();
+    final server = configured.isEmpty ? (direct ? 'localhost' : _defaultRemoteDNS) : configured;
+    final local = server.toLowerCase() == 'localhost';
+    if (_tun == null && !_vpn) {
+      if (direct && local && _strictKillSwitch) {
+        _warn('The kill switch blocks system DNS, so direct DNS uses 1.1.1.1 instead of “localhost”.');
+        return ['1.1.1.1'];
+      }
+      return [server];
     }
-    return direct;
+    final uri = Uri.tryParse(server.contains('://') ? server : 'udp://$server');
+    final host = TunContext._ip(uri?.host ?? server)?.address;
+    final stub = host == '127.0.0.53' && (uri == null || !uri.hasPort || uri.port == 53);
+    if (host == tunDNSAddress || (_tun != null && (local || stub))) {
+      if (direct) return _tun == null ? ['localhost'] : _bootstrapDnsServers();
+      _warn('Remote DNS points back into the TUN. Using $_defaultRemoteDNS through the proxy.');
+      return [_defaultRemoteDNS];
+    }
+    return [server];
   }
 
-  Json _dnsObject(RoutingMode mode, List<String> serverDomains) {
+  Json _dnsObject(RoutingMode mode) {
+    final capture = _tun != null || _vpn;
     final servers = <Object>[];
-    final remoteRaw = _settings.dns.remoteServer.trim();
-    final remoteAddr = _tunSafeDns(remoteRaw.isEmpty ? 'https://1.1.1.1/dns-query' : remoteRaw, 'Remote');
-    final remoteIsLocalhost = remoteAddr.toLowerCase() == 'localhost';
-    servers.add(remoteIsLocalhost ? 'localhost' : {'address': remoteAddr, 'tag': dnsRemoteTag});
-    if (_tun != null && serverDomains.isNotEmpty) {
-      // Server addresses must never depend on the proxy they lead to.
-      for (final address in _bootstrapDnsServers()) {
-        servers.add({
+    late final remote = _resolvers(direct: false);
+    late final direct = _resolvers(direct: true);
+    void add(List<String> addresses, String tag, [List<String>? domains]) {
+      for (final address in addresses) {
+        final local = address.toLowerCase() == 'localhost';
+        servers.add(local && domains == null ? 'localhost' : {
           'address': address,
-          'domains': serverDomains,
-          'skipFallback': true,
-          'tag': dnsDirectTag,
+          if (!local) 'tag': tag,
+          if (domains != null) ...{
+            'domains': domains,
+            'skipFallback': true,
+            if (capture && address == addresses.last) 'finalQuery': true,
+          },
         });
       }
     }
-    if (mode == RoutingMode.rule && _routing.bypassIran) {
-      // Proxied user rules (such as .ir sites routed via proxy) must resolve remotely before
-      // bypassIran sends all remaining Iranian domains to direct DNS.
-      final proxiedDomains = <String>[];
-      for (final r in _routing.rules) {
-        if (!r.enabled) continue;
-        final kind = r.outbound.kind;
-        if (kind != RuleOutboundKind.proxy &&
-            kind != RuleOutboundKind.node &&
-            kind != RuleOutboundKind.chain) {
-          continue;
+
+    if (capture && mode == RoutingMode.direct) {
+      add(direct, dnsDirectTag);
+    } else {
+      add(remote, dnsRemoteTag);
+    }
+    if (mode == RoutingMode.rule && (capture || _routing.bypassIran)) {
+      // Preserve first-match order, including proxy exceptions to direct domains.
+      for (final rule in _routing.rules) {
+        if (!rule.enabled || rule.outbound.kind == RuleOutboundKind.block) continue;
+        final domains = rule.domains.map(normalizeDomainMatcher).whereType<String>().toList();
+        if (domains.isEmpty) continue;
+        if (rule.outbound.kind == RuleOutboundKind.direct) {
+          // A DNS query doesn't identify the app, protocol or port of the later connection.
+          if (capture && rule.ports.isEmpty && rule.network.isEmpty && rule.protocols.isEmpty && rule.processes.isEmpty) {
+            add(direct, dnsDirectTag, domains);
+          }
+        } else {
+          add(remote, dnsRemoteTag, domains);
         }
-        proxiedDomains.addAll(r.domains.map(normalizeDomainMatcher).whereType<String>());
-      }
-      if (proxiedDomains.isNotEmpty) {
-        servers.add({
-          'address': remoteAddr,
-          'domains': proxiedDomains,
-          'skipFallback': true,
-          if (!remoteIsLocalhost) 'tag': dnsRemoteTag,
-        });
-      }
-      final domains = _iranDomainMatchers();
-      if (domains.isNotEmpty) {
-        final directAddr = _effectiveDirectDns();
-        servers.add({
-          'address': directAddr,
-          'domains': domains,
-          'skipFallback': true,
-          if (directAddr.toLowerCase() != 'localhost') 'tag': dnsDirectTag,
-        });
       }
     }
-    final dns = <String, dynamic>{};
+    final bypass = [
+      if (capture && mode != RoutingMode.direct && _routing.bypassLAN) ..._lanDomains,
+      if (mode == RoutingMode.rule && _routing.bypassIran) ..._iranDomainMatchers(),
+    ];
+    if (bypass.isNotEmpty) add(direct, dnsDirectTag, bypass);
+
     final hosts = _parseHosts(_settings.dns.hosts);
-    if (hosts.isNotEmpty) dns['hosts'] = hosts;
-    dns['servers'] = servers;
+    if (_tun != null) hosts.putIfAbsent('localhost', () => ['127.0.0.1', '::1']);
     final strategy = _settings.dns.queryStrategy.trim();
-    // The TUN and Android's VPN take IPv6 too, but the proxy servers may not reach IPv6 sites: give
-    // apps IPv4 answers so they don't wait on IPv6 connections that fail.
-    dns['queryStrategy'] = _tun != null || _vpn ? 'UseIPv4' : (strategy.isEmpty ? 'UseIP' : strategy);
-    return dns;
+    return {
+      if (hosts.isNotEmpty) 'hosts': hosts,
+      'servers': servers,
+      'queryStrategy': strategy.isEmpty ? (capture ? 'UseIPv4' : 'UseIP') : strategy,
+    };
   }
 
   Json _parseHosts(String text) {
@@ -1178,6 +1239,8 @@ class XrayConfigBuilder {
 
 
   // MARK: Routing
+
+  static const _lanDomains = ['full:localhost', 'domain:local', 'domain:lan'];
 
   static const privateCIDRs = [
     '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', //
@@ -1234,6 +1297,7 @@ class XrayConfigBuilder {
       });
     }
     if (mode == RoutingMode.direct) {
+      if (_tun != null || _vpn) add({'inboundTag': [dnsDirectTag], 'outboundTag': directTag});
       add({'network': 'tcp,udp', 'outboundTag': directTag});
     } else {
       if (needsFallback) {
@@ -1269,7 +1333,7 @@ class XrayConfigBuilder {
       if (_routing.bypassLAN) {
         add({'ip': privateCIDRs, 'outboundTag': directTag});
         add({
-          'domain': ['full:localhost', 'domain:local', 'domain:lan'],
+          'domain': _lanDomains,
           'outboundTag': directTag
         });
       }

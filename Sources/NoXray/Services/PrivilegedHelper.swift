@@ -19,6 +19,11 @@ enum HelperState: Equatable {
         return false
     }
 
+    var canRestoreDNS: Bool {
+        if case .outdated = self { return true }
+        return isUsable
+    }
+
     var title: String {
         switch self {
         case .unknown: return "Checking…"
@@ -33,7 +38,7 @@ enum HelperState: Equatable {
 /// Bridge to NoXrayHelper (see Sources/NoXrayHelper/main.swift).
 enum PrivilegedHelper {
     /// Must match `helperVersion` in the helper.
-    static let bundledVersion = "1.4"
+    static let bundledVersion = "1.5"
     static var path: String { Paths.helperInstallPath }
 
     static func status() async -> HelperState {

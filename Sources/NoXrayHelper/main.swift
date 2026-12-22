@@ -24,7 +24,7 @@ import Darwin
 import SystemConfiguration
 #endif
 
-let helperVersion = "1.4"
+let helperVersion = "1.5"
 let installPath = "/Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper"
 let sudoersDirectory = "/private/etc/sudoers.d"
 let sudoersPath = "/private/etc/sudoers.d/noxray"
@@ -447,7 +447,7 @@ func isAlive(_ pid: pid_t) -> Bool {
 /// True if `pid` is our TUN frontend (and not a recycled process ID).
 func isTunFrontend(_ pid: pid_t) -> Bool {
     guard isAlive(pid) else { return false }
-    let result = run("/bin/ps", ["-p", String(pid), "-o", "command="])
+    let result = run("/bin/ps", ["-ww", "-p", String(pid), "-o", "command="])
     return result.status == 0 && result.out.contains(protectedCore) && result.out.contains(tunConfigPath)
 }
 
@@ -597,15 +597,19 @@ func tunStart(arguments: [String]) {
     guard apps.count <= 64, apps.allSatisfy(isValidAppMatcher) else { fail("Invalid --app.") }
     verifyProtectedCore()
 
+    func abortStart(_ message: String) -> Never {
+        tunStopAll()
+        fail(message)
+    }
     stopTunProcess()
     guard if_nametoindex(name) == 0 else {
-        fail("\(name) is already used by another app. Pick another interface name in Settings › TUN.")
+        abortStart("\(name) is already used by another app. Pick another interface name in Settings › TUN.")
     }
 
     ensureRootDirectory(tunRunDirectory)
     guard let config = tunConfig(socksPort: port, name: name, mtu: mtu, logLevel: logLevel, apps: apps),
           writeRootFile(config, to: tunConfigPath, mode: 0o644) else {
-        fail("Couldn't write the TUN config.")
+        abortStart("Couldn't write the TUN config.")
     }
     let environment = [
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -614,9 +618,11 @@ func tunStart(arguments: [String]) {
     ]
     guard let pid = spawnDetached(protectedCore, ["run", "-c", tunConfigPath],
                                   environment: environment, logPath: tunLogPath) else {
-        fail("Couldn't start the TUN frontend.")
+        abortStart("Couldn't start the TUN frontend.")
     }
-    _ = writeRootFile(Data("\(pid)\n".utf8), to: tunPidPath, mode: 0o644)
+    guard writeRootFile(Data("\(pid)\n".utf8), to: tunPidPath, mode: 0o644) else {
+        abortStart("Couldn't save the TUN process ID.")
+    }
     // The log holds every user's connections at debug level: readable only by root and the caller's group.
     let logGroup = ProcessInfo.processInfo.environment["SUDO_GID"].flatMap { gid_t($0) } ?? 0
     chown(tunLogPath, 0, logGroup)
@@ -632,11 +638,14 @@ func tunStart(arguments: [String]) {
             try? FileManager.default.removeItem(atPath: tunPidPath)
             let log = tunLogTail()
             let hint = log.contains("unknown config id") ? "\nThis Xray is too old for TUN mode: update the core, then the protected copy (Settings › TUN)." : ""
-            fail("Xray couldn't create the TUN interface." + (log.isEmpty ? "" : "\n" + log) + hint)
+            abortStart("Xray couldn't create the TUN interface." + (log.isEmpty ? "" : "\n" + log) + hint)
         }
         if if_nametoindex(name) != 0 {
             interfaceSeen = true
-            if run("/sbin/route", ["-n", "get", tunDNSAddress]).out.contains("interface: \(name)") {
+            let route = run("/sbin/route", ["-n", "get", tunDNSAddress])
+            if route.status == 0 && route.out.split(separator: "\n").contains(where: {
+                $0.trimmingCharacters(in: .whitespaces) == "interface: \(name)"
+            }) {
                 ready = true
                 break
             }
@@ -644,22 +653,25 @@ func tunStart(arguments: [String]) {
         usleep(150_000)
     }
     guard ready else {
-        stopTunProcess()
         let log = tunLogTail()
         let reason = interfaceSeen
             ? "Xray created \(name) but didn't route traffic into it. TUN mode needs a recent Xray (with autoSystemRoutingTable): update the core, then the protected copy (Settings › TUN)."
             : "The TUN interface didn't come up in time."
-        fail(reason + (log.isEmpty ? "" : "\n" + log))
+        abortStart(reason + (log.isEmpty ? "" : "\n" + log))
     }
-    if arguments.contains("--set-dns") { setDNS() }
+    if arguments.contains("--set-dns") && !updateDNS(restore: false) {
+        abortStart("Couldn't point the system DNS at the TUN.")
+    }
+    flushDNSCache()
     say("OK \(name)")
 }
 
 /// Puts DNS back first so name resolution works the moment the TUN is gone.
 func tunStopAll() {
-    _ = restoreDNS()
+    let restored = updateDNS(restore: true)
     stopTunProcess()
     flushDNSCache()
+    guard restored else { fail("Couldn't restore DNS. The backup was kept for the next attempt.") }
 }
 
 func tunStatus() {
@@ -671,22 +683,6 @@ func tunStatus() {
 }
 
 // MARK: - System DNS (TUN mode)
-
-/// Every network service, including disabled ones (networksetup marks those with "*").
-func allNetworkServices() -> [String]? {
-    let result = run(networksetup, ["-listallnetworkservices"])
-    guard result.status == 0 else { return nil }
-    let services = result.out.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("An asterisk") && !$0.isEmpty }
-        .map { $0.hasPrefix("*") ? String($0.dropFirst()) : $0 }
-    return services.isEmpty ? nil : services
-}
-
-/// A service's manually set DNS servers ([] = automatic/DHCP), or nil if it can't be read.
-func manualDNS(of service: String) -> [String]? {
-    let result = run(networksetup, ["-getdnsservers", service])
-    guard result.status == 0, !result.combined.contains("Error") else { return nil }
-    return result.out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter(isValidIP)
-}
 
 func readDNSBackup() -> [String: [String]]? {
     guard let data = FileManager.default.contents(atPath: dnsBackupPath),
@@ -709,65 +705,84 @@ func flushDNSCache() {
     run("/usr/bin/killall", ["-HUP", "mDNSResponder"])
 }
 
-/// Points every enabled network service at the TUN's DNS address. The previous settings are
-/// saved (once per service) before anything changes, so they survive crashes and reboots.
-func setDNS() {
-    var backup = readDNSBackup() ?? [:]
-    var targets: [String] = []
-    for service in enabledNetworkServices() {
-        guard let current = manualDNS(of: service) else { continue }
-        if backup[service] == nil {
-            backup[service] = current == [tunDNSAddress] ? [] : current
-        }
-        if current != [tunDNSAddress] { targets.append(service) }
-    }
-    guard writeDNSBackup(backup) else { fail("Couldn't save the current DNS settings, so they weren't changed.") }
-    for service in targets {
-        let result = run(networksetup, ["-setdnsservers", service, tunDNSAddress])
-        if result.status != 0 || result.combined.contains("Error") {
-            note("Couldn't set DNS for \(service): \(result.combined.trimmingCharacters(in: .whitespacesAndNewlines))")
-        }
-    }
-    flushDNSCache()
-}
-
-/// Restores the saved DNS settings. Services whose DNS was changed by someone else in the
-/// meantime are left alone. Returns false if networksetup isn't usable yet (early at boot) or a
-/// service couldn't be restored; the backup is then kept for a retry.
-func restoreDNS() -> Bool {
+/// Stage the whole change under the same preferences lock. Service IDs survive renames.
+/// Version 1.4 saved service names instead, so accept both when recovering a previous session.
+func updateDNS(restore: Bool) -> Bool {
     let fm = FileManager.default
-    guard fm.fileExists(atPath: dnsBackupPath) else { return true }
-    guard let known = allNetworkServices() else { return false }
-    // nil = the backup is unreadable: then every service still pointing at the TUN goes back to automatic DNS.
-    let backup = readDNSBackup()
-    var failed = false
-    for service in known {
-        if let backup = backup, backup[service] == nil { continue }
-        guard let current = manualDNS(of: service), current == [tunDNSAddress] else { continue }
-        let servers = backup?[service] ?? []
-        let result = run(networksetup, ["-setdnsservers", service] + (servers.isEmpty ? ["Empty"] : servers))
-        if result.status != 0 || result.combined.contains("Error") {
-            note("Couldn't restore DNS for \(service): \(result.combined.trimmingCharacters(in: .whitespacesAndNewlines))")
-            failed = true
-        }
+    guard let prefs = SCPreferencesCreate(nil, "NoXrayHelper" as CFString, nil),
+          SCPreferencesLock(prefs, true) else { return false }
+    defer { SCPreferencesUnlock(prefs) }
+    let hasBackup = fm.fileExists(atPath: dnsBackupPath)
+    if restore && !hasBackup { return true }
+    let previous = hasBackup ? readDNSBackup() : [:]
+    // With a damaged backup only release services still pointing at our dead tunnel.
+    guard restore || previous != nil else { return false }
+    var backup = previous ?? [:]
+    let services: [SCNetworkService]
+    if restore {
+        guard let all = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] else { return false }
+        services = all
+    } else {
+        guard tunFrontendRunning, let current = SCNetworkSetCopyCurrent(prefs),
+              let active = SCNetworkSetCopyServices(current) as? [SCNetworkService] else { return false }
+        services = active.filter { SCNetworkServiceGetEnabled($0) }
     }
-    // Keep the backup so the next stop or boot cleanup can retry.
-    guard !failed else { return false }
-    try? fm.removeItem(atPath: dnsBackupPath)
-    flushDNSCache()
+    guard !services.isEmpty else { return false }
+    let key = kSCPropNetDNSServerAddresses as String
+    var managed = false
+    for service in services {
+        guard let id = SCNetworkServiceGetServiceID(service) as String? else { return false }
+        let name = SCNetworkServiceGetName(service) as String? ?? id
+        let saved = previous == nil ? [] : (backup[id] ?? backup[name])
+        if restore && saved == nil { continue }
+        let dns = kSCNetworkProtocolTypeDNS
+        var proto = SCNetworkServiceCopyProtocol(service, dns)
+        if !restore && proto == nil && SCNetworkServiceAddProtocolType(service, dns) {
+            proto = SCNetworkServiceCopyProtocol(service, dns)
+        }
+        // A removed DNS protocol no longer points at the tunnel.
+        guard let proto = proto else { continue }
+        var config = (SCNetworkProtocolGetConfiguration(proto) as? [String: Any]) ?? [:]
+        let current = config[key] as? [String] ?? []
+        if restore {
+            // Respect changes made outside NoXray while the tunnel was active.
+            guard current == [tunDNSAddress], let saved = saved else { continue }
+            config[key] = saved.isEmpty ? nil : saved
+        } else {
+            managed = true
+            backup[id] = current == [tunDNSAddress] ? (saved ?? []) : current
+            if current == [tunDNSAddress] { continue }
+            config[key] = [tunDNSAddress]
+        }
+        guard SCNetworkProtocolSetConfiguration(proto, config as CFDictionary) else { return false }
+    }
+    if !restore && (!managed || !writeDNSBackup(backup)) { return false }
+    guard SCPreferencesCommitChanges(prefs), SCPreferencesApplyChanges(prefs) else { return false }
+    if restore {
+        do {
+            if previous == nil {
+                let archive = dnsBackupPath + ".unreadable"
+                try fm.moveItem(atPath: dnsBackupPath, toPath: fm.fileExists(atPath: archive) ? archive + "." + UUID().uuidString : archive)
+            } else {
+                try fm.removeItem(atPath: dnsBackupPath)
+            }
+        } catch { return false }
+    }
     return true
 }
 
 func dnsSetCommand() {
     requireRoot()
     guard tunFrontendRunning else { fail("TUN mode isn't running.") }
-    setDNS()
+    guard updateDNS(restore: false) else { fail("Couldn't point the system DNS at the TUN.") }
+    flushDNSCache()
     say("OK")
 }
 
 func dnsRestoreCommand() {
     requireRoot()
-    guard restoreDNS() else { fail("Couldn't restore DNS right now; NoXray will retry.") }
+    guard updateDNS(restore: true) else { fail("Couldn't restore DNS right now; NoXray will retry.") }
+    flushDNSCache()
     say("OK")
 }
 
@@ -789,7 +804,9 @@ func bootCleanup() {
     }
     // configd may still be starting.
     for _ in 0..<45 {
-        if restoreDNS() {
+        if tunFrontendRunning { return }
+        if updateDNS(restore: true) {
+            flushDNSCache()
             say("DNS restored.")
             return
         }

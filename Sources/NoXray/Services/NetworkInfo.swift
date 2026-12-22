@@ -9,9 +9,13 @@ enum NetworkInfo {
         return SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any]
     }
 
+    private static func primary(_ key: String) -> String? {
+        value("State:/Network/Global/IPv4")?[key] as? String ?? value("State:/Network/Global/IPv6")?[key] as? String
+    }
+
     /// BSD name of the interface that carries the default route, e.g. "en0".
     static func primaryInterface() -> String? {
-        guard let name = value("State:/Network/Global/IPv4")?["PrimaryInterface"] as? String, !name.isEmpty else {
+        guard let name = primary("PrimaryInterface"), !name.isEmpty else {
             return nil
         }
         return name
@@ -23,7 +27,7 @@ enum NetworkInfo {
     static func dnsServers(excluding excluded: Set<String>) -> [String] {
         let global = clean(value("State:/Network/Global/DNS")?["ServerAddresses"] as? [String], excluding: excluded)
         if !global.isEmpty { return global }
-        guard let service = value("State:/Network/Global/IPv4")?["PrimaryService"] as? String else { return [] }
+        guard let service = primary("PrimaryService") else { return [] }
         return clean(value("State:/Network/Service/\(service)/DNS")?["ServerAddresses"] as? [String], excluding: excluded)
     }
 
@@ -31,7 +35,7 @@ enum NetworkInfo {
     /// list, they don't change when NoXray (or the user) sets DNS servers by hand, so they tell
     /// whether the Mac joined a different network.
     static func networkProvidedDNS() -> [String] {
-        guard let service = value("State:/Network/Global/IPv4")?["PrimaryService"] as? String else { return [] }
+        guard let service = primary("PrimaryService") else { return [] }
         return clean(value("State:/Network/Service/\(service)/DNS")?["ServerAddresses"] as? [String], excluding: [])
     }
 

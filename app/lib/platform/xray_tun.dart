@@ -136,13 +136,14 @@ Set-Content -LiteralPath ${_ps(_pidFile)} -Value \$xray.Id
 try {
   \$deadline = (Get-Date).AddSeconds(20)
   while (-not \$xray.HasExited -and (Get-Date) -lt \$deadline) {
-    if (Get-NetIPAddress -InterfaceAlias ${_ps(interfaceName)} -IPAddress ${_ps(_gateway.split('/').first)} -ErrorAction SilentlyContinue) {
+    if ((Get-NetIPAddress -InterfaceAlias ${_ps(interfaceName)} -IPAddress ${_ps(_gateway.split('/').first)} -ErrorAction SilentlyContinue) -and
+        ((Get-DnsClientServerAddress -InterfaceAlias ${_ps(interfaceName)} -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -contains '$dnsAddress')) {
       Set-Content -LiteralPath ${_ps(_readyFile)} -Value ok
       break
     }
     Start-Sleep -Milliseconds 300
   }
-  while (-not \$xray.HasExited -and -not (Test-Path -LiteralPath ${_ps(_stopFile)}) -and (Get-Process -Id $pid -ErrorAction SilentlyContinue)) {
+  while ((Test-Path -LiteralPath ${_ps(_readyFile)}) -and -not \$xray.HasExited -and -not (Test-Path -LiteralPath ${_ps(_stopFile)}) -and (Get-Process -Id $pid -ErrorAction SilentlyContinue)) {
     Start-Sleep -Milliseconds 500
   }
 } finally {
@@ -161,25 +162,35 @@ try {
     return '''
 export XRAY_LOCATION_ASSET=${_sh(Paths.assetsDir)}
 rm -f $files
-${_sh(exe)} run -c ${_sh(_config)} >${_sh(_log)} 2>${_sh(_errorLog)} &
+exec 2>${_sh(_errorLog)}
+${_sh(exe)} run -c ${_sh(_config)} >${_sh(_log)} &
 x=\$!
 echo \$x >${_sh(_pidFile)}
 i=0
+resolved=false
 while kill -0 \$x 2>/dev/null && [ \$i -lt 60 ]; do
   if [ -e /sys/class/net/$link ]; then
     sleep 1
-    if command -v resolvectl >/dev/null 2>&1; then
-      resolvectl dns $link $dnsAddress && resolvectl domain $link '~.' && resolvectl default-route $link true
+    kill -0 \$x 2>/dev/null || break
+    if [ -S /run/systemd/resolve/io.systemd.Resolve ] || resolvectl status >/dev/null 2>&1; then
+      resolved=true
+      resolvectl dns $link $dnsAddress && resolvectl domain $link '~.' && resolvectl default-route $link true || {
+        echo 'Could not configure TUN DNS with resolvectl.' >&2
+        break
+      }
+      echo ok >${_sh(_readyFile)}
+    else
+      echo system >${_sh(_readyFile)}
     fi
-    echo ok >${_sh(_readyFile)}
     break
   fi
   sleep 0.3
   i=\$((i+1))
 done
-while kill -0 \$x 2>/dev/null && [ ! -e ${_sh(_stopFile)} ] && kill -0 $pid 2>/dev/null; do
+while [ -e ${_sh(_readyFile)} ] && kill -0 \$x 2>/dev/null && [ ! -e ${_sh(_stopFile)} ] && kill -0 $pid 2>/dev/null; do
   sleep 0.5
 done
+if \$resolved && kill -0 \$x 2>/dev/null; then resolvectl revert $link; fi
 # TERM first: Xray removes its routes itself.
 kill \$x 2>/dev/null
 for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \$x 2>/dev/null || break; sleep 0.2; done
@@ -213,7 +224,8 @@ rm -f $files
 
   /// Writes the config and the watchdog, then starts them elevated and waits for the adapter.
   /// Each way it can fail has its own message: no rights, no pkexec, no adapter (with Xray's log).
-  static Future<void> start(
+  /// Returns whether the system resolver was pointed at the TUN.
+  static Future<bool> start(
       {required String xray,
       required int socksPort,
       required int mtu,
@@ -221,6 +233,8 @@ rm -f $files
       required List<String> apps,
       String block = 'dns'}) async {
     await stop();
+    final ready = File(_readyFile);
+    if (ready.existsSync()) await ready.delete();
     final exe = CoreManager.runnable(xray);
     await Paths.writePrivate(
         _config,
@@ -254,7 +268,10 @@ rm -f $files
     // Linux: the password prompt counts against the time, so allow longer for it.
     final limit = Duration(seconds: Platform.isLinux ? 120 : 25);
     while (DateTime.now().difference(started) < limit) {
-      if (File(_readyFile).existsSync()) return;
+      if (ready.existsSync()) {
+        final state = (await ready.readAsString()).trim();
+        if (state == 'ok' || state == 'system') return state == 'ok';
+      }
       await Future<void>.delayed(const Duration(milliseconds: 300));
       if (launcherExit case final code? when _pid() == null) {
         if (code == 126 || code == 127) {
