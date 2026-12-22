@@ -36,6 +36,8 @@ void main() {
     final state = AppState()
       ..store = store
       ..ready = true;
+    state.latencies[store.nodes[0].id] = LatencyResult.success(768);
+    state.latencies[store.nodes[1].id] = LatencyResult.failure('Timeout');
     await tester.pumpWidget(AppScope(
       state: state,
       child: MaterialApp(theme: buildTheme(), home: const Scaffold(body: ServersPage())),
@@ -44,6 +46,8 @@ void main() {
     final built = find.byType(NodeRow).evaluate().length;
     expect(built, inInclusiveRange(1, 30));
     expect(find.textContaining('VLESS · REALITY'), findsNothing);
+    expect(find.descendant(of: find.byType(NodeRow), matching: find.text('768 ms')), findsOneWidget);
+    expect(find.descendant(of: find.byType(NodeRow), matching: find.text('Timeout')), findsOneWidget);
 
     tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(20000);
     await tester.pump();
