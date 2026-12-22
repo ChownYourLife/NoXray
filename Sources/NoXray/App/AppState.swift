@@ -95,6 +95,7 @@ final class AppState: ObservableObject {
     /// Physical interface + network-provided DNS when Xray was last configured for TUN mode.
     private var tunNetworkFingerprint: String?
     private var tunSignature: String?
+    private var tunNeedsCleanup = false
     private var tunMonitorTask: Task<Void, Never>?
     private var tunRestartAttempts = 0
 
@@ -165,7 +166,7 @@ final class AppState: ObservableObject {
         // Clean up after a crash or force quit.
         _ = await Shell.run("/usr/bin/pkill", ["-f", Paths.mainConfig.path], timeout: 5)
         if TunFrontend.isRunning() || TunFrontend.dnsTakenOver {
-            if helperState.isUsable {
+            if helperState.canRestoreDNS {
                 do {
                     try await TunFrontend.stop()
                     logs.append("Stopped TUN mode left over from the last session and restored the system DNS.")
@@ -290,8 +291,8 @@ final class AppState: ObservableObject {
     /// Identifies the network TUN mode is configured for; nil while offline.
     private func currentNetworkFingerprint() -> String? {
         guard let interface = NetworkInfo.primaryInterface(), interface != tunInterface else { return nil }
-        let customDNS = !store.settings.tun.bootstrapDNS.trimmed.isEmpty
-        return interface + "|" + (customDNS ? "" : NetworkInfo.networkProvidedDNS().joined(separator: ","))
+        let custom = store.settings.tun.bootstrapDNS.trimmed
+        return interface + "|" + (custom.isEmpty ? NetworkInfo.networkProvidedDNS().joined(separator: ",") : custom)
     }
 
     /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local port
@@ -308,11 +309,7 @@ final class AppState: ObservableObject {
         let custom = !store.settings.tun.bootstrapDNS.trimmed.isEmpty
         if custom || !sameNetwork {
             let dns = currentBootstrapDNS()
-            if !dns.isEmpty {
-                tunBootstrapDNS = dns
-            } else if tunBootstrapDNS.isEmpty {
-                tunBootstrapDNS = ["1.1.1.1"]
-            }
+            tunBootstrapDNS = dns.isEmpty ? ["1.1.1.1"] : dns
         }
         tunNetworkFingerprint = fingerprint
         let inbound = store.settings.inbound
@@ -414,7 +411,7 @@ final class AppState: ObservableObject {
             try await startTunIfNeeded()
             return
         }
-        if tunRunning || TunFrontend.dnsTakenOver { await stopTun() }
+        if tunNeedsCleanup { await stopTun() }
 
         let proxy = store.settings.systemProxy
         if proxy.enabled {
@@ -538,6 +535,7 @@ final class AppState: ObservableObject {
         if tunRunning, signature == tunSignature, TunFrontend.isRunning(interface: name) { return }
         try await ensureTunReady()
         logs.append("Starting TUN mode on \(name)…")
+        tunNeedsCleanup = true
         do {
             try await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level)
         } catch {
@@ -556,15 +554,15 @@ final class AppState: ObservableObject {
     private func stopTun() async {
         tunMonitorTask?.cancel()
         tunMonitorTask = nil
-        let needed = tunRunning || TunFrontend.isRunning() || TunFrontend.dnsTakenOver
+        guard tunNeedsCleanup else { return }
         let wasRunning = tunRunning
         tunRunning = false
         tunSignature = nil
         tunInterface = nil
         tunPreferredName = nil
-        guard needed else { return }
         do {
             try await TunFrontend.stop()
+            tunNeedsCleanup = false
             if wasRunning { logs.append("TUN mode off; system DNS restored.") }
         } catch {
             logs.append("Couldn't stop TUN mode cleanly: \(error.localizedDescription)", level: .error)
@@ -619,10 +617,10 @@ final class AppState: ObservableObject {
         guard status.isConnected, tunRunning else { return }
         guard let fingerprint = currentNetworkFingerprint() else { return } // offline for now
         let services = await SystemProxy.services()
-        if force || services != lastServices {
-            lastServices = services
+        if force || services != lastServices || fingerprint != tunNetworkFingerprint {
             do {
                 try await TunFrontend.reapplyDNS()
+                lastServices = services
             } catch {
                 logs.append("Couldn't point new network services at the TUN's DNS: \(error.localizedDescription)", level: .warning)
             }

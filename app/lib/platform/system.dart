@@ -147,11 +147,16 @@ String shellQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
 
 class Net {
   /// Distinct ports that are free right now (all bound at once, so they can't collide).
-  static Future<List<int>> freePorts(int count) async {
+  static Future<List<int>> freePorts(int count, {bool udp = false}) async {
     final sockets = <ServerSocket>[];
     try {
-      for (var i = 0; i < count; i++) {
-        sockets.add(await ServerSocket.bind(InternetAddress.loopbackIPv4, 0));
+      for (var i = 0; sockets.length < count && i < count + 10; i++) {
+        final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        if (udp && !await udpPortAvailable(socket.port)) {
+          await socket.close();
+          continue;
+        }
+        sockets.add(socket);
       }
     } on SocketException {
       // Return what we got.
@@ -161,6 +166,16 @@ class Net {
       await socket.close();
     }
     return ports;
+  }
+
+  /// SOCKS needs both protocols on the same port to forward DNS.
+  static Future<bool> udpPortAvailable(int port) async {
+    try {
+      (await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, port, reuseAddress: false)).close();
+      return true;
+    } on SocketException {
+      return false;
+    }
   }
 
   /// True if something accepts TCP connections on 127.0.0.1:[port].

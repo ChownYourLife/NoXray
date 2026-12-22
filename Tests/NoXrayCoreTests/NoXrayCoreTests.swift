@@ -167,17 +167,18 @@ final class ConfigBuilderTests: XCTestCase {
         XCTAssertEqual(rules.first?["inboundTag"]?[0]?.stringValue, XrayConfigBuilder.tunInboundTag)
         XCTAssertEqual(rules.first?["outboundTag"]?.stringValue, XrayConfigBuilder.dnsTag)
         XCTAssertTrue(rules.contains { rule in
-            rule["outboundTag"]?.stringValue == "direct" && rule["port"]?.stringValue == "53"
-                && (rule["ip"]?.arrayValue ?? []).contains(.string("192.168.1.1"))
+            rule["outboundTag"]?.stringValue == "direct" && rule["inboundTag"]?[0]?.stringValue == "dns-direct"
         })
 
         // Server names resolve through the bootstrap DNS; "localhost" is never used (it would loop).
         let dns = config["dns"]
-        XCTAssertEqual(dns?["queryStrategy"]?.stringValue, "UseIPv4")
+        XCTAssertEqual(dns?["queryStrategy"]?.stringValue, "UseIP")
+        XCTAssertEqual(outbound("proxy-hop1")?["streamSettings"]?["sockopt"]?["domainStrategy"], "ForceIP")
         let servers = dns?["servers"]?.arrayValue ?? []
         XCTAssertFalse(servers.contains(.string("localhost")))
         XCTAssertFalse(servers.contains { $0["address"]?.stringValue == "localhost" })
         let bootstrap = servers.first { $0["address"]?.stringValue == "192.168.1.1" && $0["skipFallback"]?.boolValue == true }
+        XCTAssertEqual(bootstrap?["finalQuery"], true)
         let domains = bootstrap?["domains"]?.arrayValue ?? []
         XCTAssertTrue(domains.contains(.string("full:a.com")))
         XCTAssertTrue(domains.contains(.string("full:b.com")))

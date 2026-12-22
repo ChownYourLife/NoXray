@@ -861,9 +861,8 @@ class _NodeLatencyCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context, aspect: AppAspect.latencies);
-    return LatencyMeter(
+    return LatencyBadge(
       result: state.latencies[id],
-      history: state.latencyHistory[id] ?? const [],
       testing: state.testing.contains(id),
     );
   }
@@ -944,7 +943,7 @@ class _Radio extends StatelessWidget {
       );
 }
 
-/// A server or chain row: radio, optional country badge, name, optional detail/tags, latency meter,
+/// A server or chain row: radio, optional country badge, name, optional detail/tags, latency badge,
 /// details, QR and menu.
 class _Row extends StatelessWidget {
   const _Row({

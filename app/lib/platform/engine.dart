@@ -447,7 +447,7 @@ class _PersistentTestCore {
     required bool launchThroughHelper,
     required TunContext? tun,
   }) async {
-    final sig = '$xrayPath|$launchThroughHelper|${tun?.bindInterface}|${tun?.bootstrapDNS.join(',')}';
+    final sig = '$xrayPath|$launchThroughHelper|${tun?.bindInterface}|${tun?.bootstrapDNS.join(',')}|${store.settings.dns.queryStrategy}';
     if (_process != null && !_exited && _envSignature == sig && _apiPort != null && _ports.isNotEmpty) {
       return;
     }

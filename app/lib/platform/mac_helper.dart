@@ -31,7 +31,7 @@ class HelperState {
 
 class MacHelper {
   /// Must match `helperVersion` in the helper.
-  static const bundledVersion = '1.4';
+  static const bundledVersion = '1.5';
   static String get path => Paths.helperInstallPath;
 
   static Future<HelperState> status() async {
@@ -223,9 +223,10 @@ class NetworkInfo {
   }
 
   /// BSD name of the interface that carries the default route, e.g. "en0".
-  static Future<String?> primaryInterface() async => _value(await _show('State:/Network/Global/IPv4'), 'PrimaryInterface');
+  static Future<String?> primaryInterface() => _primary('PrimaryInterface');
 
-  static Future<String?> _primaryService() async => _value(await _show('State:/Network/Global/IPv4'), 'PrimaryService');
+  static Future<String?> _primary(String key) async =>
+      _value(await _show('State:/Network/Global/IPv4'), key) ?? _value(await _show('State:/Network/Global/IPv6'), key);
 
   /// The network's DNS servers (IPv4 first), ignoring [excluded]. While NoXray's TUN owns the
   /// system DNS, the global list only holds the TUN address; then the primary service's own
@@ -240,21 +241,13 @@ class NetworkInfo {
   /// list, they don't change when NoXray (or the user) sets DNS servers by hand, so they tell
   /// whether the Mac joined a different network.
   static Future<List<String>> networkProvidedDNS({Set<String> excluded = const {}}) async {
-    final service = await _primaryService();
+    final service = await _primary('PrimaryService');
     if (service == null) return const [];
     return _clean(_array(await _show('State:/Network/Service/$service/DNS'), 'ServerAddresses'), excluded);
   }
 
   static List<String> _clean(List<String> list, Set<String> excluded) {
-    final usable = list.where((address) {
-      final lower = address.toLowerCase();
-      return address.isIpAddress &&
-          !excluded.contains(address) &&
-          !address.contains('%') &&
-          !lower.startsWith('fe80:') &&
-          !address.startsWith('127.') &&
-          address != '::1';
-    }).toList();
+    final usable = TunContext.usableDNS(list).where((ip) => !excluded.contains(ip));
     return [...usable.where((a) => !a.contains(':')), ...usable.where((a) => a.contains(':'))];
   }
 }

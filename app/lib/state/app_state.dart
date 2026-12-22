@@ -160,9 +160,11 @@ class AppState extends ChangeNotifier {
   int? _tunDirectPort;
   String? _tunBindInterface;
   List<String> _tunBootstrapDNS = [];
+  String? _tunBootstrapSetting;
   String? _tunPreferredName;
   String? _tunNetworkFingerprint;
   String? _tunSignature;
+  bool _tunNeedsCleanup = false;
   int _tunRestartAttempts = 0;
   bool _tunChecking = false;
 
@@ -460,7 +462,7 @@ class AppState extends ChangeNotifier {
     if (killStray) await _killStrayCore();
     if (Platform.isMacOS) {
       if (await TunFrontend.isRunning() || TunFrontend.dnsTakenOver) {
-        if (helperState.isUsable) {
+        if (helperState.isUsable || helperState.status == HelperStatus.outdated) {
           try {
             await TunFrontend.stop();
             logs.add('Stopped TUN mode left over from the last session and restored the system DNS.');
@@ -857,7 +859,7 @@ class AppState extends ChangeNotifier {
 
     final inbound = store.settings.inbound;
     for (final port in inbound.listeningPorts) {
-      if (await Net.isPortOpen(port)) {
+      if (await Net.isPortOpen(port) || !await Net.udpPortAvailable(port)) {
         throw NxError(tr('Port {0} is already in use by another app. Change it in Settings › Local proxy.', [port]));
       }
     }
@@ -884,7 +886,7 @@ class AppState extends ChangeNotifier {
     final pid = _core.pid;
     if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
 
-    final ready = await _orCancel(Net.waitForPort(inbound.socksPort, const Duration(seconds: 8)));
+    final ready = await _orCancel(Net.waitForPort(_tunContext?.inboundPort ?? inbound.socksPort, const Duration(seconds: 8)));
     if (!ready || !_core.isRunning) {
       await _stopCore();
       throw NxError(tr('Xray didn\'t start. Open Logs for details.'));
@@ -999,7 +1001,7 @@ class AppState extends ChangeNotifier {
       }
       await _startTunIfNeeded();
       if (perApps.isEmpty) return;
-    } else if (tunRunning || (Platform.isMacOS && TunFrontend.dnsTakenOver)) {
+    } else if (_tunNeedsCleanup) {
       await _stopTun();
     }
 
@@ -1147,7 +1149,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  // MARK: TUN mode (macOS)
+  // MARK: TUN mode
 
   /// What the config builder needs in TUN mode (null when TUN is off or not prepared).
   TunContext? get _tunContext {
@@ -1158,63 +1160,45 @@ class AppState extends ChangeNotifier {
         inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS, directPort: _tunDirectPort);
   }
 
-  /// The network's DNS servers for looking up server addresses in TUN mode.
+  List<String> get _customBootstrapDNS => TunContext.usableDNS(store.settings.tun.bootstrapDNS.splitList(', \t\r\n'));
+
   Future<List<String>> _currentBootstrapDNS() async {
-    final custom = store.settings.tun.bootstrapDNS.splitList(', \n').where((s) => s.isIpAddress).toList();
+    final custom = _customBootstrapDNS;
     if (custom.isNotEmpty) return custom;
-    return (await NetworkInfo.dnsServers(excluded: {TunFrontend.dnsAddress})).take(2).toList();
+    if (!Platform.isMacOS) return const ['1.1.1.1', '8.8.8.8'];
+    final dns = await NetworkInfo.dnsServers(excluded: {TunFrontend.dnsAddress});
+    return dns.isEmpty ? const ['1.1.1.1'] : dns.take(2).toList();
   }
 
   /// Identifies the network TUN mode is configured for; null while offline.
   Future<String?> _currentNetworkFingerprint() async {
     final interface = await NetworkInfo.primaryInterface();
     if (interface == null || interface == tunInterface) return null;
-    final customDNS = store.settings.tun.bootstrapDNS.trim().isNotEmpty;
-    return '$interface|${customDNS ? '' : (await NetworkInfo.networkProvidedDNS()).join(',')}';
+    return '$interface|${_customBootstrapDNS.isNotEmpty ? '' : (await NetworkInfo.networkProvidedDNS()).join(',')}';
   }
 
   /// Reads the physical interface and DNS servers TUN mode builds on, and picks the local ports: the
   /// one the frontend forwards to (kept while the frontend runs) and the one that goes around the TUN.
   Future<void> _prepareTunEnvironment() async {
-    if (!Platform.isMacOS) {
-      // shortcut: Windows and Linux don't read the network's own DNS servers, so public ones look up the
-      // server addresses unless Settings › TUN lists others; read them from the adapter if this bites.
-      final custom = store.settings.tun.bootstrapDNS.splitList(', \n').where((s) => s.isIpAddress).toList();
-      _tunBootstrapDNS = custom.isNotEmpty ? custom : const ['1.1.1.1', '8.8.8.8'];
-      _tunBindInterface = null;
-      _tunNetworkFingerprint = null;
-    } else {
-      await _prepareMacTunNetwork();
-    }
-    final used = store.settings.inbound.listeningPorts.toSet();
-    final port = _tunPort;
-    final free = (await Net.freePorts(used.length + 3)).where((p) => p != port && !used.contains(p)).toList();
-    if (free.length < 2) throw NxError(tr('No free local port for TUN mode.'));
-    _tunDirectPort = free[1];
-    if (port != null && !used.contains(port) && !await Net.isPortOpen(port)) return;
-    _tunPort = free[0];
-  }
-
-  Future<void> _prepareMacTunNetwork() async {
-    final interface = await NetworkInfo.primaryInterface();
-    if (interface == null || interface == tunInterface) {
+    final setting = store.settings.tun.bootstrapDNS.trim();
+    final fingerprint = Platform.isMacOS ? await _currentNetworkFingerprint() : null;
+    if (Platform.isMacOS && fingerprint == null) {
       throw NxError(tr('TUN mode needs an active network connection (Wi-Fi or Ethernet).'));
     }
-    _tunBindInterface = interface;
-    final fingerprint = await _currentNetworkFingerprint();
-    // While the TUN owns the system DNS, the network's servers can't be read from the global
-    // settings any more: keep the ones found at the start unless the network changed.
-    final sameNetwork = tunRunning && fingerprint == _tunNetworkFingerprint && _tunBootstrapDNS.isNotEmpty;
-    final custom = store.settings.tun.bootstrapDNS.trim().isNotEmpty;
-    if (custom || !sameNetwork) {
-      final dns = await _currentBootstrapDNS();
-      if (dns.isNotEmpty) {
-        _tunBootstrapDNS = dns;
-      } else if (_tunBootstrapDNS.isEmpty) {
-        _tunBootstrapDNS = ['1.1.1.1'];
-      }
+    // While the TUN owns macOS DNS, keep the pre-connect servers only on the same network.
+    if (!tunRunning || setting != _tunBootstrapSetting || fingerprint != _tunNetworkFingerprint) {
+      _tunBootstrapDNS = await _currentBootstrapDNS();
     }
+    _tunBootstrapSetting = setting;
+    _tunBindInterface = fingerprint?.split('|').first;
     _tunNetworkFingerprint = fingerprint;
+    final used = store.settings.inbound.listeningPorts.toSet();
+    final port = _tunPort;
+    final free = (await Net.freePorts(used.length + 3, udp: true)).where((p) => p != port && !used.contains(p)).toList();
+    if (free.length < 2) throw NxError(tr('No free local port for TUN mode.'));
+    _tunDirectPort = free[1];
+    if (port != null && !used.contains(port) && !await Net.isPortOpen(port) && await Net.udpPortAvailable(port)) return;
+    _tunPort = free[0];
   }
 
   Future<bool> _tunAlive() =>
@@ -1239,11 +1223,13 @@ class AppState extends ChangeNotifier {
     if (tunRunning && signature == _tunSignature && await _tunAlive()) return;
     await ensureTunReady();
     logs.add('Starting TUN mode on $name…');
+    _tunNeedsCleanup = true;
+    var dnsApplied = true;
     try {
       if (!Platform.isMacOS) {
         final xray = CoreManager.locate();
         if (xray == null) throw NxError(missingCoreMessage);
-        await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps, block: block);
+        dnsApplied = await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps, block: block);
       } else {
         await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level, apps: apps);
       }
@@ -1261,19 +1247,22 @@ class AppState extends ChangeNotifier {
     }
     _lastServices = await _proxy?.networkSignature() ?? '';
     _startTunMonitor();
-    logs.add(apps.isEmpty
-        ? 'TUN mode on: IPv4 traffic goes through $name and the system DNS points at ${TunFrontend.dnsAddress}.'
-        : 'Per-app mode on: ${apps.map(appLabel).join(', ')} go through $name; the system DNS points at ${TunFrontend.dnsAddress}.');
+    logs.add(apps.isEmpty ? 'TUN mode on ($name).' : 'Per-app mode on: ${apps.map(appLabel).join(', ')} go through $name.');
+    if (dnsApplied) {
+      logs.add('System DNS points at ${TunFrontend.dnsAddress}.');
+    } else {
+      logs.add('systemd-resolved is unavailable. Linux kept its existing DNS settings.', LogLevel.warning);
+    }
     notifyListeners();
   }
 
   /// Stops the TUN frontend and restores the system DNS (also after a crash of either side).
   Future<void> _stopTun() async {
-    if (!isDesktop) return;
+    // A cancelled manual/proxy connection must never tear down another instance's TUN.
+    // Startup handles stale processes separately in _cleanUpAfterCrash.
+    if (!_tunNeedsCleanup) return;
     _tunMonitor?.cancel();
     _tunMonitor = null;
-    final needed = tunRunning ||
-        (Platform.isMacOS ? TunFrontend.dnsTakenOver || await TunFrontend.isRunning() : await XrayTun.isRunning());
     final wasRunning = tunRunning;
     tunRunning = false;
     _tunSignature = null;
@@ -1283,9 +1272,9 @@ class AppState extends ChangeNotifier {
       killSwitchEngaged = false;
       logs.add('Kill switch released.');
     }
-    if (!needed) return;
     try {
       await (Platform.isMacOS ? TunFrontend.stop() : XrayTun.stop());
+      _tunNeedsCleanup = false;
       if (wasRunning) logs.add('TUN mode off; system DNS restored.');
     } on Object catch (e) {
       logs.add('Couldn\'t stop TUN mode cleanly: ${_message(e)}', LogLevel.error);
@@ -1352,16 +1341,18 @@ class AppState extends ChangeNotifier {
     final fingerprint = await _currentNetworkFingerprint();
     if (fingerprint == null) return; // offline for now
     final services = await _proxy?.networkSignature() ?? '';
-    if (force || services != _lastServices) {
-      _lastServices = services;
+    if (!isConnected || !tunRunning) return;
+    if (force || services != _lastServices || fingerprint != _tunNetworkFingerprint) {
       try {
         await TunFrontend.reapplyDNS();
+        _lastServices = services;
       } on Object catch (e) {
+        _lastServices = '';
         logs.add('Couldn\'t point new network services at the TUN\'s DNS: ${_message(e)}', LogLevel.warning);
       }
     }
     final target = _runningTarget ?? store.selected;
-    if (fingerprint == _tunNetworkFingerprint || target == null) return;
+    if (!isConnected || !tunRunning || fingerprint == _tunNetworkFingerprint || target == null) return;
     logs.add('Network changed (now on ${fingerprint.split('|').first}); restarting Xray for it.');
     await _restart(target);
   }
@@ -1385,6 +1376,10 @@ class AppState extends ChangeNotifier {
     Json currentTagMap;
     String text;
     try {
+      if (_tunWanted && tunRunning && _tunBootstrapSetting != store.settings.tun.bootstrapDNS.trim()) {
+        await _restart(target);
+        return;
+      }
       // TUN mode was just switched on: the config needs its interface, DNS and port.
       if (_tunWanted && _tunContext == null) await _prepareTunEnvironment();
       currentTagMap = _desktopConfigMap(target, proxyOutboundTag: _runningProxyTag);
@@ -1413,6 +1408,7 @@ class AppState extends ChangeNotifier {
   static bool _jsonEqual(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
   bool _canHotSwap(Json running, Json next) {
+    if (at(running, ['routing', 'domainStrategy']) != at(next, ['routing', 'domainStrategy'])) return false;
     for (final key in const ['log', 'dns', 'inbounds', 'policy', 'stats', 'metrics', 'api']) {
       if (!_jsonEqual(running[key], next[key])) return false;
     }
@@ -2776,7 +2772,7 @@ class AppState extends ChangeNotifier {
       context = TunContext(
         inboundPort: fallbackPort,
         bindInterface: Platform.isMacOS ? await NetworkInfo.primaryInterface() ?? 'en0' : null,
-        bootstrapDNS: Platform.isMacOS ? await _currentBootstrapDNS() : const ['1.1.1.1', '8.8.8.8'],
+        bootstrapDNS: await _currentBootstrapDNS(),
       );
     }
     try {

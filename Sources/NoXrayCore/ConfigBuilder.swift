@@ -88,6 +88,11 @@ public final class XrayConfigBuilder {
             guard !tun.bindInterface.trimmed.isEmpty else {
                 throw ConfigBuildError("TUN mode needs the name of the physical network interface.")
             }
+            for server in [settings.dns.remoteServer, settings.dns.directServer] {
+                if let scheme = URLComponents(string: server.trimmed)?.scheme?.lowercased(), ["quic", "quic+local"].contains(scheme) {
+                    throw ConfigBuildError("Xray cannot route DNS over QUIC in TUN mode. Use HTTPS, TCP or UDP DNS.")
+                }
+            }
             if routing.mode == .rule, routing.rules.contains(where: { $0.enabled && !$0.processes.isEmpty }) {
                 warn("App (process) rules don't match traffic captured by TUN: it reaches Xray from the TUN interface, not from the app.")
             }
@@ -653,7 +658,12 @@ public final class XrayConfigBuilder {
             if sockopt["interface"] == nil { sockopt["interface"] = .string(interface) }
             // Resolve server names with Xray's DNS (bootstrap servers below) instead of the system
             // resolver, which points back into the TUN.
-            if sockopt["domainStrategy"] == nil { sockopt["domainStrategy"] = "UseIPv4" }
+            let strategy = sockopt["domainStrategy"]?.stringValue?.lowercased() ?? "asis"
+            if strategy == "asis" || strategy.isEmpty {
+                sockopt["domainStrategy"] = "ForceIP"
+            } else if strategy.hasPrefix("useip") {
+                sockopt["domainStrategy"] = .string("ForceIP" + strategy.dropFirst(5))
+            }
             stream["sockopt"] = .object(sockopt)
             object["streamSettings"] = .object(stream)
             return .object(object)
@@ -666,7 +676,7 @@ public final class XrayConfigBuilder {
         func add(_ raw: String?) {
             guard let raw = raw else { return }
             let host = raw.trimmed.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
-            guard !host.isEmpty, !host.isIPAddress, host.contains("."), host != "localhost" else { return }
+            guard !host.isEmpty, !host.isIPAddress, host != "localhost" else { return }
             let matcher = "full:" + host
             if !result.contains(matcher) { result.append(matcher) }
         }
@@ -680,6 +690,10 @@ public final class XrayConfigBuilder {
                 if let endpoint = peer["endpoint"]?.stringValue { add(ProxyLink.splitHostPort(endpoint).host) }
             }
         }
+        for server in [settings.dns.remoteServer, settings.dns.directServer] {
+            let address = server.trimmed
+            add(address.contains("://") ? URLComponents(string: address)?.host : address)
+        }
         return result
     }
 
@@ -687,7 +701,8 @@ public final class XrayConfigBuilder {
     func bootstrapDNSServers() -> [String] {
         let servers = (tun?.bootstrapDNS ?? [])
             .map { $0.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) }
-            .filter { $0.isIPAddress && !$0.contains("%") && $0 != Self.tunDNSAddress }
+            .filter { $0.isIPAddress && !$0.contains("%") && !$0.hasPrefix("127.") &&
+                !["::", "::1", "0.0.0.0", "198.18.0.1", Self.tunDNSAddress].contains($0) }
         return servers.isEmpty ? ["1.1.1.1"] : Array(servers.prefix(3))
     }
 
@@ -696,15 +711,14 @@ public final class XrayConfigBuilder {
     func tunSafeDNS(_ server: String, role: String) -> String {
         guard tun != nil else { return server }
         let lower = server.lowercased()
-        if lower == "localhost" {
-            let replacement = bootstrapDNSServers()[0]
-            if role == "Remote" {
-                warn("Remote DNS “localhost” would loop through the TUN, so \(replacement) is used instead.")
-            }
-            return replacement
+        if lower == "localhost" || lower == Self.tunDNSAddress || URLComponents(string: server)?.host == Self.tunDNSAddress {
+            if role == "Direct" { return bootstrapDNSServers()[0] }
+            warn("Remote DNS points back into the TUN. Using the default DNS over HTTPS through the proxy.")
+            return "https://1.1.1.1/dns-query"
         }
-        if lower.hasPrefix("tcp+local://") {
-            return "tcp://" + server.dropFirst("tcp+local://".count)
+        if var url = URLComponents(string: server), let scheme = url.scheme?.lowercased(), scheme.contains("+local") {
+            url.scheme = scheme.replacingOccurrences(of: "+local", with: "")
+            return url.string ?? server
         }
         return server
     }
@@ -726,34 +740,49 @@ public final class XrayConfigBuilder {
     func dnsObject(mode: RoutingMode, serverDomains: [String] = []) -> JSON {
         var servers: [JSON] = []
         let remote = settings.dns.remoteServer.trimmed
-        servers.append(.string(tunSafeDNS(remote.isEmpty ? "https://1.1.1.1/dns-query" : remote, role: "Remote")))
-        if tun != nil, !serverDomains.isEmpty {
-            // Server addresses must never depend on the proxy they lead to.
-            for address in bootstrapDNSServers() {
-                servers.append(["address": .string(address), "domains": .strings(serverDomains), "skipFallback": true])
+        let upstream = tunSafeDNS(remote.isEmpty ? "https://1.1.1.1/dns-query" : remote, role: "Remote")
+        if tun != nil {
+            let direct = effectiveDirectDNS()
+            let networkDNS = ["", "localhost"].contains(settings.dns.directServer.trimmed.lowercased())
+            let local = networkDNS ? bootstrapDNSServers() : [direct]
+            func add(_ addresses: [String], direct: Bool, domains: [String] = []) {
+                for address in addresses {
+                    var entry: JSONObject = ["address": .string(address), "tag": direct ? "dns-direct" : "dns-remote"]
+                    if !domains.isEmpty {
+                        entry["domains"] = .strings(domains)
+                        entry["skipFallback"] = true
+                        entry["finalQuery"] = .bool(address == addresses.last)
+                    }
+                    servers.append(.object(entry))
+                }
             }
-        }
-        if mode == .rule, routing.bypassIran {
-            let domains = iranDomainMatchers()
-            if !domains.isEmpty {
-                servers.append([
-                    "address": .string(effectiveDirectDNS()),
-                    "domains": .strings(domains),
-                    "skipFallback": true,
-                ])
+            add(mode == .direct ? local : [upstream], direct: mode == .direct)
+            if !serverDomains.isEmpty { add(bootstrapDNSServers(), direct: true, domains: serverDomains) }
+            if mode == .rule {
+                for rule in routing.rules where rule.enabled && rule.outbound != .block {
+                    let domains = rule.domains.compactMap(Self.normalizeDomainMatcher)
+                    guard !domains.isEmpty else { continue }
+                    let bypass = rule.outbound == .direct
+                    if bypass && (!rule.ports.isEmpty || !rule.network.isEmpty || !rule.protocols.isEmpty || !rule.processes.isEmpty) { continue }
+                    add(bypass ? local : [upstream], direct: bypass, domains: domains)
+                }
+            }
+            var domains = mode == .rule && routing.bypassIran ? iranDomainMatchers() : []
+            if routing.bypassLAN && mode != .direct { domains += ["domain:local", "domain:lan"] }
+            if !domains.isEmpty { add(local, direct: true, domains: domains) }
+        } else {
+            servers.append(.string(upstream))
+            if mode == .rule, routing.bypassIran {
+                servers.append(["address": .string(effectiveDirectDNS()), "domains": .strings(iranDomainMatchers()), "skipFallback": true])
             }
         }
         var dns = JSONObject()
-        let hosts = parseHosts(settings.dns.hosts)
+        var hosts = parseHosts(settings.dns.hosts)
+        if tun != nil && hosts["localhost"] == nil { hosts["localhost"] = ["127.0.0.1", "::1"] }
         if !hosts.isEmpty { dns["hosts"] = .object(hosts) }
         dns["servers"] = .array(servers)
         let strategy = settings.dns.queryStrategy.trimmed
-        if tun != nil {
-            // The TUN captures IPv4 only; IPv6 answers would send apps around it.
-            dns["queryStrategy"] = "UseIPv4"
-        } else {
-            dns["queryStrategy"] = .string(strategy.isEmpty ? "UseIP" : strategy)
-        }
+        dns["queryStrategy"] = .string(strategy.isEmpty ? (tun == nil ? "UseIP" : "UseIPv4") : strategy)
         return .object(dns)
     }
 
@@ -811,19 +840,16 @@ public final class XrayConfigBuilder {
             // apps with their own resolvers use port 53 too) is answered by Xray's DNS.
             add(["inboundTag": .strings([Self.tunInboundTag]), "port": "53", "outboundTag": .string(Self.dnsTag)])
         }
-        // Plain DNS that has to go out directly: bootstrap servers (TUN) and the direct DNS for bypassed sites.
-        var directDNS: [String] = tun == nil ? [] : bootstrapDNSServers()
-        if mode == .rule, routing.bypassIran, let ip = plainDNSIP(effectiveDirectDNS()), !directDNS.contains(ip) {
-            directDNS.append(ip)
-        }
-
         switch mode {
         case .direct:
             add(["network": "tcp,udp", "outboundTag": .string(Self.directTag)])
 
         case .rule, .global:
-            if !directDNS.isEmpty {
-                add(["ip": .strings(directDNS), "port": "53", "outboundTag": .string(Self.directTag)])
+            if tun != nil {
+                add(["inboundTag": ["dns-direct"], "outboundTag": .string(Self.directTag)])
+                add(["inboundTag": ["dns-remote"], "outboundTag": .string(Self.proxyTag)])
+            } else if mode == .rule, routing.bypassIran, let ip = plainDNSIP(effectiveDirectDNS()) {
+                add(["ip": .strings([ip]), "port": "53", "outboundTag": .string(Self.directTag)])
             }
             if mode == .rule {
                 for rule in routing.rules where rule.enabled {
