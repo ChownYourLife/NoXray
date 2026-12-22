@@ -56,6 +56,7 @@ class XrayConfigBuilder {
   static const httpInboundTag = 'http-in';
   static const tunInboundTag = 'tun-in';
   static const directInboundTag = 'direct-in';
+  static const _fallbackTag = 'proxy~fallback';
 
   /// The address the system resolver is pointed at in TUN mode (inside the TUN's 198.18.0.0/30).
   static const tunDNSAddress = '198.18.0.2';
@@ -145,6 +146,15 @@ class XrayConfigBuilder {
 
       final mode = _routing.mode;
       var outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
+      final retryByIP = mode == RoutingMode.rule && _routing.domainStrategy == 'IPIfNonMatch';
+      final needsFallback = retryByIP && (apiPort != null || outbounds.first['tag'] != proxyOutboundTag);
+      if (needsFallback) {
+        outbounds.insert(0, {
+          'tag': _fallbackTag,
+          'protocol': 'loopback',
+          'settings': {'inboundTag': _fallbackTag},
+        });
+      }
       final targetTags = <Target, String>{target: proxyOutboundTag};
 
       // Outbounds for rules that send traffic through a specific server or chain.
@@ -226,7 +236,8 @@ class XrayConfigBuilder {
         'dns': _dnsObject(mode, tun == null ? const [] : _serverDomains(outbounds)),
         'inbounds': _inbounds(activeMixed),
         'outbounds': outbounds,
-        'routing': _routingObject(mode, ruleTags, activeMixed, proxyOutboundTag: proxyOutboundTag),
+        'routing': _routingObject(mode, ruleTags, activeMixed,
+            proxyOutboundTag: proxyOutboundTag, retryByIP: retryByIP, needsFallback: needsFallback),
       }));
     } finally {
       _tun = null;
@@ -1188,7 +1199,9 @@ class XrayConfigBuilder {
     RoutingMode mode,
     Map<RuleOutbound, String> ruleTags,
     List<(MixedPort, String, String)> activeMixed, {
-    String proxyOutboundTag = proxyTag,
+    required String proxyOutboundTag,
+    required bool retryByIP,
+    required bool needsFallback,
   }) {
     final rules = <Json>[];
     void add(Json rule) => rules.add({'type': 'field', ...rule});
@@ -1223,6 +1236,9 @@ class XrayConfigBuilder {
     if (mode == RoutingMode.direct) {
       add({'network': 'tcp,udp', 'outboundTag': directTag});
     } else {
+      if (needsFallback) {
+        add({'inboundTag': [_fallbackTag], 'outboundTag': proxyOutboundTag});
+      }
       add({
         'inboundTag': [dnsDirectTag],
         'outboundTag': directTag,
@@ -1269,7 +1285,11 @@ class XrayConfigBuilder {
           _warn('geoip:ir isn\'t available (update the geo files), so only .ir domains bypass the proxy.');
         }
       }
-      add({'network': 'tcp,udp', 'outboundTag': proxyOutboundTag});
+      if (retryByIP) {
+        add({'ip': ['0.0.0.0/0', '::/0'], 'outboundTag': proxyOutboundTag});
+      } else {
+        add({'network': 'tcp,udp', 'outboundTag': proxyOutboundTag});
+      }
     }
 
     return {'domainStrategy': mode == RoutingMode.rule ? _routing.domainStrategy : 'AsIs', 'rules': rules};

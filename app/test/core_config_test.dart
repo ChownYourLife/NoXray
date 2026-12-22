@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/custom_config.dart';
+import 'package:noxray/core/geo_index.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
@@ -126,6 +127,93 @@ void main() {
   });
 
   final core = File('build/core/${CoreManager.platformFolder}/${Paths.xrayName}');
+
+  test('Rules mode keeps user rules before built-ins and allows retry by IP', () {
+    final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..routing.blockQUIC = true
+      ..routing.rules = [
+        RoutingRule()
+          ..network = 'udp'
+          ..ports = '443'
+          ..domains = ['override.ir']
+          ..outbound = RuleOutbound.proxy,
+      ];
+    final builder = XrayConfigBuilder(store);
+    final target = Target.node(node.id);
+    final rules = (builder.buildMain(target)['routing']['rules'] as List).cast<Json>();
+    final custom = rules.indexWhere((rule) => rule['outboundTag'] == 'proxy' && rule['domain'] != null);
+    final quic = rules.indexWhere((rule) => rule['outboundTag'] == 'block' && rule['network'] == 'udp' && rule['port'] == '443');
+    expect(custom, isNonNegative);
+    expect(quic, greaterThan(custom));
+    expect(rules.indexWhere((rule) => rule['ip'] == XrayConfigBuilder.privateCIDRs), greaterThan(quic));
+    expect(rules.indexWhere((rule) => (rule['domain'] as List?)?.contains('domain:ir') == true), greaterThan(quic));
+    expect(rules.any((rule) => rule['network'] == 'tcp,udp'), isFalse);
+    store.routing.domainStrategy = 'AsIs';
+    expect((builder.buildMain(target)['routing']['rules'] as List).last['network'], 'tcp,udp');
+  });
+
+  test('Rules mode checks user rules, built-ins and then the proxy in Xray', () async {
+    final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
+    final ports = await Net.freePorts(3);
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.inbound.socksPort = ports.first
+      ..settings.inbound.httpPort = ports[1]
+      ..settings.dns.hosts = 'printer.test 192.168.1.5\niran.test 5.160.0.1\npublic.test 203.0.113.1\ncustom.test 10.1.2.3'
+      ..routing.blockAds = true
+      ..routing.rules = [
+        RoutingRule()
+          ..domains = ['override.ir', 'override.lan']
+          ..ips = ['10.1.2.3']
+          ..outbound = RuleOutbound.proxy,
+      ];
+    final config = XrayConfigBuilder(store, assets: GeoAssetIndex(core.parent.path))
+        .buildMain(Target.node(node.id), apiPort: ports.last);
+    config['dns']['hosts']['missing.test'] = '#3';
+    for (final outbound in (config['outbounds'] as List).cast<Json>()) {
+      if (outbound['protocol'] == 'loopback') continue;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) => (request.response..write(outbound['tag'])).close());
+      outbound['protocol'] = 'freedom';
+      outbound['settings'] = {'redirect': '127.0.0.1:${server.port}'};
+      outbound.remove('streamSettings');
+    }
+    final dir = Directory.systemTemp.createTempSync('noxray-routing-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(config));
+    final xray = await Process.start(core.path, ['run', '-c', file.path],
+        environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+    unawaited(xray.stdout.drain<void>());
+    unawaited(xray.stderr.drain<void>());
+    addTearDown(() async {
+      xray.kill();
+      await xray.exitCode;
+    });
+    const wait = Duration(seconds: 5);
+    expect(await Net.waitForPort(ports[1], wait), isTrue);
+    const expected = {
+      'override.ir': 'proxy',
+      'override.lan': 'proxy',
+      'example.ir': 'direct',
+      'printer.lan': 'direct',
+      'doubleclick.net': 'block',
+      'custom.test': 'proxy',
+      'printer.test': 'direct',
+      'iran.test': 'direct',
+      'public.test': 'proxy',
+      'missing.test': 'proxy',
+    };
+    final actual = <String, String>{};
+    for (final host in expected.keys) {
+      final response = await httpGet(Uri.http(host, '/'), proxyPort: ports[1], timeout: wait);
+      actual[host] = utf8.decode(response.body);
+    }
+    expect(actual, expected);
+  }, skip: core.existsSync() && ['geoip.dat', 'geosite.dat'].every((name) => File('${core.parent.path}/$name').existsSync())
+      ? false : 'build the core with geo files first (tool/build_core.sh)');
 
   test('every config loads in the bundled core', () {
     String b64(String s) => base64Url.encode(utf8.encode(s));

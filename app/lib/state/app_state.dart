@@ -1406,6 +1406,7 @@ class AppState extends ChangeNotifier {
   static bool _jsonEqual(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
   bool _canHotSwap(Json running, Json next) {
+    if (at(running, ['routing', 'domainStrategy']) != at(next, ['routing', 'domainStrategy'])) return false;
     for (final key in const ['log', 'dns', 'inbounds', 'policy', 'stats', 'metrics', 'api']) {
       if (!_jsonEqual(running[key], next[key])) return false;
     }
