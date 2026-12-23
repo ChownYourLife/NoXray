@@ -104,6 +104,11 @@ class XrayConfigBuilder {
   AppSettings get _settings => store.settings;
   RoutingSettings get _routing => store.routing;
 
+  // Desktop per-app TUN shares DNS with apps that never reach Xray to undo a fake IP.
+  bool get _forwardDNS => _settings.dns.forwardToProxy && _routing.mode != RoutingMode.direct &&
+      (_tun == null || _settings.tun.enabled || _settings.tun.apps.isEmpty);
+  bool get _fakeDNS => _forwardDNS && (_tun != null || _vpn);
+
   void _warn(String message) {
     if (!warnings.contains(message)) warnings.add(message);
   }
@@ -167,7 +172,7 @@ class XrayConfigBuilder {
 
       final mode = _routing.mode;
       final outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
-      final retryByIP = mode == RoutingMode.rule && _routing.domainStrategy == 'IPIfNonMatch';
+      final retryByIP = !_forwardDNS && mode == RoutingMode.rule && _routing.domainStrategy == 'IPIfNonMatch';
       final needsFallback = retryByIP && (apiPort != null || outbounds.first['tag'] != proxyOutboundTag);
       if (needsFallback) {
         outbounds.insert(0, {
@@ -258,9 +263,23 @@ class XrayConfigBuilder {
         'routing': _routingObject(mode, ruleTags, activeMixed,
             proxyOutboundTag: proxyOutboundTag, retryByIP: retryByIP, needsFallback: needsFallback),
       }));
+      // Apply forwarding after templates. Neither routing nor custom proxy outbounds
+      // should resolve the destination before handing its name to the upstream.
+      final all = (config['outbounds'] as List).whereType<Json>();
+      if (_forwardDNS) {
+        config['routing']['domainStrategy'] = 'AsIs';
+        for (final outbound in all) {
+          if (!CustomConfig.nonProxyProtocols.contains(outbound['protocol'])) outbound.remove('targetStrategy');
+        }
+      }
+      if (_fakeDNS) {
+        // The core's default pool overlaps the adapter and its DNS at 198.18.0.2.
+        config['fakeDns'] = [
+          {'ipPool': '198.19.0.0/16', 'poolSize': 32768},
+          {'ipPool': 'fd00:198:19::/64', 'poolSize': 32768},
+        ];
+      }
       if (tun != null) {
-        // Templates may add servers and replace the DNS list. Apply TUN safeguards last.
-        final all = (config['outbounds'] as List).whereType<Json>();
         _prepareTunOutbounds(all, tun);
         _bootstrapTunDNS(config, all);
       }
@@ -479,6 +498,12 @@ class XrayConfigBuilder {
     }
 
     final over = Map<String, dynamic>.from(template);
+    if (_fakeDNS && over.containsKey('dns')) {
+      final dns = over['dns'];
+      if (dns is! Map || dns.containsKey('servers') || dns.containsKey('script') || dns['enableParallelQuery'] == true) {
+        throw ConfigBuildError('Forward DNS to proxy requires NoXray to manage DNS servers. Remove the DNS override in the config template.');
+      }
+    }
     List<dynamic> list(Object? v) => v is List ? v : const [];
     final inbounds = [...list(config['inbounds']), ...list(over.remove('inbounds'))];
     final outbounds = [...list(config['outbounds']), ...list(over.remove('outbounds'))];
@@ -943,9 +968,10 @@ class XrayConfigBuilder {
   List<Json> _inbounds(List<(MixedPort, String, String)> activeMixed) {
     final inbound = _settings.inbound;
     final listen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
-    Json sniffing() => {
-          'enabled': inbound.sniffing,
-          'destOverride': ['http', 'tls', 'quic'],
+    Json sniffing({bool captured = false}) => {
+          'enabled': captured || inbound.sniffing || _fakeDNS,
+          if (_fakeDNS && !captured && !inbound.sniffing) 'metadataOnly': true,
+          'destOverride': [if (_fakeDNS) 'fakedns', 'http', 'tls', 'quic'],
           'routeOnly': true,
         };
     final result = <Json>[
@@ -1001,11 +1027,7 @@ class XrayConfigBuilder {
         'tag': tunInboundTag,
         'protocol': 'tun',
         'settings': {'name': 'xray0'},
-        'sniffing': {
-          'enabled': true,
-          'destOverride': ['http', 'tls', 'quic'],
-          'routeOnly': true,
-        },
+        'sniffing': sniffing(captured: true),
       });
     }
     final tun = _tun;
@@ -1018,11 +1040,7 @@ class XrayConfigBuilder {
         'port': tun.inboundPort,
         'protocol': 'socks',
         'settings': {'auth': 'noauth', 'udp': true, 'ip': '127.0.0.1'},
-        'sniffing': {
-          'enabled': true,
-          'destOverride': ['http', 'tls', 'quic'],
-          'routeOnly': true,
-        },
+        'sniffing': sniffing(captured: true),
       });
       if (tun.directPort case final port?) {
         // Password: without one, any app could leave the TUN through here.
@@ -1095,6 +1113,7 @@ class XrayConfigBuilder {
     for (final (index, server) in servers.indexed) {
       final address = server is Map ? server['address'] : server;
       if (address is! String) throw ConfigBuildError('Invalid DNS server in the config template.');
+      if (address == 'fakedns') continue;
       final ip = TunContext._ip(address);
       if (ip != null && ip.address != tunDNSAddress && ip.address != '127.0.0.53') continue;
       final url = address.contains('://');
@@ -1147,6 +1166,7 @@ class XrayConfigBuilder {
   static const _defaultRemoteDNS = 'https://1.1.1.1/dns-query';
 
   List<String> _resolvers({required bool direct}) {
+    if (!direct && _fakeDNS) return ['fakedns'];
     final configured = (direct ? _settings.dns.directServer : _settings.dns.remoteServer).trim();
     final server = configured.isEmpty ? (direct ? 'localhost' : _defaultRemoteDNS) : configured;
     final local = server.toLowerCase() == 'localhost';
@@ -1192,6 +1212,9 @@ class XrayConfigBuilder {
       add(direct, dnsDirectTag);
     } else {
       add(remote, dnsRemoteTag);
+      // Xray skips FakeDNS for internal lookups, e.g. the direct HTTP inbound.
+      // Captured queries use the first matching resolver, never a parallel lookup.
+      if (_fakeDNS && _tun != null) add(direct, dnsDirectTag);
     }
     if (mode == RoutingMode.rule && (capture || _routing.bypassIran)) {
       // Preserve first-match order, including proxy exceptions to direct domains.

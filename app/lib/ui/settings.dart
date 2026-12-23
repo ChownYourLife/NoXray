@@ -596,16 +596,26 @@ class _DnsSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = AppScope.of(context, aspect: AppAspect.settings);
     final dns = state.store.settings.dns;
+    final perApp = state.perApps.isNotEmpty;
     return _Section(title: 'DNS', children: [
-      SettingRow(
-        title: tr('Remote DNS'),
-        subtitle: tr('For sites that go through the proxy.'),
-        below: CommitField(
-          value: dns.remoteServer,
-          hint: 'https://1.1.1.1/dns-query',
-          onCommit: (v) => state.mutate((s) => s.settings.dns.remoteServer = v.trim()),
-        ),
+      SettingSwitch(
+        title: tr('Forward DNS to proxy'),
+        subtitle: perApp
+            ? tr('Paused in per-app mode because all apps share system DNS.')
+            : tr('The proxy resolves site names. Full TUN and Android VPN also capture DNS. IP rules only apply to connections made by IP.'),
+        value: dns.forwardToProxy,
+        onChanged: (v) => state.mutate((s) => s.settings.dns.forwardToProxy = v),
       ),
+      if (!dns.forwardToProxy || perApp)
+        SettingRow(
+          title: tr('Remote DNS'),
+          subtitle: tr('For sites that go through the proxy.'),
+          below: CommitField(
+            value: dns.remoteServer,
+            hint: 'https://1.1.1.1/dns-query',
+            onCommit: (v) => state.mutate((s) => s.settings.dns.remoteServer = v.trim()),
+          ),
+        ),
       SettingRow(
         title: tr('Direct DNS'),
         subtitle: tr('For sites that go direct. “localhost” uses the system resolver.'),

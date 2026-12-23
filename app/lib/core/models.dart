@@ -681,6 +681,8 @@ class RoutingSettings {
 }
 
 class DNSSettings {
+  bool forwardToProxy = false;
+
   /// Used for everything that goes through the proxy.
   String remoteServer = 'https://1.1.1.1/dns-query';
 
@@ -696,12 +698,14 @@ class DNSSettings {
   DNSSettings();
 
   factory DNSSettings.fromJson(Json j) => DNSSettings()
+    ..forwardToProxy = jBool(j, 'forwardToProxy', false)
     ..remoteServer = jStr(j, 'remoteServer', 'https://1.1.1.1/dns-query')
     ..directServer = jStr(j, 'directServer', 'localhost')
     ..queryStrategy = jStr(j, 'queryStrategy', 'UseIPv4')
     ..hosts = jStr(j, 'hosts');
 
   Json toJson() => {
+        'forwardToProxy': forwardToProxy,
         'remoteServer': remoteServer,
         'directServer': directServer,
         'queryStrategy': queryStrategy,

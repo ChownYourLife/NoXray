@@ -582,39 +582,58 @@ void main() {
     }
   });
 
-  test('TUN resolves through the configured direct DNS over both UDP and TCP via SOCKS', () async {
-    final loopback = InternetAddress.loopbackIPv4;
-    final resolver = await RawDatagramSocket.bind(loopback, 0);
-    addTearDown(resolver.close);
-    resolver.listen((event) {
-      final packet = resolver.receive();
-      if (packet == null) return;
-      final question = packet.data;
-      resolver.send([
-        ...question.take(2), 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
-        ...question.sublist(12, 26), 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 7,
-      ], packet.address, packet.port);
-    });
-    expect(await Net.udpPortAvailable(resolver.port), isFalse);
-    final ports = await Net.freePorts(4, udp: true);
-    final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
+  test('Forward DNS uses names for routing and temporary addresses only in full capture', () {
+    final node = ProxyLink.parse('trojan://p@edge.test:443#test');
     final store = AppStore()
       ..nodes = [node]
-      ..settings.inbound.socksPort = ports[0]
-      ..settings.inbound.httpPort = ports[1]
-      ..settings.dns.remoteServer = 'tcp://127.0.0.1:1'
-      ..settings.dns.directServer = 'udp+local://127.0.0.1:${resolver.port}'
-      ..routing.mode = RoutingMode.direct;
-    final config = XrayConfigBuilder(store).buildMain(Target.node(node.id),
-        tun: TunContext(inboundPort: ports[2], bindInterface: null, bootstrapDNS: const ['192.0.2.1']));
-    // Replace only the privileged adapter with a local port, keeping the real SOCKS hop.
-    final frontend = XrayTun.config(socksPort: ports[2], mtu: 1500, logLevel: 'warning', apps: const []);
-    (config['outbounds'] as List).add(frontend['outbounds'].first);
-    (config['inbounds'] as List).add({
-      'tag': 'probe', 'listen': '127.0.0.1', 'port': ports[3], 'protocol': 'dokodemo-door',
-      'settings': {'address': XrayConfigBuilder.tunDNSAddress, 'port': 53, 'network': 'tcp,udp'},
-    });
-    (config['routing']['rules'] as List).insert(0, {'inboundTag': ['probe'], 'outboundTag': 'noxray'});
+      ..settings.dns.remoteServer = 'https://unused.test/dns-query'
+      ..settings.dns.directServer = '192.0.2.10'
+      ..routing.domainStrategy = 'IPOnDemand'
+      ..routing.rules = [
+        RoutingRule()..domains = ['proxy.lan']..outbound = RuleOutbound.proxy,
+        RoutingRule()..domains = ['work.test']..outbound = RuleOutbound.direct,
+      ];
+    final target = Target.node(node.id);
+    final builder = XrayConfigBuilder(store);
+    const tun = TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['192.0.2.1']);
+    expect(DNSSettings.fromJson({}).forwardToProxy, isFalse);
+    expect(builder.buildMain(target, tun: tun), isNot(contains('fakeDns')));
+    store.settings.dns.forwardToProxy = true;
+    expect(DNSSettings.fromJson(store.settings.dns.toJson()).forwardToProxy, isTrue);
+    final manual = builder.buildMain(target);
+    expect(manual['routing']['domainStrategy'], 'AsIs');
+    expect(manual, isNot(contains('fakeDns')));
+    for (final cfg in [builder.buildMain(target, tun: tun), builder.buildMain(target, vpn: true)]) {
+      expect(cfg['routing']['domainStrategy'], 'AsIs');
+      expect(cfg['routing']['rules'].last['network'], 'tcp,udp');
+      final inbound = (cfg['inbounds'] as List).singleWhere((i) => i['tag'] == 'tun-in');
+      expect(inbound['sniffing']['destOverride'], contains('fakedns'));
+      final servers = (cfg['dns']['servers'] as List).cast<Map>();
+      expect(servers.first['address'], 'fakedns');
+      expect(jsonEncode(servers), isNot(contains('unused.test')));
+      Map matching(String domain) => servers.firstWhere((s) => s['domains']?.contains(domain) == true);
+      expect(matching('domain:proxy.lan')['address'], 'fakedns');
+      expect(matching('domain:work.test')['address'], '192.0.2.10');
+      if (inbound['protocol'] == 'socks') {
+        expect(matching('full:edge.test')['address'], '192.0.2.1');
+        expect(jsonEncode(servers), isNot(contains('full:fakedns')));
+      }
+    }
+    store.settings.configTemplate = '{"dns":{"enableParallelQuery":true}}';
+    expect(() => builder.buildMain(target, tun: tun), throwsA(isA<ConfigBuildError>()));
+    store.settings.configTemplate = '';
+    store.settings.tun.apps = ['Example'];
+    expect(builder.buildMain(target, tun: tun), isNot(contains('fakeDns')));
+    store.settings.tun.enabled = true;
+    expect(builder.buildMain(target, tun: tun), contains('fakeDns'));
+    store.routing.mode = RoutingMode.direct;
+    expect(builder.buildMain(target, tun: tun), isNot(contains('fakeDns')));
+  });
+
+  const wait = Duration(seconds: 4);
+  final loopback = InternetAddress.loopbackIPv4;
+
+  Future<void> startCore(Json config, int port) async {
     final dir = Directory.systemTemp.createTempSync('noxray-tun-dns-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(config));
@@ -626,22 +645,130 @@ void main() {
       xray.kill();
       await xray.exitCode;
     });
-    const wait = Duration(seconds: 4);
-    expect(await Net.waitForPort(ports[3], wait), isTrue, reason: log.toString());
-    final query = [0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, ...ascii.encode('one'), 4, ...ascii.encode('test'), 0, 0, 1, 0, 1];
+    expect(await Net.waitForPort(port, wait), isTrue, reason: log.toString());
+  }
+
+  Future<void> startTunProbe(Json config, List<int> ports) async {
+    // Replace only the privileged adapter with a local port, keeping the real SOCKS hop.
+    final frontend = XrayTun.config(socksPort: ports[2], mtu: 1500, logLevel: 'warning', apps: const []);
+    (config['outbounds'] as List).add(frontend['outbounds'].first);
+    (config['inbounds'] as List).add({
+      'tag': 'probe', 'listen': '127.0.0.1', 'port': ports[3], 'protocol': 'dokodemo-door',
+      'settings': {'address': XrayConfigBuilder.tunDNSAddress, 'port': 53, 'network': 'tcp,udp'},
+    });
+    (config['routing']['rules'] as List).insert(0, {'inboundTag': ['probe'], 'outboundTag': 'noxray'});
+    await startCore(config, ports[3]);
+  }
+
+  final query = [0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, ...ascii.encode('one'), 4, ...ascii.encode('test'), 0, 0, 1, 0, 1];
+  Future<Uint8List> lookup(int port, {bool ipv6 = false}) async {
     final udp = await RawDatagramSocket.bind(loopback, 0);
     addTearDown(udp.close);
-    udp.send(query, loopback, ports[3]);
+    udp.send(ipv6 ? ([...query]..[query.length - 3] = 28) : query, loopback, port);
     final reply = await udp.where((e) => e == RawSocketEvent.read).map((_) => udp.receive()!.data).first.timeout(wait);
     expect(reply.take(2), query.take(2));
-    expect(reply.skip(reply.length - 4), [192, 0, 2, 7], reason: log.toString());
-    final tcp = await Socket.connect(loopback, ports[3]);
-    addTearDown(tcp.destroy);
-    tcp.add([0, query.length, ...query]);
-    final answer = await tcp.expand((bytes) => bytes).take(reply.length + 2).toList().timeout(wait);
-    expect(answer.take(4), [0, reply.length, 0x12, 0x34]);
-    expect(answer.skip(answer.length - 4), [192, 0, 2, 7]);
+    return reply;
+  }
+
+  test('Only the upstream Xray resolves the hostname recovered from a TUN DNS answer', () async {
+    final localDNS = await RawDatagramSocket.bind(loopback, 0);
+    addTearDown(localDNS.close);
+    var queried = false;
+    localDNS.listen((_) {
+      if (localDNS.receive() != null) queried = true;
+    });
+    final target = await ServerSocket.bind(loopback, 0);
+    addTearDown(target.close);
+    target.listen((socket) => socket.listen(socket.add, onDone: socket.close));
+    final ports = await Net.freePorts(5, udp: true);
+    // Only the upstream has the record. Block anything that arrives as an IP.
+    await startCore({
+      'dns': {'hosts': {'one.test': '127.0.0.1'}, 'servers': ['127.0.0.1']},
+      'inbounds': [
+        {
+          'listen': '127.0.0.1', 'port': ports[4], 'protocol': 'vless',
+          'settings': {'decryption': 'none', 'users': [{'id': uuid}]},
+        },
+      ],
+      'outbounds': [
+        {'tag': 'deny', 'protocol': 'blackhole'},
+        {
+          'tag': 'allow', 'protocol': 'freedom',
+          'settings': {
+            'firewall': [
+              {'action': 'allow', 'ip': ['127.0.0.1'], 'port': target.port},
+            ],
+          },
+          'streamSettings': {'sockopt': {'domainStrategy': 'ForceIP'}},
+        },
+      ],
+      'routing': {'rules': [{'domain': ['full:one.test'], 'outboundTag': 'allow'}]},
+    }, ports[4]);
+    final node = ProxyLink.parse('vless://$uuid@127.0.0.1:${ports[4]}?security=none#test');
+    final store = AppStore()
+      ..nodes = [node]
+      ..settings.inbound.socksPort = ports[0]
+      ..settings.inbound.httpPort = ports[1]
+      ..settings.dns.forwardToProxy = true
+      ..settings.dns.queryStrategy = 'UseIP'
+      ..settings.dns.remoteServer = 'udp://127.0.0.1:${localDNS.port}'
+      ..settings.dns.directServer = 'udp://127.0.0.1:${localDNS.port}';
+    final cfg = XrayConfigBuilder(store).buildMain(Target.node(node.id),
+        tun: TunContext(inboundPort: ports[2], bindInterface: null, bootstrapDNS: const ['192.0.2.1']));
+    await startTunProbe(cfg, ports);
+    for (final ipv6 in [false, true]) {
+      final response = await lookup(ports[3], ipv6: ipv6);
+      final ip = response.sublist(response.length - (ipv6 ? 16 : 4));
+      expect(ip.take(2), ipv6 ? [0xfd, 0] : [198, 19]);
+      // SOCKS5 to the temporary IP, with no HTTP host or TLS name to sniff.
+      final socket = await Socket.connect(loopback, ports[2]);
+      addTearDown(socket.destroy);
+      final payload = ascii.encode('upstream');
+      socket.add([5, 1, 0, 5, 1, 0, ipv6 ? 4 : 1, ...ip, target.port >> 8, target.port & 255, ...payload]);
+      final echo = await socket.expand((chunk) => chunk).take(12 + payload.length).toList().timeout(wait);
+      expect(echo.skip(12), payload);
+    }
+    expect(queried, isFalse);
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  for (final mode in [RoutingMode.direct, RoutingMode.rule]) {
+    test('TUN uses direct DNS over UDP and TCP via SOCKS in ${mode.name} mode', () async {
+      final resolver = await RawDatagramSocket.bind(loopback, 0);
+      addTearDown(resolver.close);
+      resolver.listen((event) {
+        final packet = resolver.receive();
+        if (packet == null) return;
+        final question = packet.data;
+        resolver.send([
+          ...question.take(2), 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0,
+          ...question.sublist(12, 26), 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 7,
+        ], packet.address, packet.port);
+      });
+      expect(await Net.udpPortAvailable(resolver.port), isFalse);
+      final ports = await Net.freePorts(4, udp: true);
+      final node = ProxyLink.parse('trojan://p@127.0.0.1:443#test');
+      final store = AppStore()
+        ..nodes = [node]
+        ..settings.inbound.socksPort = ports[0]
+        ..settings.inbound.httpPort = ports[1]
+        ..settings.dns.remoteServer = 'tcp://127.0.0.1:1'
+        ..settings.dns.directServer = 'udp+local://127.0.0.1:${resolver.port}'
+        ..settings.dns.forwardToProxy = mode == RoutingMode.rule
+        ..routing.rules = [RoutingRule()..domains = ['one.test']]
+        ..routing.mode = mode;
+      final config = XrayConfigBuilder(store).buildMain(Target.node(node.id),
+          tun: TunContext(inboundPort: ports[2], bindInterface: null, bootstrapDNS: const ['192.0.2.1']));
+      await startTunProbe(config, ports);
+      final reply = await lookup(ports[3]);
+      expect(reply.skip(reply.length - 4), [192, 0, 2, 7]);
+      final tcp = await Socket.connect(loopback, ports[3]);
+      addTearDown(tcp.destroy);
+      tcp.add([0, query.length, ...query]);
+      final answer = await tcp.expand((bytes) => bytes).take(reply.length + 2).toList().timeout(wait);
+      expect(answer.take(4), [0, reply.length, 0x12, 0x34]);
+      expect(answer.skip(answer.length - 4), [192, 0, 2, 7]);
+    }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+  }
 
   test('TUN DNS uses tag-based routing, strips +local://, and orders proxied domains before bypassIran', () {
     final node = Node()
