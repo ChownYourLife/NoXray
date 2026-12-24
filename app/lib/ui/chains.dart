@@ -47,6 +47,24 @@ class ChainsPage extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 14),
+      if (state.incompleteChains.isNotEmpty) ...[
+        NxCard(
+          child: Row(children: [
+            const Icon(Icons.warning_amber_rounded, size: 18, color: NX.orangeText),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                state.incompleteChains.length == 1
+                    ? tr('Chain “{0}” is missing a server. Edit it to choose a replacement.',
+                        [state.incompleteChains.first.title])
+                    : tr('A server in this chain is missing. Choose a replacement before connecting.'),
+                style: const TextStyle(fontSize: 13, color: NX.orangeText),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 12),
+      ],
       if (chains.isEmpty && state.store.nodes.length < 2)
         Text(tr('Add at least two servers to build a chain or a group.'), style: const TextStyle(color: NX.tertiaryText)),
       for (final chain in chains) ...[_ChainCard(chain: chain), const SizedBox(height: 12)],
@@ -65,8 +83,8 @@ class _ChainCard extends StatelessWidget {
     final selected = state.store.selected == target;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final hopArrow = rtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded;
-    final missingIds = [for (final id in chain.hops) if (state.store.node(id) == null) id];
-    final incomplete = !chain.isGroup && (chain.hops.isEmpty || missingIds.isNotEmpty);
+    final missingIds = state.missingHopsOf(chain);
+    final incomplete = state.isChainIncomplete(chain);
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -110,7 +128,9 @@ class _ChainCard extends StatelessWidget {
         if (incomplete) ...[
           const SizedBox(height: 10),
           Text(
-            tr('A server in this chain is missing. Choose a replacement before connecting.'),
+            missingIds.length <= 1
+                ? tr('A server in this chain is missing. Choose a replacement before connecting.')
+                : tr('Incomplete chain · {0} missing servers — choose a replacement', [missingIds.length]),
             style: const TextStyle(fontSize: 12.5, color: NX.orangeText),
           ),
         ],
@@ -293,7 +313,7 @@ class _ChainEditorState extends State<_ChainEditor> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
         FilledButton(
-          onPressed: chain.hops.length < 2 || (!chain.isGroup && chain.hops.any((id) => state.store.node(id) == null))
+          onPressed: chain.hops.length < 2 || chain.isIncompleteIn(state.store)
               ? null
               : () {
                   if (chain.name.isEmpty) {

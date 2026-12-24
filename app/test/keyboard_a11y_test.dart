@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/models.dart';
+import 'package:noxray/platform/leak_test.dart';
 import 'package:noxray/platform/system.dart';
 import 'package:noxray/state/app_state.dart';
 import 'package:noxray/ui/dashboard.dart';
@@ -306,19 +307,167 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(guard.isAttached, isFalse);
-    expect(state.plainLook.value, isTrue);
+    expect(state.isPlainLookActive, isTrue);
+    expect(state.plainLookAutoActive, isTrue);
     expect(plainSwitch().value, isTrue);
     expect(find.textContaining('Turned on automatically after slow frames'), findsOneWidget);
 
     // Turning it off in Settings clears plainLook and sets plainLookAutoDismissed.
     state.setPlainLook(false);
     await tester.pumpAndSettle();
-    expect(state.plainLook.value, isFalse);
+    expect(state.isPlainLookActive, isFalse);
+    expect(state.plainLookAutoActive, isFalse);
     expect(state.plainLookAutoDismissed, isTrue);
     expect(plainSwitch().value, isFalse);
 
     // Re-attaching after dismissal stays detached.
     guard.attach(state);
     expect(guard.isAttached, isFalse);
+  });
+
+  testWidgets('Dashboard shows Auto failover cap, active choice, and switch reason from AppState', (tester) async {
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final state = AppState()
+      ..ready = true
+      ..status = ConnStatus.connected;
+    for (var i = 0; i < 34; i++) {
+      state.store.nodes.add(Node()
+        ..id = 'node-$i'
+        ..name = 'Node $i'
+        ..address = 'n$i.example.com'
+        ..port = 443
+        ..proto = ProxyProtocol.trojan
+        ..password = 'pw');
+    }
+    state.store.selected = const Target.auto();
+    addTearDown(state.dispose);
+
+    // Simulate initial balancer choice and then failover to a faster server.
+    state.observeAccessLineForTest(
+      '2026/12/24 12:00:00 from 127.0.0.1:50000 accepted tcp:example.com:443 [http-in -> proxy.m0]',
+      runningTarget: const Target.auto(),
+    );
+    state.observeAccessLineForTest(
+      '2026/12/24 12:00:05 from 127.0.0.1:50001 accepted tcp:example.com:443 [http-in -> proxy.m2]',
+      runningTarget: const Target.auto(),
+    );
+
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: const Scaffold(body: DashboardPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Using Node 2'), findsOneWidget);
+    expect(find.textContaining('32 of 34 eligible servers (cap 32)'), findsOneWidget);
+    expect(find.textContaining('Failover / faster server'), findsOneWidget);
+  });
+
+  testWidgets('Dashboard surfaces incomplete sequential chain replacement prompt and opens chain editor',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final hopA = Node()
+      ..id = 'hop-a'
+      ..name = 'Entry A'
+      ..address = 'a.example.com';
+    final replacement = Node()
+      ..id = 'hop-b'
+      ..name = 'Exit B'
+      ..address = 'b.example.com';
+    final chain = ProxyChain()
+      ..id = 'chain-1'
+      ..name = 'Two-hop'
+      ..hops = ['hop-a', 'deleted-hop'];
+    final state = AppState()..ready = true;
+    state.store
+      ..nodes = [hopA, replacement]
+      ..chains = [chain]
+      ..selected = Target.chain(chain.id);
+    addTearDown(state.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: const Scaffold(body: DashboardPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(state.activeTargetIncomplete, isTrue);
+    expect(find.byType(IncompleteChainNotice), findsOneWidget);
+    expect(find.text('Choose replacement'), findsOneWidget);
+
+    await tester.tap(find.text('Choose replacement'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit chain'), findsOneWidget);
+    expect(find.text('Missing server'), findsOneWidget);
+    expect(find.text('Replace'), findsOneWidget);
+  });
+
+  testWidgets('Dashboard leak test card renders labeled Proxy exit, OS DNS, IPv6, and WebRTC sections',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    dashboardDetails.value = true;
+    addTearDown(() => dashboardDetails.value = false);
+
+    final state = AppState()..ready = true;
+    state.leakReport = LeakReport(
+      ip: '198.51.100.20',
+      country: 'Germany',
+      countryCode: 'DE',
+      provider: 'ExampleNet',
+      dnsServers: const [DnsServer(ip: '1.1.1.1', country: 'United States', countryCode: 'US', asn: 'AS13335 Cloudflare')],
+      osDnsServers: const [DnsServer(ip: '203.0.113.53', country: 'France', countryCode: 'FR', asn: 'AS64500 Local ISP')],
+      viaNoXray: true,
+      tunMode: false,
+      osDnsLeak: true,
+      ipv6: '2001:db8::20',
+      score: IpScore(score: 85, factors: const [], checked: 4),
+    );
+    addTearDown(state.dispose);
+
+    await tester.pumpWidget(
+      AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: const Scaffold(body: DashboardPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('WebRTC'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LeakCheckSectionsView), findsOneWidget);
+    expect(find.text('Proxy exit'), findsOneWidget);
+    expect(find.text('OS DNS'), findsOneWidget);
+    expect(find.text('IPv6'), findsOneWidget);
+    expect(find.text('WebRTC'), findsOneWidget);
+    expect(find.textContaining('IPv6 routed via exit: 2001:db8::20'), findsOneWidget);
+    expect(find.textContaining('203.0.113.53'), findsOneWidget);
   });
 }

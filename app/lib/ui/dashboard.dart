@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../core/config_builder.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../core/subscription.dart';
@@ -173,38 +172,21 @@ class _StatusBlock extends StatelessWidget {
     final failedStage = state.failedStage;
     final go = ShellNav.maybeOf(context);
     final selectedChain = target != null && target.isChain ? state.store.chain(target.id) : null;
-    final incompleteChain = selectedChain != null &&
-        !selectedChain.isGroup &&
-        (selectedChain.hops.isEmpty || selectedChain.hops.any((id) => state.store.node(id) == null));
+    final incompleteChain = state.activeTargetIncomplete && selectedChain != null;
     final hasFailure = (state.status == ConnStatus.failed && state.failureMessage != null) ||
         (state.isConnected && state.trafficProblem != null);
 
-    // Failover summary for Auto or failover groups (will bind additional AppState failover metadata after merge).
+    // Failover summary for Auto or failover groups wired directly to AppState failover tracking.
     final isFailoverTarget = target != null && (target.isAuto || (selectedChain?.isGroup ?? false));
-    final int? consideredCount;
-    final int? totalEligibleCount;
-    String? currentChoice;
-    if (target != null && target.isAuto) {
-      final eligible = XrayConfigBuilder(state.store).autoCandidates();
-      consideredCount = eligible.length;
-      totalEligibleCount = state.store.nodes
-          .where((n) =>
-              n.unsupportedReason == null &&
-              n.proto != ProxyProtocol.custom &&
-              n.proto != ProxyProtocol.tailscale &&
-              (n.subscriptionID == null || (state.store.subscription(n.subscriptionID!)?.enabled ?? true)))
-          .length;
-      currentChoice = state.autoActiveNodeId == null ? null : state.store.node(state.autoActiveNodeId!)?.displayName;
-    } else if (selectedChain != null && selectedChain.isGroup) {
-      final members = selectedChain.hops.where((id) => state.store.node(id) != null).length;
-      consideredCount = members;
-      totalEligibleCount = members;
-      currentChoice = null;
-    } else {
-      consideredCount = null;
-      totalEligibleCount = null;
-      currentChoice = null;
-    }
+    final consideredCount = isFailoverTarget
+        ? (target.isAuto ? state.autoConsideredCount : state.balancerEligibleCount(target))
+        : null;
+    final totalEligibleCount = isFailoverTarget
+        ? (target.isAuto ? state.autoEligibleCount : state.balancerTotalEligibleCount(target))
+        : null;
+    final currentChoice = isFailoverTarget ? state.activeBalancerNode?.displayName : null;
+    final switchReason = isFailoverTarget ? state.balancerSwitchReason : null;
+    final switchedAt = isFailoverTarget ? state.balancerSwitchedAt : null;
 
     return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
       Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
@@ -214,8 +196,10 @@ class _StatusBlock extends StatelessWidget {
           centered: centered,
           consideredCount: consideredCount ?? 0,
           totalEligibleCount: totalEligibleCount ?? 0,
-          capLimit: target.isAuto ? 32 : null,
+          capLimit: target.isAuto ? state.autoCapLimit : null,
           currentChoice: currentChoice,
+          switchReason: switchReason,
+          switchedAt: switchedAt,
         ),
       ],
       const SizedBox(height: 6),
@@ -238,6 +222,7 @@ class _StatusBlock extends StatelessWidget {
         const SizedBox(height: 8),
         IncompleteChainNotice(
           chain: selectedChain,
+          missingCount: state.missingHopsOf(selectedChain).length,
           centered: centered,
           onChooseReplacement: () => showChainEditor(context, selectedChain.copy()),
         ),
@@ -397,44 +382,51 @@ class IncompleteChainNotice extends StatelessWidget {
     super.key,
     required this.chain,
     required this.onChooseReplacement,
+    this.missingCount = 1,
     this.centered = false,
   });
 
   final ProxyChain chain;
   final VoidCallback onChooseReplacement;
+  final int missingCount;
   final bool centered;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: NX.orangeTint,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: NX.orangeText.withValues(alpha: 0.35)),
-        ),
-        child: Wrap(
-          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 6,
-          children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.warning_amber_rounded, size: 16, color: NX.orangeText),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  tr('A server in this chain is missing. Choose a replacement before connecting.'),
-                  style: const TextStyle(fontSize: 12.5, color: NX.orangeText),
-                ),
+  Widget build(BuildContext context) {
+    final message = missingCount <= 1
+        ? tr('A server in this chain is missing. Choose a replacement before connecting.')
+        : tr('Incomplete chain · {0} missing servers — choose a replacement', [missingCount]);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: NX.orangeTint,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: NX.orangeText.withValues(alpha: 0.35)),
+      ),
+      child: Wrap(
+        alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        runSpacing: 6,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.warning_amber_rounded, size: 16, color: NX.orangeText),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                message,
+                style: const TextStyle(fontSize: 12.5, color: NX.orangeText),
               ),
-            ]),
-            TextButton(
-              onPressed: onChooseReplacement,
-              child: Text(tr('Choose replacement')),
             ),
-          ],
-        ),
-      );
+          ]),
+          TextButton(
+            onPressed: onChooseReplacement,
+            child: Text(tr('Choose replacement')),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _HeroLatency extends StatelessWidget {
@@ -443,8 +435,12 @@ class _HeroLatency extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.of(context, aspect: AppAspect.latencies);
-    final delayTarget = target.isAuto && state.autoActiveNodeId != null ? Target.node(state.autoActiveNodeId!) : target;
+    final state = AppScope.watch(context, const {AppAspect.latencies, AppAspect.status});
+    final activeNodeId = state.activeBalancerNodeId ?? state.autoActiveNodeId;
+    final delayTarget = (target.isAuto || (target.isChain && (state.store.chain(target.id)?.isGroup ?? false))) &&
+            activeNodeId != null
+        ? Target.node(activeNodeId)
+        : target;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       if (state.latencies[delayTarget.id] != null || state.testing.contains(delayTarget.id)) ...[
         LatencyBadge(result: state.latencies[delayTarget.id], testing: state.testing.contains(delayTarget.id)),
@@ -859,24 +855,8 @@ class _LeakTestCard extends StatelessWidget {
               small: true,
               tabular: true,
             ),
-          _LeakRow(
-            label: tr('DNS'),
-            value: r.dnsServers.isEmpty
-                ? tr('No DNS servers answered')
-                : r.dnsLeak
-                    ? tr('Leaking: an Iranian DNS server answered')
-                    : r.dnsServers.length == 1
-                        ? tr("No leak: your DNS server isn't in Iran")
-                        : tr('No leak: none of the {0} DNS servers are in Iran', [r.dnsServers.length]),
-            color: r.dnsServers.isEmpty ? NX.orangeText : (r.dnsLeak ? NX.alert : NX.blueText),
-          ),
-          for (final dns in r.dnsServers)
-            _LeakRow(
-              label: '',
-              value: [_flag(dns.countryCode), dns.ip, dns.country, dns.asn].where((s) => s.isNotEmpty).join(' · '),
-              small: true,
-              ltr: true,
-            ),
+          const SizedBox(height: 6),
+          LeakCheckSectionsView(sections: r.checks),
           const SizedBox(height: 6),
           Row(children: [
             Expanded(
@@ -900,13 +880,13 @@ class _LeakTestCard extends StatelessWidget {
 /// Renders labeled leak-test check sections (proxy-exit, OS-DNS, IPv6, WebRTC).
 class LeakCheckSectionsView extends StatelessWidget {
   const LeakCheckSectionsView({super.key, required this.sections});
-  final List<({String id, String label, String status, String summary, List<String> details})> sections;
+  final List<LeakCheckSection> sections;
 
-  static Color _statusColor(String status) => switch (status) {
-        'safe' => NX.blueText,
-        'warning' => NX.orangeText,
-        'leak' => NX.alert,
-        _ => NX.tertiaryText,
+  static Color _statusColor(LeakCheckStatus status) => switch (status) {
+        LeakCheckStatus.safe => NX.blueText,
+        LeakCheckStatus.warning => NX.orangeText,
+        LeakCheckStatus.leak => NX.alert,
+        LeakCheckStatus.unavailable => NX.tertiaryText,
       };
 
   @override
@@ -915,7 +895,7 @@ class LeakCheckSectionsView extends StatelessWidget {
         children: [
           for (final section in sections) ...[
             _LeakRow(
-              label: tr(section.label),
+              label: section.label,
               value: section.summary,
               color: _statusColor(section.status),
             ),

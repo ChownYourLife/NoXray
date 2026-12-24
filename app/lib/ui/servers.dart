@@ -12,6 +12,7 @@ import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../state/app_state.dart';
 import 'chains.dart';
+import 'dashboard.dart' show FailoverStatusSummary;
 import 'import_menu.dart';
 import 'node_editor.dart';
 import 'theme.dart';
@@ -295,14 +296,28 @@ class _AutoCard extends StatelessWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(tr('Auto (fastest)'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 2),
-                      Text(
-                        state.isConnected && state.activeTarget == target
-                            ? state.detailOf(target)
-                            : tr('Picks the fastest working server and switches automatically'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, color: NX.secondaryText),
-                      ),
+                      if (state.autoEligibleCount > 0)
+                        FailoverStatusSummary(
+                          consideredCount: state.autoConsideredCount,
+                          totalEligibleCount: state.autoEligibleCount,
+                          capLimit: state.autoCapLimit,
+                          currentChoice: state.isConnected && state.activeTarget == target
+                              ? state.activeBalancerNode?.displayName
+                              : null,
+                          switchReason: state.isConnected && state.activeTarget == target
+                              ? state.balancerSwitchReason
+                              : null,
+                          switchedAt: state.isConnected && state.activeTarget == target
+                              ? state.balancerSwitchedAt
+                              : null,
+                        )
+                      else
+                        Text(
+                          tr('Picks the fastest working server and switches automatically'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: NX.secondaryText),
+                        ),
                     ]),
                   ),
                   if (selected) const Padding(padding: EdgeInsetsDirectional.only(start: 12), child: _InUse()),
@@ -900,16 +915,25 @@ class ChainRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.selection, AppAspect.servers});
+    final state = AppScope.watch(context, const {AppAspect.selection, AppAspect.servers, AppAspect.status});
     final target = Target.chain(chain.id);
     final selected = state.store.selected == target;
+    final incomplete = state.isChainIncomplete(chain);
     return _Row(
       selected: selected,
       onSelect: () => state.select(target),
-      onConnect: () => state.selectAndConnect(target),
+      onConnect: () => incomplete ? showChainEditor(context, chain.copy()) : state.selectAndConnect(target),
       menu: (context) => [
-        NxMenuAction(
-            value: () => state.selectAndConnect(target), icon: Icons.power_settings_new_rounded, label: tr('Connect')),
+        if (!incomplete)
+          NxMenuAction(
+              value: () => state.selectAndConnect(target),
+              icon: Icons.power_settings_new_rounded,
+              label: tr('Connect'))
+        else
+          NxMenuAction(
+              value: () => showChainEditor(context, chain.copy()),
+              icon: Icons.build_outlined,
+              label: tr('Choose replacement')),
         NxMenuAction(value: () => state.testLatency([target]), icon: Icons.speed_rounded, label: tr('Test delay')),
         const NxMenuDivider(),
         NxMenuAction(
@@ -920,7 +944,11 @@ class ChainRow extends StatelessWidget {
           child: Icon(chain.isGroup ? Icons.alt_route_rounded : Icons.link_rounded, size: 16, color: NX.secondaryText)),
       title: chain.title,
       detail: state.detailOf(target),
-      tags: [if (selected) const _InUse()],
+      detailColor: incomplete ? NX.orangeText : null,
+      tags: [
+        if (incomplete) Tag(tr('Incomplete'), background: NX.orangeTint, foreground: NX.orangeText),
+        if (selected) const _InUse(),
+      ],
       latency: _NodeLatencyCell(id: chain.id),
     );
   }

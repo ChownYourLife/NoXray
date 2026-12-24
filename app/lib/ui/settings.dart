@@ -47,11 +47,11 @@ class SettingsPage extends StatelessWidget {
         if (NX.glass)
           ValueListenableBuilder<bool>(
             valueListenable: state.plainLook,
-            builder: (context, plainActive, _) {
-              final autoFallback = plainActive && !state.plainLookForced && !state.store.settings.plainLook;
+            builder: (context, _, __) {
+              final plainActive = state.isPlainLookActive;
               final subtitle = state.plainLookForced
                   ? tr('Forced on by --plain or NOXRAY_PLAIN=1.')
-                  : autoFallback
+                  : state.plainLookAutoActive
                       ? tr('Turned on automatically after slow frames. Turn it off to restore glass effects.')
                       : tr('No glass, blur or shaders. Use it if the window is blank, black or slow. If you can\'t reach this switch, start NoXray with --plain.');
               return SettingSwitch(
