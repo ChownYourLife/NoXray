@@ -71,6 +71,13 @@ function routeIcon(name) {
   return `<svg class="ri ri-${name}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${routePaths[name] || routePaths.globe}"/></svg>`;
 }
 
+// Explicit domains instead of geosite:meta-ai: older/alternate geosite.dat builds lack the tag and omit auth/Muse hosts.
+const metaAiDomains = [
+  "domain:meta.ai","domain:ai.meta.com","domain:aidemos.meta.com","domain:llama.com","domain:llama.meta.com",
+  "domain:imagine.meta.com","domain:auth.meta.com","domain:accountscenter.meta.com","domain:muse.ai",
+  "domain:museai.com","domain:metaaiusercontent.com","domain:ecto1.ai","domain:ecto1usercontent.com",
+  "domain:hatch.club","domain:metaaivm.com","domain:meta-agents-apps.workers.dev","domain:vibes.ai"
+];
 const routeTemplates = [
   {group:"common", key:"custom", icon:"plus"},
   {group:"common", key:"iranSites", icon:"globe", kind:"direct", domains:["domain:ir","domain:xn--mgba3a4f16a","geosite:category-ir"], ips:["geoip:ir"]},
@@ -78,12 +85,12 @@ const routeTemplates = [
   {group:"common", key:"quicPreset", kind:"block", icon:"pulse", network:"udp", ports:"443"},
   {group:"common", key:"gameSites", icon:"games", domains:["geosite:category-games"]},
   ...Object.entries({
-    work:{openai:"ChatGPT / OpenAI",anthropic:"Claude", "google-gemini":"Gemini",github:"GitHub",gitlab:"GitLab",docker:"Docker",notion:"Notion",slack:"Slack",zoom:"Zoom"},
+    work:{openai:"ChatGPT / OpenAI",anthropic:"Claude","google-gemini":"Gemini","meta-ai":"Meta AI / Muse",github:"GitHub",gitlab:"GitLab",docker:"Docker",notion:"Notion",slack:"Slack",zoom:"Zoom"},
     media:{youtube:"YouTube",netflix:"Netflix",spotify:"Spotify",twitch:"Twitch",disney:"Disney+",hbo:"HBO"},
     chat:{telegram:"Telegram",whatsapp:"WhatsApp",instagram:"Instagram",discord:"Discord",twitter:"X / Twitter",signal:"Signal",reddit:"Reddit",tiktok:"TikTok",facebook:"Facebook",linkedin:"LinkedIn"},
     games:{steam:"Steam",epicgames:"Epic Games",xbox:"Xbox",playstation:"PlayStation"},
     services:{google:"Google","google-play":"Google Play",apple:"Apple",microsoft:"Microsoft",amazon:"Amazon",cloudflare:"Cloudflare",dropbox:"Dropbox",adobe:"Adobe",speedtest:"Speedtest"}
-  }).flatMap(([group,items]) => Object.entries(items).map(([key,name]) => ({group,key,name,icon:({telegram:"send",spotify:"sound",tiktok:"sound",instagram:"camera",github:"code",gitlab:"code",openai:"bot",anthropic:"sun"})[key] || (group==="services"?"globe":group),domains:["geosite:"+key]})))
+  }).flatMap(([group,items]) => Object.entries(items).map(([key,name]) => ({group,key,name,icon:({telegram:"send",spotify:"sound",tiktok:"sound",instagram:"camera",github:"code",gitlab:"code",openai:"bot",anthropic:"sun"})[key] || (group==="services"?"globe":group),domains:key==="meta-ai"?metaAiDomains:["geosite:"+key]})))
 ];
 const routeEl = id => document.getElementById(id);
 const routeLabels = {proxy:"proxyTraffic",direct:"directTraffic",block:"drop",node:"serverType",chain:"chainType"};

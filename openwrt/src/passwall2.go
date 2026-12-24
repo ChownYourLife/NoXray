@@ -508,9 +508,16 @@ func ImportPassWall2(uciText string, geo *GeoIndex) (PassWall2ImportResult, erro
 					pwNodeSet[sec.Name] = true
 				}
 			}
+			// Copies a refresh saved under other IDs would take over the imported ones on the next refresh.
+			pwSubSet := map[string]bool{}
+			for _, n := range nodes {
+				if n.SubscriptionID != "" {
+					pwSubSet[n.SubscriptionID] = true
+				}
+			}
 			keptNodes := st.Nodes[:0]
 			for _, existing := range st.Nodes {
-				if !pwNodeSet[existing.ID] {
+				if !pwNodeSet[existing.ID] && !pwSubSet[existing.SubscriptionID] {
 					keptNodes = append(keptNodes, existing)
 				}
 			}

@@ -87,21 +87,22 @@ void main() {
       }
 
       await open();
-      expect(find.byType(ActionChip), findsNWidgets(42));
+      expect(find.byType(ActionChip), findsNWidgets(43));
       await tester.tap(find.text(tr('Cancel')));
       await tester.pumpAndSettle();
       expect(find.text(tr('New rule')), findsNothing);
 
       await open();
-      await tester.ensureVisible(find.text('Steam'));
-      await tester.tap(find.text('Steam'));
+      await tester.ensureVisible(find.text('Meta AI / Muse'));
+      await tester.tap(find.text('Meta AI / Muse'));
       await tester.pumpAndSettle();
       expect(find.text(tr('New rule')), findsOneWidget);
       expect(state.store.routing.rules, isEmpty); // nothing is saved until Add
       await tester.tap(find.text(tr('Add')));
       await tester.pump();
       final rule = state.store.routing.rules.single;
-      expect((rule.name, rule.domains.single, rule.outbound), ('Steam', 'geosite:steam', RuleOutbound.proxy));
+      expect((rule.name, rule.outbound), ('Meta AI / Muse', RuleOutbound.proxy));
+      expect(rule.domains, containsAll(['domain:meta.ai', 'domain:muse.ai', 'domain:museai.com', 'domain:metaaiusercontent.com']));
       await tester.pumpWidget(const SizedBox.shrink());
       state.dispose();
     });

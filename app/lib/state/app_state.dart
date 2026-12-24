@@ -2088,7 +2088,19 @@ class AppState extends ChangeNotifier {
       final latest = store.subscription(id);
       if (latest == null) return; // deleted meanwhile
       final filtered = SubscriptionDecoder.filter(decoded.nodes, latest.includeFilter, latest.excludeFilter);
-      if (filtered.isEmpty) {
+      final usage = response.usage;
+      if (usage != null) {
+        mutate((_) {
+          latest.uploadBytes = usage.upload;
+          latest.downloadBytes = usage.download;
+          latest.totalBytes = usage.total;
+          latest.expiresAt = usage.expire;
+        }, aspects: {AppAspect.servers, AppAspect.banner});
+      }
+      // An expired subscription that returns only notices must not wipe the servers that groups and rules use.
+      if (filtered.every(SubscriptionDecoder.isNotice) &&
+          (filtered.isEmpty || store.nodes.any((n) => n.subscriptionID == id && !SubscriptionDecoder.isNotice(n)))) {
+        _notifyAccountAlertsIfNew(subscriptionId: id);
         throw NxError(decoded.failures.firstOrNull ?? tr('The subscription returned no servers.'));
       }
       String? replaced;
@@ -2121,13 +2133,6 @@ class AppState extends ChangeNotifier {
         }
         latest.lastUpdated = DateTime.now();
         latest.lastError = null;
-        final usage = response.usage;
-        if (usage != null) {
-          latest.uploadBytes = usage.upload;
-          latest.downloadBytes = usage.download;
-          latest.totalBytes = usage.total;
-          latest.expiresAt = usage.expire;
-        }
         final title = response.title;
         if (title != null && (latest.name.isEmpty || latest.name == url.host)) latest.name = title;
         logs.add('Updated ${latest.name}: ${merged.length} servers (${decoded.format}).');

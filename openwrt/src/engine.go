@@ -913,6 +913,8 @@ func (e *Engine) ImportText(ctx context.Context, raw string) (added int, sub *Su
 	return len(nodes), nil, w, err
 }
 
+var errNoServers = errors.New("the subscription returned no servers")
+
 func (e *Engine) AddOrRefreshSubscription(ctx context.Context, reqSub Subscription) (Subscription, int, []string, error) {
 	u, err := url.Parse(strings.TrimSpace(reqSub.URL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -961,7 +963,17 @@ func (e *Engine) AddOrRefreshSubscription(ctx context.Context, reqSub Subscripti
 	}
 	up, down, total, expire := ParseUserInfo(headers.Get("Subscription-Userinfo"))
 
+	hasServer := func(list []Node, subID string) bool {
+		for _, n := range list {
+			if n.SubscriptionID == subID && !IsNoticeNode(n.Name) {
+				return true
+			}
+		}
+		return false
+	}
+
 	var outSub Subscription
+	var refreshErr error
 	_, err = e.store.Update(func(s *State) error {
 		idx := -1
 		if reqSub.ID != "" {
@@ -981,6 +993,9 @@ func (e *Engine) AddOrRefreshSubscription(ctx context.Context, reqSub Subscripti
 			}
 		}
 		if idx < 0 {
+			if len(nodes) == 0 {
+				return errNoServers
+			}
 			outSub = reqSub
 			if outSub.ID == "" {
 				outSub.ID = newID()
@@ -1011,11 +1026,18 @@ func (e *Engine) AddOrRefreshSubscription(ctx context.Context, reqSub Subscripti
 		outSub.Download = down
 		outSub.Total = total
 		outSub.ExpireUnix = expire
+		reconciled := ReconcileNodes(s.Nodes, nodes, outSub.ID)
+		// An expired or broken subscription must not wipe the servers that groups and rules use.
+		if len(nodes) == 0 || !hasServer(reconciled, outSub.ID) && hasServer(s.Nodes, outSub.ID) {
+			refreshErr = errNoServers
+			outSub.LastError = refreshErr.Error()
+			s.Subscriptions[idx] = outSub
+			return nil
+		}
 		outSub.UpdatedUnix = time.Now().Unix()
 		outSub.LastError = ""
 		s.Subscriptions[idx] = outSub
 
-		reconciled := ReconcileNodes(s.Nodes, nodes, outSub.ID)
 		kept := make([]Node, 0, len(s.Nodes)+len(reconciled))
 		for _, old := range s.Nodes {
 			if old.SubscriptionID != outSub.ID {
@@ -1033,7 +1055,13 @@ func (e *Engine) AddOrRefreshSubscription(ctx context.Context, reqSub Subscripti
 		}
 		return nil
 	})
-	return outSub, len(nodes), warnings, err
+	if err == nil {
+		err = refreshErr
+	}
+	if err != nil {
+		return Subscription{}, 0, warnings, err
+	}
+	return outSub, len(nodes), warnings, nil
 }
 
 func (e *Engine) RefreshSubscription(ctx context.Context, subID string) (Subscription, int, []string, error) {

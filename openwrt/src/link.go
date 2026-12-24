@@ -830,36 +830,60 @@ func nodeServerKey(n Node) string {
 	return strings.Join([]string{n.Proto, strings.ToLower(n.Address), strconv.Itoa(n.Port), n.UUID, n.Password}, "|")
 }
 
-// ReconcileNodes preserves existing node IDs and latencies across subscription refreshes.
+func nodeNameKey(n Node) string { return strings.TrimSpace(n.Name) }
+
+func nodeEndpointKey(n Node) string {
+	if n.Address == "" {
+		return ""
+	}
+	return strings.Join([]string{n.Proto, strings.ToLower(n.Address), strconv.Itoa(n.Port)}, "|")
+}
+
+// ReconcileNodes preserves existing node IDs and latencies across subscription refreshes,
+// so groups, rules and ports keep pointing at their servers.
 func ReconcileNodes(oldNodes, incoming []Node, subID string) []Node {
-	byID := map[string]Node{}
-	byServer := map[string]Node{}
+	var old []Node
 	for _, n := range oldNodes {
-		if n.SubscriptionID != subID {
-			continue
-		}
-		if _, ok := byID[nodeIdentityKey(n)]; !ok {
-			byID[nodeIdentityKey(n)] = n
-		}
-		if _, ok := byServer[nodeServerKey(n)]; !ok {
-			byServer[nodeServerKey(n)] = n
+		if n.SubscriptionID == subID {
+			old = append(old, n)
 		}
 	}
+	out := append([]Node{}, incoming...)
 	used := map[string]bool{}
-	out := make([]Node, 0, len(incoming))
-	for _, n := range incoming {
-		n.SubscriptionID = subID
-		if m, ok := byID[nodeIdentityKey(n)]; ok && !used[m.ID] {
-			n.ID = m.ID
-			n.LatencyMs = m.LatencyMs
-		} else if m, ok := byServer[nodeServerKey(n)]; ok && !used[m.ID] {
-			n.ID = m.ID
-			n.LatencyMs = m.LatencyMs
-		} else if n.ID == "" {
-			n.ID = newID()
+	matched := make([]bool, len(out))
+	// Exact matches claim their IDs first. Panels also rotate credentials and addresses, so a name
+	// or endpoint is enough when only one server has it on both sides; a guess could misroute traffic.
+	for _, pass := range []struct {
+		key    func(Node) string
+		unique bool
+	}{{nodeIdentityKey, false}, {nodeServerKey, false}, {nodeNameKey, true}, {nodeEndpointKey, true}} {
+		byKey := map[string][]Node{}
+		for _, n := range old {
+			byKey[pass.key(n)] = append(byKey[pass.key(n)], n)
 		}
-		used[n.ID] = true
-		out = append(out, n)
+		count := map[string]int{}
+		for _, n := range out {
+			count[pass.key(n)]++
+		}
+		for i := range out {
+			k := pass.key(out[i])
+			if matched[i] || k == "" || pass.unique && (len(byKey[k]) != 1 || count[k] != 1) {
+				continue
+			}
+			for _, m := range byKey[k] {
+				if !used[m.ID] {
+					out[i].ID, out[i].LatencyMs = m.ID, m.LatencyMs
+					used[m.ID], matched[i] = true, true
+					break
+				}
+			}
+		}
+	}
+	for i := range out {
+		out[i].SubscriptionID = subID
+		if out[i].ID == "" {
+			out[i].ID = newID()
+		}
 	}
 	return out
 }
