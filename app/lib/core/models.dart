@@ -473,8 +473,17 @@ class ProxyChain {
 
   String get title => name.isNotEmpty ? name : (isGroup ? tr('Group') : tr('Chain'));
 
-  /// ⇄ for a group, ⛓ for a chain.
+  /// `⇄` for a group, `⛓` for a chain.
   String get symbol => isGroup ? '⇄' : '⛓';
+
+  /// Hop IDs referenced by this chain/group that no longer exist in [store].
+  List<String> missingHopIds(AppStore store) => [
+        for (final id in hops)
+          if (store.node(id) == null) id,
+      ];
+
+  /// True when a sequential chain is missing one or more hops (or has none left) and needs replacement.
+  bool isIncompleteIn(AppStore store) => !isGroup && (hops.isEmpty || hops.any((id) => store.node(id) == null));
 
   ProxyChain();
 
@@ -510,7 +519,7 @@ class Target {
   @override
   int get hashCode => Object.hash(kind, id);
 
-  /// Swift's Codable form: {"node": {"_0": "<id>"}}.
+  /// Swift's Codable form: `{"node": {"_0": "<id>"}}`.
   Json toJson() => {
         kind.name: {'_0': id}
       };

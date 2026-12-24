@@ -81,6 +81,9 @@ class AppState extends ChangeNotifier {
   ConnectStage? connectStage;
   ConnectStage? failedStage;
   String? autoActiveNodeId;
+  String? _activeBalancerNodeId;
+  String? _balancerSwitchReason;
+  DateTime? _balancerSwitchedAt;
   ClipboardOffer? clipboardOffer;
 
   /// A newer NoXray found on GitHub (Windows only), offered in Settings › About.
@@ -129,13 +132,25 @@ class AppState extends ChangeNotifier {
   int? _metricsPort;
   int? _apiPort;
   int _hotSwapGen = 0;
+  int _trafficCheckGen = 0;
   String _runningProxyTag = XrayConfigBuilder.proxyTag;
   Json? _runningConfigMap;
-  final Set<String> _loadedOutboundTags = {};
+  final Map<String, String> _loadedOutboundDefs = {};
   String? _runningConfigText;
   Target? _runningTarget;
   List<String> _autoMemberIds = const [];
+  List<String> _balancerMemberIds = const [];
+  final Map<String, int> _subscriptionRevisions = {};
   bool _runningThroughHelper = false;
+
+  /// Optional test seam for overriding the traffic-check HTTP probe.
+  @visibleForTesting
+  Future<HttpResult> Function(Uri url, {int? proxyPort, required Duration timeout})? trafficProbeOverride;
+
+  /// Optional test seam for overriding subscription HTTP fetches.
+  @visibleForTesting
+  Future<SubscriptionResponse> Function(Uri url, {required String userAgent, int? proxyPort})?
+      subscriptionFetchOverride;
   String? _appliedProxySignature;
   int _restartAttempts = 0;
   Timer? _saveTimer;
@@ -197,14 +212,7 @@ class AppState extends ChangeNotifier {
           _refreshConnectionApps();
         }
         _recordConnection(connection);
-        if (_runningTarget?.isAuto == true) {
-          final match = RegExp(r'^proxy(?:-g\d+)?\.m(\d+)$').firstMatch(connection.outbound);
-          final idx = match == null ? null : int.tryParse(match[1]!);
-          if (idx != null && idx < _autoMemberIds.length && _autoMemberIds[idx] != autoActiveNodeId) {
-            autoActiveNodeId = _autoMemberIds[idx];
-            _notify({AppAspect.status});
-          }
-        }
+        _observeBalancerConnection(connection);
         // The access log is always on (desktop) to feed Connections; Logs shows it only when asked.
         if (!store.settings.inbound.accessLog) return;
       }
@@ -311,6 +319,120 @@ class AppState extends ChangeNotifier {
     return '${chain.symbol} ${chain.title}';
   }
 
+  /// Total servers eligible for Auto across all subscriptions and manual entries (uncapped).
+  int get autoEligibleCount => XrayConfigBuilder(store).eligibleAutoNodes().length;
+
+  /// Number of servers actually loaded into Auto (capped at [autoCapLimit]).
+  int get autoConsideredCount => XrayConfigBuilder(store).autoCandidates().length;
+
+  /// Maximum servers loaded into the Auto balancer.
+  int get autoCapLimit => XrayConfigBuilder.autoCandidateLimit;
+
+  /// True when more eligible servers exist than [autoCapLimit].
+  bool get autoIsCapped => autoEligibleCount > autoCapLimit;
+
+  /// Currently chosen member node ID for Auto or an active failover group.
+  String? get activeBalancerNodeId => _activeBalancerNodeId;
+
+  /// Currently chosen member [Node] for Auto or an active failover group.
+  Node? get activeBalancerNode => _activeBalancerNodeId == null ? null : store.node(_activeBalancerNodeId!);
+
+  /// Reason for the last balancer choice/failover switch, if any.
+  String? get balancerSwitchReason => _balancerSwitchReason;
+
+  /// Timestamp of the last balancer choice/failover switch, if any.
+  DateTime? get balancerSwitchedAt => _balancerSwitchedAt;
+
+  /// Uncapped eligible server count for Auto or a failover group.
+  int balancerTotalEligibleCount(Target target) {
+    if (target.isAuto) return autoEligibleCount;
+    if (target.isChain) {
+      final chain = store.chain(target.id);
+      if (chain != null && chain.isGroup) {
+        return chain.hops.where((id) => store.node(id) != null).length;
+      }
+    }
+    return 0;
+  }
+
+  /// Active/considered server count for Auto (capped at 32) or a failover group.
+  int balancerEligibleCount(Target target) {
+    if (target.isAuto) return autoConsideredCount;
+    return balancerTotalEligibleCount(target);
+  }
+
+  /// True when [chain] is a sequential chain with one or more missing hops.
+  bool isChainIncomplete(ProxyChain chain) => chain.isIncompleteIn(store);
+
+  /// Hop IDs referenced by [chain] that are missing from [store].
+  List<String> missingHopsOf(ProxyChain chain) => chain.missingHopIds(store);
+
+  /// True when the active target is an incomplete sequential chain.
+  bool get activeTargetIncomplete {
+    final t = activeTarget;
+    if (t == null || !t.isChain) return false;
+    final chain = store.chain(t.id);
+    return chain != null && chain.isIncompleteIn(store);
+  }
+
+  /// All sequential chains currently missing one or more hops.
+  List<ProxyChain> get incompleteChains => [
+        for (final chain in store.chains)
+          if (chain.isIncompleteIn(store)) chain,
+      ];
+
+  List<String> _memberIdsForTarget(Target target) {
+    if (target.isAuto) return XrayConfigBuilder(store).autoCandidates().map((n) => n.id).toList();
+    if (target.isChain) {
+      final chain = store.chain(target.id);
+      if (chain != null && chain.isGroup) {
+        return [
+          for (final id in chain.hops)
+            if (store.node(id) != null) id,
+        ];
+      }
+    }
+    return const [];
+  }
+
+  void _resetBalancerTracking(Target? target) {
+    _autoMemberIds = target?.isAuto == true ? _memberIdsForTarget(target!) : const [];
+    _balancerMemberIds = target == null ? const [] : _memberIdsForTarget(target);
+    autoActiveNodeId = null;
+    _activeBalancerNodeId = null;
+    _balancerSwitchReason = null;
+    _balancerSwitchedAt = null;
+  }
+
+  void _observeBalancerConnection(ConnectionEntry connection) {
+    final target = _runningTarget;
+    if (target == null || _balancerMemberIds.isEmpty) return;
+    final isGroup = target.isChain && (store.chain(target.id)?.isGroup ?? false);
+    if (!target.isAuto && !isGroup) return;
+    final match = RegExp(r'^proxy(?:-g\d+)?\.m(\d+)$').firstMatch(connection.outbound);
+    final idx = match == null ? null : int.tryParse(match[1]!);
+    if (idx == null || idx >= _balancerMemberIds.length) return;
+    final nextId = _balancerMemberIds[idx];
+    if (nextId == _activeBalancerNodeId) return;
+    final previousId = _activeBalancerNodeId;
+    _activeBalancerNodeId = nextId;
+    if (target.isAuto) autoActiveNodeId = nextId;
+    _balancerSwitchedAt = connection.time;
+    _balancerSwitchReason = previousId == null ? tr('Initial selection') : tr('Failover / faster server');
+    _notify({AppAspect.status});
+  }
+
+  /// Exposes connection-line balancer tracking for tests.
+  @visibleForTesting
+  void observeAccessLineForTest(String line, {Target? runningTarget}) {
+    if (runningTarget != null && _runningTarget != runningTarget) {
+      _runningTarget = runningTarget;
+      _resetBalancerTracking(runningTarget);
+    }
+    final connection = ConnectionEntry.parse(line);
+    if (connection != null) _observeBalancerConnection(connection);
+  }
+
   String detailOf(Target? target) {
     if (target == null) return '';
     if (target.isAuto) {
@@ -318,14 +440,31 @@ class AppState extends ChangeNotifier {
         final active = store.node(autoActiveNodeId!)?.displayName;
         if (active != null) return tr('Using {0}', [active]);
       }
-      final count = XrayConfigBuilder(store).autoCandidates().length;
-      return tr('Automatic failover · {0} servers', [count]);
+      final eligible = autoEligibleCount;
+      final considered = autoConsideredCount;
+      if (eligible > autoCapLimit) {
+        return tr('Automatic failover · {0} of {1} servers (limit {2})', [considered, eligible, autoCapLimit]);
+      }
+      return tr('Automatic failover · {0} servers', [considered]);
     }
     if (target.isNode) return store.node(target.id)?.summary ?? '';
     final chain = store.chain(target.id);
     if (chain == null) return '';
+    if (chain.isGroup) {
+      if (isConnected && _runningTarget == target && activeBalancerNode != null) {
+        return '${ProxyChain.strategyTitle(chain.strategy)} · ${tr('Using {0}', [activeBalancerNode!.displayName])} · ${tr('{0} servers', [balancerEligibleCount(target)])}';
+      }
+      final names = chain.hops.map((id) => store.node(id)?.displayName ?? '?');
+      return '${ProxyChain.strategyTitle(chain.strategy)} · ${names.join(', ')}';
+    }
+    if (chain.isIncompleteIn(store)) {
+      final missing = chain.missingHopIds(store).length;
+      return missing == 1
+          ? tr('Incomplete chain · 1 missing server — choose a replacement')
+          : tr('Incomplete chain · {0} missing servers — choose a replacement', [missing]);
+    }
     final names = chain.hops.map((id) => store.node(id)?.displayName ?? '?');
-    return chain.isGroup ? '${ProxyChain.strategyTitle(chain.strategy)} · ${names.join(', ')}' : names.join(' → ');
+    return names.join(' → ');
   }
 
   /// Usable non-notice servers sorted by lowest measured latency first.
@@ -674,8 +813,9 @@ class AppState extends ChangeNotifier {
     status = value;
     failureMessage = failure;
     if (value != ConnStatus.connected) {
+      _trafficCheckGen++;
       trafficProblem = null;
-      autoActiveNodeId = null;
+      _resetBalancerTracking(null);
     }
     connectedSince = value == ConnStatus.connected ? DateTime.now() : null;
     if (value != ConnStatus.connecting && _applyPending) {
@@ -702,6 +842,16 @@ class AppState extends ChangeNotifier {
     if (target == null) {
       show(tr('Choose a server first.'), error: true);
       return;
+    }
+    if (target.isChain) {
+      final chain = store.chain(target.id);
+      if (chain != null && chain.isIncompleteIn(store)) {
+        final message = tr('Chain “{0}” is missing a server. Edit it to choose a replacement.', [chain.title]);
+        failedStage = ConnectStage.startingCore;
+        _set(ConnStatus.failed, failure: message);
+        show(message, error: true);
+        return;
+      }
     }
     await _tracked(() => _connectTo(target));
   }
@@ -757,11 +907,10 @@ class AppState extends ChangeNotifier {
         await _applyProtection();
       }
       _checkCancelled();
-      connectStage = ConnectStage.checkingTraffic;
       _set(ConnStatus.connected);
       traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Connected — ${nameOf(target)}.');
-      unawaited(_checkTraffic(target));
+      _beginTrafficCheck(target);
     } on _Cancelled {
       connectStage = null;
       logs.add('Connect cancelled.');
@@ -875,14 +1024,11 @@ class AppState extends ChangeNotifier {
     _runningThroughHelper = throughHelper;
     _runningConfigText = text;
     _runningConfigMap = configMap;
-    _loadedOutboundTags
+    _loadedOutboundDefs
       ..clear()
-      ..addAll([
-        for (final o in (configMap['outbounds'] as List? ?? const []))
-          if (o is Map && o['tag'] is String) o['tag'] as String,
-      ]);
+      ..addAll(_outboundDefinitions(configMap));
     _runningTarget = target;
-    _autoMemberIds = target.isAuto ? XrayConfigBuilder(store).autoCandidates().map((n) => n.id).toList() : const [];
+    _resetBalancerTracking(target);
     final pid = _core.pid;
     if (pid != null && !throughHelper) File(Paths.pidFile).writeAsStringSync('$pid');
 
@@ -1083,11 +1229,10 @@ class AppState extends ChangeNotifier {
     _dnsCache.clear();
     _runningConfigText = null;
     _runningConfigMap = null;
-    _loadedOutboundTags.clear();
+    _loadedOutboundDefs.clear();
     _apiPort = null;
     _runningTarget = null;
-    _autoMemberIds = const [];
-    autoActiveNodeId = null;
+    _resetBalancerTracking(null);
     if (!holdTun) _tunPort = null;
     _tunDirectPort = null;
     _tunBindInterface = null;
@@ -1407,7 +1552,48 @@ class AppState extends ChangeNotifier {
 
   static bool _jsonEqual(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
 
-  bool _canHotSwap(Json running, Json next) {
+  /// Maps every tagged outbound in [config] to its canonical JSON definition string.
+  static Map<String, String> _outboundDefinitions(Json config) {
+    final defs = <String, String>{};
+    for (final o in (config['outbounds'] as List? ?? const [])) {
+      if (o is Map && o['tag'] is String) {
+        defs[o['tag'] as String] = jsonEncode(o);
+      }
+    }
+    return defs;
+  }
+
+  /// Plans a desktop hot-swap between [running] (with [loadedOutboundDefs] already loaded in Xray)
+  /// and [next]. Returns `null` when a full restart is required (including when any already-loaded
+  /// outbound tag changed its definition — e.g. an edited secondary rule/port endpoint with the same ID).
+  @visibleForTesting
+  static List<Json>? planHotSwapOutbounds({
+    required Json running,
+    required Json next,
+    required Map<String, String> loadedOutboundDefs,
+  }) {
+    if (!_canHotSwapConfigs(running, next) || !_jsonEqual(_tailscaleIn(running), _tailscaleIn(next))) {
+      return null;
+    }
+    final nextOutbounds = (next['outbounds'] as List? ?? const []).cast<Json>();
+    final toAdd = <Json>[];
+    for (final o in nextOutbounds) {
+      final tag = o['tag'];
+      if (tag is! String) return null;
+      final encoded = jsonEncode(o);
+      final loadedDef = loadedOutboundDefs[tag];
+      if (loadedDef != null) {
+        // Already loaded in the running core: if its definition changed, Xray's loaded tag would
+        // stay stale (and adding a duplicate tag fails), so fall back to a full core restart.
+        if (loadedDef != encoded) return null;
+      } else {
+        toAdd.add(o);
+      }
+    }
+    return toAdd;
+  }
+
+  static bool _canHotSwapConfigs(Json running, Json next) {
     if (at(running, ['routing', 'domainStrategy']) != at(next, ['routing', 'domainStrategy'])) return false;
     for (final key in const ['log', 'dns', 'inbounds', 'policy', 'stats', 'metrics', 'api']) {
       if (!_jsonEqual(running[key], next[key])) return false;
@@ -1438,13 +1624,12 @@ class AppState extends ChangeNotifier {
     final nextMap = sameOutbounds
         ? sameTagMap
         : _desktopConfigMap(target, emitWarnings: true, proxyOutboundTag: nextTag);
-    if (!_canHotSwap(running, nextMap) || !_jsonEqual(_tailscaleIn(running), _tailscaleIn(nextMap))) return false;
-
-    final nextOutbounds = (nextMap['outbounds'] as List).cast<Json>();
-    final newOutbounds = [
-      for (final o in nextOutbounds)
-        if (!_loadedOutboundTags.contains(o['tag'])) o,
-    ];
+    final newOutbounds = planHotSwapOutbounds(
+      running: running,
+      next: nextMap,
+      loadedOutboundDefs: _loadedOutboundDefs,
+    );
+    if (newOutbounds == null) return false;
 
     try {
       final api = XrayApi(xray, apiPort);
@@ -1458,7 +1643,7 @@ class AppState extends ChangeNotifier {
 
     for (final o in newOutbounds) {
       final tag = o['tag'];
-      if (tag is String) _loadedOutboundTags.add(tag);
+      if (tag is String) _loadedOutboundDefs[tag] = jsonEncode(o);
     }
     // Keep existing observatory/burstObservatory reference in _runningConfigMap if it stays alive in the core.
     if (!nextMap.containsKey('observatory') && running.containsKey('observatory')) {
@@ -1467,14 +1652,18 @@ class AppState extends ChangeNotifier {
     if (!nextMap.containsKey('burstObservatory') && running.containsKey('burstObservatory')) {
       nextMap['burstObservatory'] = running['burstObservatory'];
     }
+    final targetChanged = target != _runningTarget || !sameOutbounds;
     _runningProxyTag = nextTag;
     _runningConfigMap = nextMap;
     _runningConfigText = prettyJson(nextMap);
     _runningTarget = target;
-    _autoMemberIds = target.isAuto ? XrayConfigBuilder(store).autoCandidates().map((n) => n.id).toList() : const [];
-    if (!target.isAuto) autoActiveNodeId = null;
+    _resetBalancerTracking(target);
     logs.add('Hot-swapped — ${nameOf(target)} (active connections kept).');
-    _notify({AppAspect.status, AppAspect.selection});
+    if (targetChanged) {
+      _beginTrafficCheck(target);
+    } else {
+      _notify({AppAspect.status, AppAspect.selection});
+    }
     return true;
   }
 
@@ -1497,11 +1686,10 @@ class AppState extends ChangeNotifier {
         await _applyProtection();
       }
       _checkCancelled();
-      connectStage = ConnectStage.checkingTraffic;
       _set(ConnStatus.connected);
       traffic.start(_metricsPort, socket: Platform.isAndroid ? Paths.metricsSocket : null);
       logs.add('Applied changes — ${nameOf(target)}.');
-      unawaited(_checkTraffic(target));
+      _beginTrafficCheck(target);
     } on _Cancelled {
       connectStage = null;
       // disconnect() tears down.
@@ -1667,8 +1855,16 @@ class AppState extends ChangeNotifier {
   final plainLook = ValueNotifier<bool>(false);
   bool plainLookForced = false;
   bool plainLookAutoDismissed = false;
+  bool _plainLookAutoActive = false;
+
+  /// Whether Plain look is currently active (forced, enabled in Settings, or auto-activated by GPU guard).
+  bool get isPlainLookActive => plainLook.value;
+
+  /// True when Plain look is active solely due to automatic GPU fallback (not manually saved or CLI-forced).
+  bool get plainLookAutoActive => _plainLookAutoActive && !plainLookForced && !store.settings.plainLook;
 
   void setPlainLook(bool on) {
+    _plainLookAutoActive = false;
     if (!on) plainLookAutoDismissed = true;
     mutate((s) => s.settings.plainLook = on, aspects: {AppAspect.settings});
     plainLook.value = plainLookForced || on;
@@ -1676,42 +1872,69 @@ class AppState extends ChangeNotifier {
 
   void activateAutoPlainLook(double p90Ms) {
     if (plainLook.value || plainLookAutoDismissed) return;
+    _plainLookAutoActive = true;
     plainLook.value = true;
     logs.add('Switched to Plain look automatically (p90 frame raster ${p90Ms.round()} ms).', LogLevel.warning);
     show(tr('Switched to Plain look for smoother frames.'), error: false);
+    _notify({AppAspect.settings, AppAspect.status});
   }
 
   /// Set when the check after connecting found that nothing loads through the server.
   String? trafficProblem;
 
+  /// Clears any prior traffic-check error/stage, advances the generation token so in-flight checks
+  /// from an earlier target are ignored, and launches a fresh traffic check for [target].
+  Future<void> _beginTrafficCheck(Target target) {
+    final generation = ++_trafficCheckGen;
+    trafficProblem = null;
+    if (failedStage == ConnectStage.checkingTraffic) failedStage = null;
+    connectStage = ConnectStage.checkingTraffic;
+    _notify({AppAspect.status, AppAspect.selection});
+    final future = _checkTraffic(target, generation);
+    unawaited(future);
+    return future;
+  }
+
+  /// Exposes traffic-check lifecycle for tests verifying target-switch / hot-swap race safety.
+  @visibleForTesting
+  Future<void> runTrafficCheckForTest(Target target) {
+    status = ConnStatus.connected;
+    _runningTarget = target;
+    return _beginTrafficCheck(target);
+  }
+
   /// Some servers accept the connection and then pass nothing, so the app would say "connected"
   /// with no internet. One request through the running proxy tells the two apart.
-  Future<void> _checkTraffic(Target target) async {
-    trafficProblem = null;
+  Future<void> _checkTraffic(Target target, int generation) async {
     final url = Uri.tryParse(store.settings.latencyTestURL) ?? Uri.parse('https://www.gstatic.com/generate_204');
     final wait = Duration(seconds: store.settings.latencyTimeout < 4 ? 4 : store.settings.latencyTimeout);
+    final probe = trafficProbeOverride ??
+        (Uri u, {int? proxyPort, required Duration timeout}) => httpGet(u, proxyPort: proxyPort, timeout: timeout);
     String? problem;
     final watch = Stopwatch()..start();
     // A group or Auto uses its first server until its first health check is done, a few seconds in;
     // a dead first server only means the balancer hasn't switched yet.
     final attempts = (target.isAuto || (store.chain(target.id)?.isGroup ?? false)) ? 3 : 1;
+    bool stale() => generation != _trafficCheckGen || !isConnected || _runningTarget != target;
     for (var attempt = 1; attempt <= attempts; attempt++) {
       problem = null;
       try {
-        final result = await httpGet(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
+        final result = await probe(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
         if (result.status >= 400) problem = 'HTTP ${result.status}';
       } on TimeoutException {
         problem = tr('Timeout');
       } on Object catch (e) {
         problem = _message(e);
       }
-      if (!isConnected || _runningTarget != target) return;
+      if (stale()) return;
       if (problem == null || attempt == attempts) break;
       await Future<void>.delayed(const Duration(seconds: 5));
-      if (!isConnected || _runningTarget != target) return;
+      if (stale()) return;
     }
+    if (stale()) return;
     if (problem == null) {
       if (connectStage == ConnectStage.checkingTraffic) connectStage = null;
+      trafficProblem = null;
       logs.add('Traffic check passed (${watch.elapsedMilliseconds} ms).');
       _notify({AppAspect.status});
       return;
@@ -1849,7 +2072,9 @@ class AppState extends ChangeNotifier {
     mutate((s) {
       s.nodes.removeWhere((n) => ids.contains(n.id));
       for (final chain in s.chains) {
-        chain.hops.removeWhere(ids.contains);
+        // Failover groups drop deleted candidates; sequential chains keep their slot so they stay
+        // marked incomplete rather than silently shortening a multi-hop route.
+        if (chain.isGroup) chain.hops.removeWhere(ids.contains);
       }
       for (final rule in s.routing.rules) {
         if (rule.outbound.kind == RuleOutboundKind.node && ids.contains(rule.outbound.id)) {
@@ -2151,6 +2376,14 @@ class AppState extends ChangeNotifier {
 
   // MARK: Subscriptions
 
+  /// Monotonic revision counter per subscription ID; bumped on edit or delete so older in-flight
+  /// refreshes cannot overwrite newer edits or resurrect usage/nodes from a previous URL.
+  int _bumpSubscriptionRevision(String id) => _subscriptionRevisions[id] = (_subscriptionRevisions[id] ?? 0) + 1;
+
+  int _subscriptionRevision(String id) => _subscriptionRevisions[id] ?? 0;
+
+  final Map<String, int> _activeRefreshCounts = {};
+
   /// A blank subscription with the user's default for updating through the proxy.
   ProxySubscription newSubscription() =>
       ProxySubscription()..updateViaProxy = store.settings.subscriptionsViaProxyByDefault;
@@ -2158,14 +2391,36 @@ class AppState extends ChangeNotifier {
   void saveSubscription(ProxySubscription subscription) {
     final index = store.subscriptions.indexWhere((s) => s.id == subscription.id);
     if (index < 0) {
+      _bumpSubscriptionRevision(subscription.id);
       mutate((s) => s.subscriptions.add(subscription));
       refreshSubscription(subscription.id).then((_) => pickFastest(nodesIn(subscription.id)));
     } else {
-      mutate((s) => s.subscriptions[index] = subscription);
+      final previous = store.subscriptions[index];
+      final urlChanged = previous.url.trim() != subscription.url.trim();
+      final filtersChanged = previous.includeFilter != subscription.includeFilter ||
+          previous.excludeFilter != subscription.excludeFilter ||
+          previous.userAgent != subscription.userAgent;
+      if (urlChanged || filtersChanged) {
+        _bumpSubscriptionRevision(subscription.id);
+        if (urlChanged) {
+          // Clear stale usage/error metadata tied to the previous URL; a fresh refresh will populate it.
+          subscription.lastError = null;
+          subscription.uploadBytes = null;
+          subscription.downloadBytes = null;
+          subscription.totalBytes = null;
+          subscription.expiresAt = null;
+          subscription.lastUpdated = null;
+        }
+      }
+      mutate((s) => s.subscriptions[index] = subscription, aspects: {AppAspect.servers, AppAspect.banner});
+      if (urlChanged) {
+        unawaited(refreshSubscription(subscription.id));
+      }
     }
   }
 
   void deleteSubscription(String id) {
+    _bumpSubscriptionRevision(id);
     final ids = store.nodes.where((n) => n.subscriptionID == id).map((n) => n.id).toSet();
     mutate((s) => s.subscriptions.removeWhere((sub) => sub.id == id));
     deleteNodes(ids);
@@ -2179,12 +2434,17 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshSubscription(String id) async {
     final sub = store.subscription(id);
-    if (sub == null || refreshing.contains(id)) return;
+    if (sub == null) return;
+    final startRev = _subscriptionRevision(id);
+    // Avoid overlapping duplicate refreshes for the exact same revision.
+    if (refreshing.contains(id) && _inFlightSubRevisions[id] == startRev) return;
     final url = Uri.tryParse(sub.url.trim());
     if (url == null || (url.scheme != 'http' && url.scheme != 'https')) {
       mutate((_) => sub.lastError = tr('Invalid URL'));
       return;
     }
+    _inFlightSubRevisions[id] = startRev;
+    _activeRefreshCounts[id] = (_activeRefreshCounts[id] ?? 0) + 1;
     refreshing.add(id);
     notifyListeners();
     final userAgent = sub.userAgent.trim().isEmpty ? store.settings.subscriptionUserAgent : sub.userAgent;
@@ -2194,24 +2454,29 @@ class AppState extends ChangeNotifier {
         : sub.updateViaProxy && supportsLocalProxy
             ? store.settings.inbound.httpPort
             : (tunRunning ? _tunDirectPort : null);
+    bool isStale() => _subscriptionRevision(id) != startRev || store.subscription(id) == null;
     try {
-      final response = await SubscriptionFetcher.fetch(url, userAgent: userAgent, proxyPort: proxyPort);
+      final fetch = subscriptionFetchOverride ?? SubscriptionFetcher.fetch;
+      final response = await fetch(url, userAgent: userAgent, proxyPort: proxyPort);
+      if (isStale()) return; // edited or deleted while this fetch was in flight
       final decoded = SubscriptionDecoder.decode(response.body);
       for (final failure in decoded.failures.take(20)) {
         logs.add('[${sub.name}] skipped: $failure', LogLevel.warning);
       }
       final latest = store.subscription(id);
-      if (latest == null) return; // deleted meanwhile
+      if (latest == null || isStale()) return;
       final filtered = SubscriptionDecoder.filter(decoded.nodes, latest.includeFilter, latest.excludeFilter);
       final usage = response.usage;
       if (usage != null) {
         mutate((_) {
+          if (isStale()) return;
           latest.uploadBytes = usage.upload;
           latest.downloadBytes = usage.download;
           latest.totalBytes = usage.total;
           latest.expiresAt = usage.expire;
         }, aspects: {AppAspect.servers, AppAspect.banner});
       }
+      if (isStale()) return;
       // An expired subscription that returns only notices must not wipe the servers that groups and rules use.
       if (filtered.every(SubscriptionDecoder.isNotice) &&
           (filtered.isEmpty || store.nodes.any((n) => n.subscriptionID == id && !SubscriptionDecoder.isNotice(n)))) {
@@ -2220,7 +2485,9 @@ class AppState extends ChangeNotifier {
       }
       String? replaced;
       var servers = <Node>[];
+      final brokenChains = <String>[];
       mutate((s) {
+        if (isStale()) return;
         final old = s.nodes.where((n) => n.subscriptionID == id).toList();
         final merged = SubscriptionDecoder.reconcile(old, filtered, id);
         final insertAt = s.nodes.indexWhere((n) => n.subscriptionID == id);
@@ -2228,7 +2495,14 @@ class AppState extends ChangeNotifier {
         s.nodes.insertAll(insertAt < 0 || insertAt > s.nodes.length ? s.nodes.length : insertAt, merged);
         final remaining = s.nodes.map((n) => n.id).toSet();
         for (final chain in s.chains) {
-          chain.hops.removeWhere((hop) => !remaining.contains(hop));
+          if (chain.isGroup) {
+            // Failover groups can safely drop disappeared candidates while others remain.
+            chain.hops.removeWhere((hop) => !remaining.contains(hop));
+          } else if (chain.hops.any((hop) => !remaining.contains(hop))) {
+            // Sequential chains must NOT silently lose a hop (which would shorten a multi-hop route).
+            // Keep the missing hop ID so the chain stays marked incomplete and asks for a replacement.
+            brokenChains.add(chain.title);
+          }
         }
         final selected = s.selected;
         servers = merged.where((n) => !SubscriptionDecoder.isNotice(n)).toList();
@@ -2252,20 +2526,35 @@ class AppState extends ChangeNotifier {
         if (title != null && (latest.name.isEmpty || latest.name == url.host)) latest.name = title;
         logs.add('Updated ${latest.name}: ${merged.length} servers (${decoded.format}).');
       }, aspects: {AppAspect.servers, AppAspect.selection, AppAspect.banner});
+      if (isStale()) return;
       _notifyAccountAlertsIfNew(subscriptionId: id);
-      if (replaced != null) {
+      if (brokenChains.isNotEmpty) {
+        final msg = tr('Chain “{0}” is missing a server. Edit it to choose a replacement.', [brokenChains.first]);
+        logs.add(msg, LogLevel.warning);
+        show(msg, error: true);
+      } else if (replaced != null) {
         show(replaced!);
         pickFastest(servers);
       }
     } on Object catch (e) {
+      if (isStale()) return;
       final message = _message(e);
       mutate((_) => store.subscription(id)?.lastError = message, aspects: {AppAspect.servers});
       logs.add('Updating ${sub.name} failed: $message', LogLevel.error);
     } finally {
-      refreshing.remove(id);
+      final left = (_activeRefreshCounts[id] ?? 1) - 1;
+      if (left <= 0) {
+        _activeRefreshCounts.remove(id);
+        _inFlightSubRevisions.remove(id);
+        refreshing.remove(id);
+      } else {
+        _activeRefreshCounts[id] = left;
+      }
       _notify({AppAspect.servers});
     }
   }
+
+  final Map<String, int> _inFlightSubRevisions = {};
 
   void _startAutoUpdateLoop() {
     _autoUpdateTimer?.cancel();
@@ -2381,10 +2670,12 @@ class AppState extends ChangeNotifier {
     try {
       // With TUN the app's own traffic is captured like everything else, so it goes direct. Android's
       // VPN leaves NoXray out (or Xray's own connections would loop), so there it takes the HTTP inbound.
+      final tunActive = tunRunning && perApps.isEmpty;
+      final useProxyPort = isConnected && !tunActive && supportsLocalProxy;
       leakReport = await LeakReport.run(
-        // Per-app TUN captures only the picked apps, not NoXray: then it takes the HTTP inbound too.
-        proxyPort: isConnected && (!tunRunning || perApps.isNotEmpty) && supportsLocalProxy ? store.settings.inbound.httpPort : null,
+        proxyPort: useProxyPort ? store.settings.inbound.httpPort : null,
         viaNoXray: isConnected,
+        tunMode: isConnected && (tunActive || usesVpn),
       );
     } on Object catch (e) {
       leakError = tr('The leak test could not finish: {0}', [e]);

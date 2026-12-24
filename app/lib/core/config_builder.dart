@@ -459,13 +459,16 @@ class XrayConfigBuilder {
 
   // MARK: Targets (servers and chains)
 
-  /// Servers eligible for the Auto (leastPing) balancer.
-  // shortcut: cap Auto balancer at 32 servers to bound observatory probe load; raise or rank by latency if subscriptions grow larger.
-  List<Node> autoCandidates() =>
-      store.nodes
-          .where((n) => n.proto != ProxyProtocol.tailscale && !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null)
-          .take(32)
-          .toList();
+  /// Maximum number of servers included in the Auto (leastPing) balancer to bound probe load.
+  static const autoCandidateLimit = 32;
+
+  /// All servers eligible for Auto across all subscriptions and manual entries (uncapped).
+  List<Node> eligibleAutoNodes() => store.nodes
+      .where((n) => n.proto != ProxyProtocol.tailscale && !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null)
+      .toList();
+
+  /// Servers loaded into the Auto (leastPing) balancer, capped at [autoCandidateLimit] (32).
+  List<Node> autoCandidates() => eligibleAutoNodes().take(autoCandidateLimit).toList();
 
   bool _isSignedIn(Node node) =>
       node.proto == ProxyProtocol.tailscale && TailscaleStatus.read(tailscaleDir!, node).signedIn;

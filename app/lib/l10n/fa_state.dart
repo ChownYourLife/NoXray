@@ -182,6 +182,48 @@ const faState = <String, String>{
   'Auto (fastest)': 'خودکار (سریع‌ترین)',
   'Using {0}': 'در حال استفاده از {0}',
   'Automatic failover · {0} servers': 'تغییر خودکار · {0} سرور',
+  'Automatic failover · {0} of {1} servers (limit {2})': 'تغییر خودکار · {0} از {1} سرور (سقف {2})',
+  'Initial selection': 'انتخاب اولیه',
+  'Failover / faster server': 'تغییر خودکار / سرور سریع‌تر',
+  'Incomplete chain · 1 missing server — choose a replacement':
+      'زنجیرهٔ ناقص · ۱ سرور حذف شده — جایگزین انتخاب کنید',
+  'Incomplete chain · {0} missing servers — choose a replacement':
+      'زنجیرهٔ ناقص · {0} سرور حذف شده — جایگزین انتخاب کنید',
+  'Chain “{0}” is missing a server. Edit it to choose a replacement.':
+      'زنجیرهٔ «{0}» یک سرور کم دارد. برای انتخاب جایگزین آن را ویرایش کنید.',
+  'Proxy exit': 'خروجی پروکسی',
+  'OS DNS': 'DNS سیستم‌عامل',
+  'IPv6': 'IPv6',
+  'WebRTC': 'WebRTC',
+  'Could not determine exit IP': 'تشخیص IP خروجی ممکن نشد',
+  'Leaking: proxy DNS resolved outside the exit network':
+      'نشت: DNS پروکسی بیرون از شبکهٔ خروجی پاسخ داد',
+  'Exit IP {0}, but no proxy DNS servers answered':
+      'IP خروجی {0} است، اما هیچ سرور DNS پروکسی پاسخ نداد',
+  'Proxy exit {0} ({1}); DNS stayed on the proxy path':
+      'خروجی پروکسی {0} ({1})؛ DNS در مسیر پروکسی ماند',
+  'Direct exit {0} ({1}); NoXray is disconnected':
+      'خروجی مستقیم {0} ({1})؛ NoXray متصل نیست',
+  'No OS DNS servers answered': 'هیچ سرور DNS سیستم‌عامل پاسخ نداد',
+  'OS resolver answered directly (not connected)': 'DNS سیستم‌عامل مستقیم پاسخ داد (متصل نیستید)',
+  'Leaking: OS DNS bypassed the tunnel': 'نشت: DNS سیستم‌عامل از تونل عبور نکرد',
+  'OS DNS uses the system resolver in proxy mode (use TUN to capture OS DNS)':
+      'در حالت پروکسی، سیستم‌عامل از DNS خودش استفاده می‌کند (برای گرفتن DNS سیستم از TUN استفاده کنید)',
+  'OS DNS stayed inside NoXray': 'DNS سیستم‌عامل داخل NoXray ماند',
+  'Exit IPv6: {0}': 'IPv6 خروجی: {0}',
+  'Direct IPv6: {0}': 'IPv6 مستقیم: {0}',
+  'Direct IPv6 is reachable outside the proxy ({0})':
+      'IPv6 مستقیم بیرون از پروکسی در دسترس است ({0})',
+  'IPv6 routed via exit: {0}': 'IPv6 از مسیر خروجی عبور کرد: {0}',
+  'No public IPv6 address detected': 'نشانی IPv6 عمومی دیده نشد',
+  'Browser-only check: TUN captures UDP, verify WebRTC in your browser':
+      'بررسی فقط در مرورگر: TUN ترافیک UDP را می‌گیرد؛ WebRTC را در مرورگر بررسی کنید',
+  'Browser-only check: HTTP/SOCKS proxy does not block browser WebRTC UDP':
+      'بررسی فقط در مرورگر: پروکسی HTTP/SOCKS ترافیک UDP مرورگر (WebRTC) را مسدود نمی‌کند',
+  'Browser-only check: not testable outside a web browser':
+      'بررسی فقط در مرورگر: بیرون از مرورگر قابل آزمایش نیست',
+  'WebRTC STUN/ICE leaks depend on browser settings and cannot be measured by a native client.':
+      'نشت STUN/ICE در WebRTC به تنظیمات مرورگر بستگی دارد و با برنامهٔ بومی اندازه‌گیری نمی‌شود.',
   'Switched to Plain look for smoother frames.': 'برای روانی بیشتر، ظاهر ساده فعال شد.',
   'Renew': 'تمدید',
   'Dismiss': 'بستن',

@@ -32,7 +32,7 @@ class CoreManager {
 
   /// Where the core is looked for. A release build only uses its own copy
   /// (NoXray.app/Contents/Resources/core, or core/ next to the executable). Debug builds
-  /// (`flutter run`) first take $NOXRAY_CORE, then their own copy, then build/core/<platform>/
+  /// (`flutter run`) first take `$NOXRAY_CORE`, then their own copy, then `build/core/<platform>/`
   /// of the project they were run from.
   static List<String> candidates() {
     final bundled = p.join(Paths.bundledCoreDir, Paths.xrayName);
