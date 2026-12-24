@@ -6,6 +6,7 @@ import 'geo_index.dart';
 import 'models.dart';
 import 'share_link.dart';
 import 'subscription.dart';
+import 'tailscale.dart';
 import 'util.dart';
 
 class ConfigBuildError extends NxError {
@@ -58,7 +59,7 @@ class TunContext {
 /// Generates Xray-core JSON configs from NoXray's model. Field names work with current cores
 /// (v26.x) and stay readable by older ones.
 class XrayConfigBuilder {
-  XrayConfigBuilder(this.store, {this.assets}) {
+  XrayConfigBuilder(this.store, {this.assets, this.tailscaleDir}) {
     for (final node in store.nodes) {
       _nodes.putIfAbsent(node.id, () => node);
     }
@@ -73,6 +74,7 @@ class XrayConfigBuilder {
   static const dnsTag = 'dns-out';
   static const dnsRemoteTag = 'dns-remote';
   static const dnsDirectTag = 'dns-direct';
+  static const dnsTailnetTag = 'dns-tailnet';
   static const socksInboundTag = 'socks-in';
   static const httpInboundTag = 'http-in';
   static const tunInboundTag = 'tun-in';
@@ -85,6 +87,9 @@ class XrayConfigBuilder {
   final AppStore store;
   final GeoAssetIndex? assets;
 
+  /// Where Tailscale servers keep their identities. Null when the config is only checked, not run.
+  final String? tailscaleDir;
+
   /// Non-fatal problems found during the last build (shown in the log).
   final List<String> warnings = [];
 
@@ -95,6 +100,9 @@ class XrayConfigBuilder {
   final List<({String tag, List<String> members, String strategy})> _balancers = [];
   TunContext? _tun;
   bool _vpn = false;
+
+  /// The outbound that leads to the user's Tailscale devices, if there is one.
+  String? _tailnetTag;
 
   /// Android: the folder for the Unix sockets that replace the local HTTP and metrics ports.
   String? _socketDir;
@@ -171,7 +179,8 @@ class XrayConfigBuilder {
       }
 
       final mode = _routing.mode;
-      final outbounds = <Json>[..._targetOutbounds(target, proxyOutboundTag)];
+      _running.clear();
+      final outbounds = <Json>[..._signedInOutbounds(target, proxyOutboundTag)];
       final retryByIP = !_forwardDNS && mode == RoutingMode.rule && _routing.domainStrategy == 'IPIfNonMatch';
       final needsFallback = retryByIP && (apiPort != null || outbounds.first['tag'] != proxyOutboundTag);
       if (needsFallback) {
@@ -203,7 +212,7 @@ class XrayConfigBuilder {
           }
           final tag = 'rule-${_shortId(ruleTarget.id)}';
           try {
-            outbounds.addAll(_targetOutbounds(ruleTarget, tag));
+            outbounds.addAll(_signedInOutbounds(ruleTarget, tag));
             targetTags[ruleTarget] = tag;
             ruleTags[rule.outbound] = tag;
           } on NxError catch (e) {
@@ -223,7 +232,7 @@ class XrayConfigBuilder {
         if (outTag == null) {
           final tag = 'port-${_shortId(mp.target.id)}';
           try {
-            outbounds.addAll(_targetOutbounds(mp.target, tag));
+            outbounds.addAll(_signedInOutbounds(mp.target, tag));
             targetTags[mp.target] = tag;
             outTag = tag;
           } on NxError catch (e) {
@@ -232,6 +241,25 @@ class XrayConfigBuilder {
           }
         }
         activeMixed.add((mp, 'mixed-${mp.port}', outTag));
+      }
+      _preconnect(outbounds);
+
+      // The user's Tailscale devices stay reachable whichever server is selected.
+      _tailnetTag = null;
+      if (mode != RoutingMode.direct && tailscaleDir != null) {
+        final running = outbounds.where((o) => o['protocol'] == 'tailscale').firstOrNull;
+        if (running != null) {
+          _tailnetTag = '${running['tag']}';
+        } else if (store.nodes.where(_isSignedIn).firstOrNull case final device?) {
+          // A chain that ends in the device is how the user wants it reached, so never go around it.
+          final chain = store.chains.where((c) => c.hops.length > 1 && store.tailscaleIn(Target.chain(c.id)) == device).firstOrNull;
+          try {
+            outbounds.addAll(_targetOutbounds(chain == null ? Target.node(device.id) : Target.chain(chain.id), 'tailnet'));
+            _tailnetTag = 'tailnet';
+          } on ConfigBuildError catch (e) {
+            _warn('${e.message} Your Tailscale devices can\'t be reached.');
+          }
+        }
       }
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
@@ -287,6 +315,7 @@ class XrayConfigBuilder {
     } finally {
       _tun = null;
       _vpn = false;
+      _tailnetTag = null;
       _socketDir = null;
     }
   }
@@ -433,7 +462,31 @@ class XrayConfigBuilder {
   /// Servers eligible for the Auto (leastPing) balancer.
   // shortcut: cap Auto balancer at 32 servers to bound observatory probe load; raise or rank by latency if subscriptions grow larger.
   List<Node> autoCandidates() =>
-      store.nodes.where((n) => !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null).take(32).toList();
+      store.nodes
+          .where((n) => n.proto != ProxyProtocol.tailscale && !SubscriptionDecoder.isNotice(n) && n.unsupportedReason == null)
+          .take(32)
+          .toList();
+
+  bool _isSignedIn(Node node) =>
+      node.proto == ProxyProtocol.tailscale && TailscaleStatus.read(tailscaleDir!, node).signedIn;
+
+  /// [_targetOutbounds] for a config that carries traffic: a Tailscale server has to be signed in
+  /// first, as the browser couldn't load the sign-in page through it.
+  List<Json> _signedInOutbounds(Target target, String tag) {
+    final device = store.tailscaleIn(target);
+    if (tailscaleDir != null && device != null) {
+      if (!_isSignedIn(device)) throw ConfigBuildError('“${device.displayName}”: sign in to Tailscale first.');
+      if (_running.contains(device.id)) {
+        throw ConfigBuildError('“${device.displayName}” can\'t run twice, by itself and in a chain or in two chains.');
+      }
+    }
+    final outbounds = _targetOutbounds(target, tag);
+    if (device != null) _running.add(device.id);
+    return outbounds;
+  }
+
+  /// The Tailscale devices in the config so far.
+  final Set<String> _running = {};
 
   List<Json> _targetOutbounds(Target target, String tag) {
     if (target.isAuto) {
@@ -453,6 +506,11 @@ class XrayConfigBuilder {
     if (chain == null) throw ConfigBuildError('The selected chain no longer exists.');
     if (chain.hops.isEmpty) throw ConfigBuildError('Chain “${chain.name}” has no servers.');
     final hops = chain.hops.map((id) => _nodes[id]).whereType<Node>().toList();
+    if (hops.take(chain.isGroup ? hops.length : hops.length - 1).any((n) => n.proto == ProxyProtocol.tailscale)) {
+      throw ConfigBuildError(chain.isGroup
+          ? '“${chain.name}”: Tailscale can\'t be part of a group.'
+          : '“${chain.name}”: Tailscale can only be the last server of a chain.');
+    }
     if (chain.isGroup) {
       // Deleted members are left out; the group works while one remains.
       if (hops.isEmpty) throw ConfigBuildError('Group “${chain.name}” has no servers left.');
@@ -562,6 +620,19 @@ class XrayConfigBuilder {
     return root;
   }
 
+  /// Keeps eight REALITY connections ready, so a request doesn't wait for the handshakes. Members of
+  /// a group are left out: each server in it would hold eight idle connections.
+  void _preconnect(List<Json> outbounds) {
+    final members = {for (final b in _balancers) ...b.members};
+    for (final outbound in outbounds) {
+      final stream = _obj(outbound['streamSettings']);
+      if ('${outbound['protocol']}'.toLowerCase() != 'vless' || members.contains(outbound['tag'])) continue;
+      if ('${stream['security']}'.toLowerCase() != 'reality') continue;
+      if (TransportSettings.normalize('${stream['network'] ?? 'tcp'}') != 'tcp') continue;
+      outbound['settings'] = <String, dynamic>{'testpre': 8, ..._obj(outbound['settings'])};
+    }
+  }
+
   List<Json> _nodeOutbounds(Node node, String tag, String? dialerProxy, bool isEntry, bool isExit) {
     final reason = node.unsupportedReason;
     if (reason != null) throw ConfigBuildError('“${node.displayName}”: $reason');
@@ -611,6 +682,23 @@ class XrayConfigBuilder {
   Json _protocolOutbound(Node node, String tag) {
     final label = '“${node.displayName}”';
     final address = node.address.trim();
+    if (node.proto == ProxyProtocol.tailscale) {
+      final controlURL = node.controlURL.trim();
+      if (controlURL.isNotEmpty && !RegExp(r'^https?://[^/]+').hasMatch(controlURL)) {
+        throw ConfigBuildError('$label: the control server should look like https://headscale.example.com.');
+      }
+      return {
+        'tag': tag,
+        'protocol': 'tailscale',
+        'settings': {
+          'stateDir': TailscaleStatus.folder(tailscaleDir ?? 'tailscale', node.id),
+          'hostname': 'noxray',
+          if (node.password.trim().isNotEmpty) 'authKey': node.password.trim(),
+          if (controlURL.isNotEmpty) 'controlUrl': controlURL,
+          if (address.isNotEmpty) 'exitNode': address,
+        },
+      };
+    }
     if (address.isEmpty) throw ConfigBuildError('$label: server address is empty.');
     if (!_validPort(node.port)) throw ConfigBuildError('$label: invalid port ${node.port}.');
 
@@ -742,7 +830,7 @@ class XrayConfigBuilder {
         }
         outbound['streamSettings'] = stream;
 
-      case ProxyProtocol.custom:
+      case ProxyProtocol.tailscale || ProxyProtocol.custom:
         throw ConfigBuildError('$label: custom configs are built separately.');
     }
     return outbound;
@@ -1065,7 +1153,8 @@ class XrayConfigBuilder {
   void _prepareTunOutbounds(Iterable<Json> outbounds, TunContext tun) {
     for (final outbound in outbounds) {
       final proto = '${outbound['protocol'] ?? ''}'.toLowerCase();
-      if (const ['blackhole', 'dns', 'loopback'].contains(proto) || outbound['tag'] == blockTag) continue;
+      // Tailscale picks the physical interface itself.
+      if (const ['blackhole', 'dns', 'loopback', 'tailscale'].contains(proto) || outbound['tag'] == blockTag) continue;
       if (outbound['proxySettings'] != null) continue;
       final stream = _obj(outbound['streamSettings']);
       final sockopt = _obj(stream['sockopt']);
@@ -1102,6 +1191,11 @@ class XrayConfigBuilder {
       final settings = outbound['settings'];
       if (settings is! Map) continue;
       add(settings['address']);
+      if (outbound['protocol'] == 'tailscale') {
+        // Its control server and relays.
+        domains.add('domain:tailscale.com');
+        add(Uri.tryParse('${settings['controlUrl'] ?? ''}')?.host);
+      }
       final peers = settings['peers'];
       if (peers is List) {
         for (final peer in peers) {
@@ -1188,6 +1282,36 @@ class XrayConfigBuilder {
     return [server];
   }
 
+  /// Domains to look up directly (true) or through the proxy (false), in routing order: the first
+  /// match wins in Xray's DNS too, so a name resolves the same way its traffic goes.
+  List<(bool, List<String>)> _dnsGroups(RoutingMode mode) {
+    final groups = <(bool, List<String>)>[];
+    if (mode == RoutingMode.direct) return groups;
+    void add(bool direct, Iterable<String> domains) {
+      if (domains.isEmpty) return;
+      if (groups.isEmpty || groups.last.$1 != direct) groups.add((direct, []));
+      groups.last.$2.addAll(domains);
+    }
+
+    if (mode == RoutingMode.rule) {
+      for (final rule in _routing.rules) {
+        if (!rule.enabled || rule.outbound.kind == RuleOutboundKind.block) continue;
+        final direct = rule.outbound.kind == RuleOutboundKind.direct;
+        // A captured DNS query cannot identify the app, protocol or port of the later connection.
+        if (direct && (_tun != null || _vpn) &&
+            (rule.ports.isNotEmpty || rule.network.isNotEmpty || rule.protocols.isNotEmpty || rule.processes.isNotEmpty)) {
+          continue;
+        }
+        add(direct, rule.domains.map(normalizeDomainMatcher).whereType<String>());
+      }
+    }
+    if (_routing.bypassLAN) add(true, _lanDomains);
+    if (mode == RoutingMode.rule && _routing.bypassIran) add(true, _iranDomainMatchers());
+    // Everything unmatched already goes to the remote server.
+    if (groups.isNotEmpty && !groups.last.$1) groups.removeLast();
+    return groups;
+  }
+
   Json _dnsObject(RoutingMode mode) {
     final capture = _tun != null || _vpn;
     final servers = <Object>[];
@@ -1202,7 +1326,7 @@ class XrayConfigBuilder {
           if (domains != null) ...{
             'domains': domains,
             'skipFallback': true,
-            if (capture && address == addresses.last) 'finalQuery': true,
+            if ((capture || tag != dnsRemoteTag) && address == addresses.last) 'finalQuery': true,
           },
         });
       }
@@ -1216,27 +1340,10 @@ class XrayConfigBuilder {
       // Captured queries use the first matching resolver, never a parallel lookup.
       if (_fakeDNS && _tun != null) add(direct, dnsDirectTag);
     }
-    if (mode == RoutingMode.rule && (capture || _routing.bypassIran)) {
-      // Preserve first-match order, including proxy exceptions to direct domains.
-      for (final rule in _routing.rules) {
-        if (!rule.enabled || rule.outbound.kind == RuleOutboundKind.block) continue;
-        final domains = rule.domains.map(normalizeDomainMatcher).whereType<String>().toList();
-        if (domains.isEmpty) continue;
-        if (rule.outbound.kind == RuleOutboundKind.direct) {
-          // A DNS query doesn't identify the app, protocol or port of the later connection.
-          if (capture && rule.ports.isEmpty && rule.network.isEmpty && rule.protocols.isEmpty && rule.processes.isEmpty) {
-            add(direct, dnsDirectTag, domains);
-          }
-        } else {
-          add(remote, dnsRemoteTag, domains);
-        }
-      }
+    if (_tailnetTag != null) add([_magicDNS], dnsTailnetTag, _tailnetDomains);
+    for (final (bypass, domains) in _dnsGroups(mode)) {
+      add(bypass ? direct : remote, bypass ? dnsDirectTag : dnsRemoteTag, domains);
     }
-    final bypass = [
-      if (capture && mode != RoutingMode.direct && _routing.bypassLAN) ..._lanDomains,
-      if (mode == RoutingMode.rule && _routing.bypassIran) ..._iranDomainMatchers(),
-    ];
-    if (bypass.isNotEmpty) add(direct, dnsDirectTag, bypass);
 
     final hosts = _parseHosts(_settings.dns.hosts);
     if (_tun != null) hosts.putIfAbsent('localhost', () => ['127.0.0.1', '::1']);
@@ -1263,12 +1370,18 @@ class XrayConfigBuilder {
 
   // MARK: Routing
 
-  static const _lanDomains = ['full:localhost', 'domain:local', 'domain:lan'];
-
   static const privateCIDRs = [
     '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', //
     '224.0.0.0/4', '255.255.255.255/32', '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
   ];
+
+  /// Tailscale's own resolver and addresses, which the Tailscale outbound answers and carries.
+  // shortcut: a Headscale server's own device domain isn't covered, add a field for it when asked for.
+  static const _magicDNS = '100.100.100.100';
+  static const _tailnetDomains = ['domain:ts.net'];
+  static const _tailnetCIDRs = ['100.64.0.0/10', 'fd7a:115c:a1e0::/48'];
+
+  static const _lanDomains = ['full:localhost', 'domain:local', 'domain:lan'];
 
   List<String> _iranDomainMatchers() {
     final domains = ['domain:ir'];
@@ -1334,12 +1447,23 @@ class XrayConfigBuilder {
         'inboundTag': [dnsRemoteTag],
         'outboundTag': proxyOutboundTag,
       });
+      if (_tailnetTag case final tailnet?) {
+        add({
+          'inboundTag': [dnsTailnetTag],
+          'outboundTag': tailnet,
+        });
+      }
       if (mode == RoutingMode.rule) {
         for (final rule in _routing.rules.where((r) => r.enabled)) {
           for (final xrayRule in _userRules(rule, ruleTags, proxyOutboundTag: proxyOutboundTag)) {
             add(xrayRule);
           }
         }
+      }
+      if (_tailnetTag case final tailnet?) {
+        // Before Bypass local network, which would send 100.64.0.0/10 direct.
+        add({'ip': _tailnetCIDRs, 'outboundTag': tailnet});
+        add({'domain': _tailnetDomains, 'outboundTag': tailnet});
       }
       if (_routing.blockAds) {
         final index = assets;

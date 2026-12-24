@@ -20,7 +20,7 @@ compiled from source and shipped inside the app. It never downloads another core
 | iOS | The whole interface | Xray inside a Network Extension (needs a paid Apple developer account) |
 
 Everything else is shared: servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
-Hysteria2, WireGuard, raw Xray JSON), subscriptions with usage and expiry, proxy chains, routing
+Hysteria2, WireGuard, raw Xray JSON), Tailscale, subscriptions with usage and expiry, proxy chains, routing
 rules, real-delay tests, the generated Xray config, logs.
 
 ## Build on macOS
@@ -132,8 +132,8 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 On macOS it builds arm64 and x86_64 and joins them into one universal binary. Next to the core it
 puts `geoip.dat` and `geosite.dat` (Loyalsoldier, checked against their published SHA-256), the
 MPL-2.0 `LICENSE` and a `SOURCE.txt` naming the source and commit, which is what the license asks
-for when the binary is shipped. The build scripts copy all of it into the app:
-`NoXray.app/Contents/Resources/core/` on macOS, `core/` next to the executable on Windows and
+for when the binary is shipped. `SOURCE.txt` also holds Tailscale's BSD license.
+The build scripts copy all of it into the app: `NoXray.app/Contents/Resources/core/` on macOS, `core/` next to the executable on Windows and
 Linux. Settings › Xray core shows the version line, with the commit, of the core the app found.
 
 - **Move to a newer core:** put the new full commit hash in `tool/xray_core.env`, then rebuild
@@ -148,10 +148,9 @@ Linux. Settings › Xray core shows the version line, with the commit, of the co
   your checkout as it is (the version line then shows its commit, with `-dirty` for uncommitted
   changes). Debug builds of the app (`flutter run`) also take `NOXRAY_CORE=/path/to/xray`; release
   builds only ever run the core inside them.
-- **Go version:** the core asks for Go 1.27 (its `go.mod`); an older Go 1.21+ downloads that
-  version by itself. `GOTOOLCHAIN=go1.27.3` matches the servers' Go exactly. If Go can't download
-  modules from where you are, set `GOPROXY` (for example `https://goproxy.io,direct`) or build
-  through a proxy.
+- **Go version:** Tailscale asks for Go 1.27.4; an older Go 1.21+ downloads that version by itself.
+  If Go can't download modules from where you are, set `GOPROXY` (for example
+  `https://goproxy.io,direct`) or build through a proxy.
 - Go 1.25 and later make binaries that need macOS 12 or newer, so NoXray's core does too.
 
 NoXray writes standard Xray configs. Three things changed with this core: links that ask for
@@ -161,6 +160,30 @@ port hopping is written as a `udphop` mask, and outbounds use the flat form, wit
 and `servers` lists in v26.11.9-dev.2 (upstream XTLS/Xray-core#7505). Custom servers from
 subscriptions often still use them, so NoXray moves the first entry up into `settings` when it
 builds the config.
+
+### Tailscale
+
+The fork has no Tailscale support. NoXray's own outbound for it is in `core/`, and the build scripts
+lay those files over the fork's source with Go's `-overlay` and `-modfile`, so the checkout itself
+stays as it is. It adds about 14 MB to each core binary.
+
+- `core/proxy/tailscale/tailscale.go` runs a Tailscale device inside the core (Tailscale's `tsnet`)
+  and starts it with the first connection. A `status.json` in the device's folder tells the app
+  whether it has to open a sign-in page. Without an exit node the outbound refuses internet
+  addresses, because `tsnet` would otherwise send them out directly.
+- `TAILSCALE_VERSION` in `tool/xray_core.env` pins the library. Change it and rebuild to update.
+- The core is built with `ts_omit_logtail`, which removes Tailscale's log upload.
+- A Tailscale server can be the last server of a chain, through `dialerProxy` like the others.
+  `chain.go` then sends its sign-in, name lookups and relay traffic through the servers before it, and
+  turns off Tailscale's UDP and pings, which would leave from the user's own network. A chained
+  device therefore always uses a relay, and can't use Mullvad exit nodes, which have none.
+- It can't be part of a group or Auto, and has no delay test: one device can't run in two cores at
+  once.
+- With Headscale, devices are found by name only if their names end in `ts.net`. Their addresses
+  always work.
+
+`tailscale_test.go` runs the outbound against Tailscale's own test control server. Run it in a copy
+of the fork that has the files from `core/` and the Tailscale module in its `go.mod`.
 
 ## Display font
 

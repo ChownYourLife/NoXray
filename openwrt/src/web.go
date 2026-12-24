@@ -186,6 +186,11 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 				writeError(w, http.StatusBadRequest, err)
 				return
 			}
+		} else if node.Proto == "tailscale" {
+			if _, err := tailscaleOutbound(node, tagProxy, ""); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
 		} else if _, err := buildProtocolOutbound(node, tagProxy); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -227,6 +232,15 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"node": node, "state": st})
+	})
+
+	mux.HandleFunc("POST /api/nodes/{id}/sign-in", func(w http.ResponseWriter, r *http.Request) {
+		s, err := engine.SignIn(r.PathValue("id"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
 	})
 
 	mux.HandleFunc("POST /api/nodes/{id}/duplicate", func(w http.ResponseWriter, r *http.Request) {
@@ -299,6 +313,7 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 				return
 			}
 		}
+		engine.pruneTailscale(false)
 		writeJSON(w, http.StatusOK, st)
 	})
 

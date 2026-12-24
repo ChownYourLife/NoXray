@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"github.com/xtls/xray-core/features/dns"
 	"github.com/xtls/xray-core/features/stats"
 	_ "github.com/xtls/xray-core/main/distro/all"
+	"github.com/xtls/xray-core/proxy/tailscale"
 )
 
 type TrafficPoint struct {
@@ -59,6 +61,8 @@ type StatusSnapshot struct {
 	LastError          string         `json:"lastError,omitempty"`
 	CoreVersion        string         `json:"coreVersion"`
 	Geo                GeoStatus      `json:"geo"`
+
+	Tailscale map[string]tailscale.Status `json:"tailscale,omitempty"` // by server
 }
 
 type Engine struct {
@@ -68,6 +72,8 @@ type Engine struct {
 	assetsDir  string
 	tproxyPort int
 	noTProxy   bool
+
+	tailscaleDir string // one folder per Tailscale server, with the device's private keys
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -98,6 +104,7 @@ type Engine struct {
 	dirUpRate        int64
 	dirDownRate      int64
 	history          []TrafficPoint
+	signingIn        map[string]bool // Tailscale servers, by ID
 }
 
 func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *Engine {
@@ -123,7 +130,11 @@ func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *E
 		stopCh:     make(chan struct{}),
 		probeSlots: make(chan struct{}, 2),
 		history:    make([]TrafficPoint, 0, 60),
+
+		tailscaleDir: filepath.Join(filepath.Dir(store.path), "tailscale"),
+		signingIn:    map[string]bool{},
 	}
+	e.pruneTailscale(true)
 	if !noTProxy {
 		e.applyFirewall = ApplyFirewall
 	}
@@ -349,6 +360,7 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 		EnableIPv6:   enableIPv6,
 		Geo:          e.geo,
 		SkipTProxyIn: e.noTProxy,
+		TailscaleDir: e.tailscaleDir,
 	})
 	if err != nil {
 		e.setLastError(err.Error())
@@ -400,6 +412,7 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 			EnableIPv6: enableIPv6, KillSwitch: st.Settings.KillSwitch.Enabled,
 			PrivateDirect: privateDirect(st),
 			LANDevice:     os.Getenv("NOXRAY_LAN_DEVICE"),
+			Tailnet:       st.Routing.Mode != "direct" && bytes.Contains(cfgBytes, []byte(`"protocol":"tailscale"`)),
 		})
 	}
 	if err != nil {
@@ -535,6 +548,7 @@ func (e *Engine) Status() StatusSnapshot {
 	alerts := ComputeAccountAlerts(e.store.state.Subscriptions, time.Now())
 	e.store.mu.RUnlock()
 	geo := e.geo.Status()
+	devices := e.tailscaleStatuses()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -560,6 +574,7 @@ func (e *Engine) Status() StatusSnapshot {
 		LastError:          e.lastError,
 		CoreVersion:        core.Version(),
 		Geo:                geo,
+		Tailscale:          devices,
 	}
 	if os.Getenv("NOXRAY_FLOW_OFFLOAD") == "1" {
 		snap.Warnings = append(snap.Warnings, "OpenWrt flow offloading can bypass traffic interception. Disable software and hardware flow offloading and restart NoXray.")
@@ -739,10 +754,16 @@ func runProbe(input io.Reader) int {
 	return ms
 }
 
+// One device can't run in a test process while the connected core may be running it.
+var errNoDelayTest = errors.New("Tailscale servers don't have a delay test")
+
 func (e *Engine) TestSingle(ctx context.Context, nodeID string) (int, error) {
 	node, ok := e.store.FindNode(nodeID)
 	if !ok {
 		return -1, errors.New("server not found")
+	}
+	if node.Proto == "tailscale" {
+		return -1, errNoDelayTest
 	}
 	ms := e.TestNode(ctx, node)
 	_, err := e.store.Update(func(s *State) error {
@@ -798,6 +819,14 @@ func (e *Engine) TestChains(ctx context.Context, id string) (map[string]int, err
 		}
 		return results, nil
 	}
+	b := newConfigBuilder(st, nil)
+	targets = slices.DeleteFunc(targets, func(c ProxyChain) bool {
+		_, ok := b.tailscaleIn(Target{Kind: "chain", ID: c.ID})
+		return ok
+	})
+	if len(targets) == 0 {
+		return nil, errNoDelayTest
+	}
 	if id != "" {
 		if _, err := BuildChainTestConfig(st, id); err != nil {
 			return nil, err
@@ -835,7 +864,7 @@ func (e *Engine) TestAll(ctx context.Context) ([]Node, error) {
 	st := e.store.Snapshot()
 	var targets []Node
 	for _, n := range st.Nodes {
-		if !IsNoticeNode(n.Name) {
+		if !IsNoticeNode(n.Name) && n.Proto != "tailscale" {
 			targets = append(targets, n)
 		}
 	}

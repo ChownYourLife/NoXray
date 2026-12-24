@@ -282,20 +282,21 @@ func TestSubscriptionProxySwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{store: store, connected: true, instance: inst}
-	fetch := func(viaProxy bool) error {
+	// Linux lets only root set the bypass mark, so a refused mark also means the request went direct.
+	direct := func(viaProxy bool) (bool, error) {
 		_, _, err := e.fetchURL(context.Background(), site.URL, nil, viaProxy)
-		return err
+		return err == nil || errors.Is(err, os.ErrPermission), err
 	}
-	if err := fetch(false); err != nil {
+	if ok, err := direct(false); !ok {
 		t.Fatalf("direct update: %v", err)
 	}
-	if fetch(true) == nil {
+	if ok, _ := direct(true); ok {
 		t.Fatal("proxied update went direct")
 	}
 	if _, err := store.Update(func(s *State) error { s.Settings.KillSwitch.Enabled = true; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if fetch(false) == nil {
+	if ok, _ := direct(false); ok {
 		t.Fatal("direct update bypassed the kill switch")
 	}
 }

@@ -32,7 +32,7 @@ func dialPing(ctx context.Context, endpoint netip.AddrPort) (net.Conn, error) {
 
 func directPing(ctx context.Context, node Node, settings DNSSettings, dial pingDial) pingResult {
 	switch strings.ToLower(node.Proto) {
-	case "wireguard", "hysteria", "hysteria2", "tuic":
+	case "wireguard", "tailscale", "hysteria", "hysteria2", "tuic":
 		return pingResult{Failure: "unsupported"}
 	}
 	switch strings.ToLower(node.Transport.Network) {

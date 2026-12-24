@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package xray.proxy.tailscale;
+option go_package = "github.com/xtls/xray-core/proxy/tailscale";
+
+message Config {
+  // Where the device's Tailscale identity is kept. One running outbound per folder.
+  string state_dir = 1;
+  // Optional: signs in without a browser.
+  string auth_key = 2;
+  string hostname = 3;
+  // Optional: a Headscale server instead of Tailscale's own.
+  string control_url = 4;
+  // A device's name or Tailscale IP. Empty: the first one that is online.
+  string exit_node = 5;
+}

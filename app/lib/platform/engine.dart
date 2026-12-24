@@ -210,69 +210,75 @@ class LatencyTester {
       final testable = [for (var i = 0; i < batch.length; i++) if (!built.failures.containsKey(i)) i];
       if (testable.isEmpty) return;
 
-      if (Platform.isAndroid) {
-        final id = newId();
-        try {
-          final error = await MobileVpn.startTest(id: id, config: jsonEncode(built.config), assets: Paths.assetsDir);
-          if (error != null) {
-            log('Latency test: Xray didn\'t start. $error');
-            for (final i in testable) {
-              results[batch[i].id] = LatencyResult.failure('Test core failed to start');
-            }
-            return;
-          }
-          final measured = await Future.wait(testable.map((i) => burst(url, ports[i], wait, rounds)));
-          for (var k = 0; k < testable.length; k++) {
-            results[batch[testable[k]].id] = measured[k];
-          }
-        } finally {
-          await MobileVpn.stopTest(id);
-        }
-        return;
-      }
-
-      final configPath = p.join(Paths.runDir, 'test-${newId()}.json');
-      await Paths.writePrivate(configPath, jsonEncode(built.config));
-      Process? process;
       try {
-        process = launchThroughHelper
-            ? await Process.start('/usr/bin/sudo',
-                ['-n', Paths.helperInstallPath, 'launch-core', xrayPath, configPath, Paths.assetsDir])
-            : await Process.start(CoreManager.runnable(xrayPath), ['run', '-c', configPath],
-                environment: {'XRAY_LOCATION_ASSET': Paths.assetsDir});
-        final output = StringBuffer();
-        process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
-        process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
-        var exited = false;
-        unawaited(process.exitCode.then((_) => exited = true));
-        final ready = await Net.waitForPort(ports[testable.first], const Duration(seconds: 5));
-        if (!ready || exited) {
-          log('Latency test: Xray didn\'t start. ${output.toString().trim()}');
-          for (final i in testable) {
-            results[batch[i].id] = LatencyResult.failure('Test core failed to start');
-          }
-          return;
-        }
-        final measured = await Future.wait(testable.map((i) => burst(url, ports[i], wait, rounds)));
+        final measured = await withTestCore(
+          config: built.config,
+          port: ports[testable.first],
+          xrayPath: xrayPath,
+          launchThroughHelper: launchThroughHelper,
+          body: () => Future.wait(testable.map((i) => burst(url, ports[i], wait, rounds))),
+        );
         for (var k = 0; k < testable.length; k++) {
           results[batch[testable[k]].id] = measured[k];
         }
-      } on ProcessException {
+      } on NxError catch (e) {
+        log('Latency test: ${e.message}');
         for (final i in testable) {
-          results[batch[i].id] = LatencyResult.failure('Couldn\'t start Xray');
-        }
-      } finally {
-        if (process != null) await _stop(process, configPath);
-        try {
-          File(configPath).deleteSync();
-        } on FileSystemException {
-          // ignore
+          results[batch[i].id] = LatencyResult.failure('Test core failed to start');
         }
       }
     }
 
     await Future.wait([for (var start = 0; start < targets.length; start += batchSize) runBatch(start)]);
     return results;
+  }
+
+  /// Runs [config] in a core of its own, beside the main one, while [body] uses it through [port].
+  static Future<T> withTestCore<T>({
+    required Json config,
+    required int port,
+    required String xrayPath,
+    required bool launchThroughHelper,
+    required Future<T> Function() body,
+  }) async {
+    if (Platform.isAndroid) {
+      final id = newId();
+      try {
+        final error = await MobileVpn.startTest(id: id, config: jsonEncode(config), assets: Paths.assetsDir);
+        if (error != null) throw NxError('Xray didn\'t start. $error');
+        return await body();
+      } finally {
+        await MobileVpn.stopTest(id);
+      }
+    }
+
+    final configPath = p.join(Paths.runDir, 'test-${newId()}.json');
+    await Paths.writePrivate(configPath, jsonEncode(config));
+    Process? process;
+    try {
+      process = launchThroughHelper
+          ? await Process.start('/usr/bin/sudo',
+              ['-n', Paths.helperInstallPath, 'launch-core', xrayPath, configPath, Paths.assetsDir])
+          : await Process.start(CoreManager.runnable(xrayPath), ['run', '-c', configPath],
+              environment: {'XRAY_LOCATION_ASSET': Paths.assetsDir});
+      final output = StringBuffer();
+      process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
+      process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen(output.write, onError: (_) {});
+      var exited = false;
+      unawaited(process.exitCode.then((_) => exited = true));
+      final ready = await Net.waitForPort(port, const Duration(seconds: 5));
+      if (!ready || exited) throw NxError('Xray didn\'t start. ${output.toString().trim()}');
+      return await body();
+    } on ProcessException catch (e) {
+      throw NxError('Xray didn\'t start. ${e.message}');
+    } finally {
+      if (process != null) await _stop(process, configPath);
+      try {
+        File(configPath).deleteSync();
+      } on FileSystemException {
+        // ignore
+      }
+    }
   }
 
   /// The test core runs as the current user even when started through sudo, so it's also

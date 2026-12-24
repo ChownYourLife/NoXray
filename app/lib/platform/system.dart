@@ -36,6 +36,9 @@ class Paths {
   /// Generated configs contain credentials, so this folder is private (0700).
   static String get runDir => _ensure(p.join(base, 'run'), private: true);
 
+  /// One folder per Tailscale server, with the device's private keys.
+  static String get tailscaleDir => _ensure(p.join(base, 'tailscale'), private: true);
+
   /// Android: Xray's local HTTP proxy and metrics (see XrayConfigBuilder.buildMain's socketDir).
   static String get httpSocket => p.join(runDir, 'http.sock');
   static String get metricsSocket => p.join(runDir, 'metrics.sock');

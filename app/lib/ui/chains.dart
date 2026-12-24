@@ -129,14 +129,19 @@ class _ChainEditorState extends State<_ChainEditor> {
 
   Future<void> _addHop() async {
     final state = AppScope.read(context);
-    final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: state.store.nodes));
-    if (id != null) setState(() => chain.hops.add(id));
+    final nodes = state.store.nodes.where((n) => n.proto != ProxyProtocol.tailscale || !chain.isGroup && !_endsInTailscale);
+    final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: nodes.toList()));
+    if (id != null) setState(() => chain.hops.insert(chain.hops.length - (_endsInTailscale ? 1 : 0), id));
   }
+
+  bool get _endsInTailscale =>
+      AppScope.read(context).store.node(chain.hops.lastOrNull ?? '')?.proto == ProxyProtocol.tailscale;
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.read(context);
     final isNew = state.store.chain(chain.id) == null;
+    final lastMovable = chain.hops.length - (_endsInTailscale ? 2 : 1);
     return NxGlassDialog(
       maxWidth: 560,
       title: Text(
@@ -202,12 +207,12 @@ class _ChainEditorState extends State<_ChainEditor> {
                     ),
                     IconButton(
                       tooltip: tr('Move up'),
-                      onPressed: index == 0 ? null : () => setState(() => chain.hops.insert(index - 1, chain.hops.removeAt(index))),
+                      onPressed: index == 0 || index > lastMovable ? null : () => setState(() => chain.hops.insert(index - 1, chain.hops.removeAt(index))),
                       icon: const Icon(Icons.arrow_upward_rounded, size: 16),
                     ),
                     IconButton(
                       tooltip: tr('Move down'),
-                      onPressed: index == chain.hops.length - 1
+                      onPressed: index >= lastMovable
                           ? null
                           : () => setState(() => chain.hops.insert(index + 1, chain.hops.removeAt(index))),
                       icon: const Icon(Icons.arrow_downward_rounded, size: 16),
@@ -221,6 +226,11 @@ class _ChainEditorState extends State<_ChainEditor> {
                 ),
             ]),
           ),
+          if (_endsInTailscale)
+            Text(
+              tr('Tailscale stays last. Its own connection goes through the servers before it, also while another server is selected.'),
+              style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText),
+            ),
           TextButton.icon(onPressed: _addHop, icon: const Icon(Icons.add_rounded, size: 16), label: Text(tr('Add server'))),
         ]),
       ),

@@ -11,6 +11,7 @@ import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/custom_config.dart';
 import 'package:noxray/core/geo_index.dart';
 import 'package:noxray/core/models.dart';
+import 'package:noxray/core/tailscale.dart';
 import 'package:noxray/core/share_link.dart';
 import 'package:noxray/core/util.dart';
 import 'package:noxray/platform/core_manager.dart';
@@ -445,6 +446,42 @@ void main() {
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 
+  test('only REALITY over TCP keeps connections ready, outside groups and delay tests', () {
+    Node vless(String query) => ProxyLink.parse('vless://$uuid@v.example:443?sni=s.example&pbk=K&$query');
+    final reality = vless('security=reality&type=tcp');
+    final group = ProxyChain()
+      ..hops = [reality.id, vless('security=reality&type=tcp').id]
+      ..strategy = 'leastPing';
+    final panel = CustomConfig.nodesFromJson({
+      'outbounds': [
+        {
+          'tag': 'proxy',
+          'protocol': 'vless',
+          'settings': legacy.first['settings'],
+          'streamSettings': {'network': 'raw', 'security': 'reality', 'realitySettings': <String, dynamic>{}},
+        }
+      ]
+    }).single;
+    final others = [vless('security=reality&type=xhttp'), vless('security=tls&type=tcp')];
+    final store = AppStore()
+      ..nodes = [reality, panel, ...others]
+      ..chains = [group];
+    store.nodes.add(vless('security=reality&type=tcp')..id = group.hops.last);
+    final builder = XrayConfigBuilder(store);
+    List<Object?> ready(Json config) => [
+          for (final o in config['outbounds'] as List)
+            if ('${o['protocol']}' == 'vless') (o['settings'] as Map)['testpre']
+        ];
+    for (final node in [reality, panel]) {
+      expect(ready(builder.buildMain(Target.node(node.id))), [8]);
+    }
+    for (final node in others) {
+      expect(ready(builder.buildMain(Target.node(node.id))), [null]);
+    }
+    expect(ready(builder.buildMain(Target.chain(group.id))), [null, null]);
+    expect(ready(builder.buildLatencyTest([(Target.node(reality.id), 42000)]).config), [null]);
+  });
+
   test('in TUN mode the direct inbound skips the proxy and needs its password', () async {
     final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     target.listen((request) => (request.response..write('direct')).close());
@@ -487,6 +524,160 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('Tailscale: an imported id stays in its folder, and only web links are opened', () {
+    expect(TailscaleStatus.folder('/base', '../../Documents'), '/base/device-______Documents');
+    expect(TailscaleStatus.folder('/base', ''), '/base/device-');
+    final base = Directory.systemTemp.createTempSync('noxray-tailscale');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final node = Node();
+    for (final (link, opened) in [('https://login.tailscale.com/a/1', 'https://login.tailscale.com/a/1'), ('file:///etc/passwd', '')]) {
+      TailscaleStatus.file(base.path, node)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"state":"sign-in","url":"$link"}');
+      expect(TailscaleStatus.read(base.path, node).url, opened);
+    }
+  });
+
+  test('Tailscale: devices are reachable with any server once signed in, in configs the core takes', () async {
+    final base = Directory.systemTemp.createTempSync('noxray-tailscale');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final vless = Node()
+      ..id = 'aaaa1111'
+      ..address = 'example.com'
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    final tailscale = Node()
+      ..id = 'bbbb2222'
+      ..proto = ProxyProtocol.tailscale
+      ..address = 'home'
+      ..controlURL = 'https://headscale.example.org';
+    final store = AppStore()
+      ..nodes = [vless, tailscale]
+      ..chains = [ProxyChain()..id = 'chain'..hops = ['aaaa1111', 'bbbb2222']];
+    const tunContext = TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['8.8.8.8']);
+    Json build(Target target, {TunContext? tun}) =>
+        XrayConfigBuilder(store, tailscaleDir: base.path).buildMain(target, tun: tun);
+    List<Map> rulesOf(Json config) => (at(config, ['routing', 'rules']) as List).cast<Map>();
+
+    // Not signed in: it can't carry anything yet, and the other servers work without it.
+    expect(() => build(const Target.node('bbbb2222')), throwsA(isA<ConfigBuildError>()));
+    expect((build(const Target.node('aaaa1111'))['outbounds'] as List).map((o) => o['protocol']), isNot(contains('tailscale')));
+
+    TailscaleStatus.file(base.path, tailscale)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('{"state":"signed-in"}');
+    expect(XrayConfigBuilder(store).autoCandidates(), [vless]);
+
+    // At the end of a chain it connects only through the servers before it, also while another server is
+    // selected: around them, the network would see the Tailscale server the chain hides.
+    List<Map> devices(Json config) =>
+        (config['outbounds'] as List).cast<Map>().where((o) => o['protocol'] == 'tailscale').toList();
+    final chained = build(const Target.chain('chain'), tun: tunContext);
+    expect(devices(chained).single['tag'], 'proxy');
+    expect(devices(chained).single['streamSettings'], {'sockopt': {'dialerProxy': 'proxy-hop1'}});
+    final besideChain = build(const Target.node('aaaa1111'), tun: tunContext);
+    expect(devices(besideChain).single['streamSettings'], {'sockopt': {'dialerProxy': 'tailnet-hop1'}});
+    expect((besideChain['outbounds'] as List).map((o) => o['tag']), containsAll(['proxy', 'tailnet-hop1', 'tailnet']));
+    // One device can't run twice: a rule for it alone is skipped.
+    store.routing.rules.add(RoutingRule()..domains = ['example.net']..outbound = const RuleOutbound.node('bbbb2222'));
+    expect(devices(build(const Target.chain('chain'))), hasLength(1));
+    store.routing.rules.removeLast();
+    store.chains.single.hops = ['bbbb2222', 'aaaa1111'];
+    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
+    store.chains.single
+      ..hops = ['aaaa1111', 'bbbb2222']
+      ..strategy = ProxyChain.strategies.first;
+    expect(() => build(const Target.chain('chain')), throwsA(isA<ConfigBuildError>()));
+    store.chains.clear();
+
+    final beside = build(const Target.node('aaaa1111'), tun: tunContext);
+    expect((beside['outbounds'] as List).where((o) => o['protocol'] == 'tailscale').single, {
+      'tag': 'tailnet',
+      'protocol': 'tailscale',
+      'settings': {
+        'stateDir': '${base.path}/device-bbbb2222',
+        'hostname': 'noxray',
+        'controlUrl': 'https://headscale.example.org',
+        'exitNode': 'home',
+      },
+    });
+    final rules = rulesOf(beside);
+    int ruleFor(String ip) => rules.indexWhere((r) => (r['ip'] as List?)?.contains(ip) ?? false);
+    expect(rules[ruleFor('100.64.0.0/10')]['outboundTag'], 'tailnet');
+    expect(ruleFor('100.64.0.0/10'), lessThan(ruleFor('192.168.0.0/16')));
+    final servers = (at(beside, ['dns', 'servers']) as List).whereType<Map>();
+    expect(servers.singleWhere((s) => s['address'] == '100.100.100.100')['domains'], ['domain:ts.net']);
+    expect(servers.firstWhere((s) => s['address'] == '8.8.8.8')['domains'],
+        containsAll(['domain:tailscale.com', 'full:headscale.example.org']),
+        reason: 'Tailscale must not look up its servers through itself');
+
+    // As the selected server it runs once, for the internet and the devices.
+    final selected = build(const Target.node('bbbb2222'), tun: tunContext);
+    expect((selected['outbounds'] as List).where((o) => o['protocol'] == 'tailscale').single['tag'], 'proxy');
+    expect(rulesOf(selected).firstWhere((r) => (r['ip'] as List?)?.contains('100.64.0.0/10') ?? false)['outboundTag'], 'proxy');
+
+    if (!core.existsSync()) return;
+    for (final config in [beside, selected, chained, besideChain, build(const Target.node('aaaa1111'))]) {
+      final file = File('${base.path}/config.json')..writeAsStringSync(jsonEncode(config));
+      final run = await Process.run(core.path, ['run', '-test', '-c', file.path],
+          environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+      expect(run.exitCode, 0, reason: '${run.stdout}${run.stderr}');
+    }
+  });
+
+  test('split DNS looks up everything routed direct with the direct resolver only, in rule order', () {
+    final node = Node()
+      ..id = 'aaaa1111'
+      ..proto = ProxyProtocol.vless
+      ..address = 'example.com'
+      ..port = 443
+      ..uuid = '00000000-0000-0000-0000-000000000001';
+    RoutingRule rule(String domain, RuleOutbound outbound) => RoutingRule()
+      ..domains = [domain]
+      ..outbound = outbound;
+    final store = AppStore()
+      ..nodes = [node]
+      ..routing.mode = RoutingMode.rule
+      ..routing.bypassIran = false
+      ..routing.bypassLAN = false
+      ..routing.rules = [
+        rule('a.shop.com', RuleOutbound.direct),
+        rule('ads.com', RuleOutbound.block),
+        rule('shop.com', RuleOutbound.proxy),
+        rule('bank.com', RuleOutbound.direct),
+        rule('late.com', RuleOutbound.proxy),
+      ]
+      ..settings.dns.directServer = 'https://dns.example.ir/dns-query';
+    List<Map> split({TunContext? tun}) =>
+        (at(XrayConfigBuilder(store).buildMain(Target.node(node.id), tun: tun), ['dns', 'servers']) as List)
+            .whereType<Map>()
+            .where((s) => s['domains'] != null)
+            .toList();
+    Map direct(List<String> domains) => {
+          'address': 'https://dns.example.ir/dns-query',
+          'domains': domains,
+          'skipFallback': true,
+          'finalQuery': true,
+          'tag': XrayConfigBuilder.dnsDirectTag,
+        };
+
+    final servers = split();
+    expect(servers, hasLength(3), reason: 'a trailing proxied group needs no entry of its own');
+    expect(servers[0], direct(['domain:a.shop.com']));
+    expect(servers[1]['domains'], ['domain:shop.com']);
+    expect(servers[1]['tag'], XrayConfigBuilder.dnsRemoteTag);
+    expect(servers[2], direct(['domain:bank.com']));
+
+    // In TUN mode the direct resolver's own name must come from the bootstrap DNS, or it waits on itself.
+    final tun = split(tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['8.8.8.8']));
+    expect(tun.first['address'], '8.8.8.8');
+    expect(tun.first['domains'], ['full:example.com', 'full:dns.example.ir']);
+
+    store.routing.mode = RoutingMode.global;
+    expect(split(), isEmpty);
+    store.routing.bypassLAN = true;
+    expect(split().single, direct(['full:localhost', 'domain:local', 'domain:lan']));
+  });
 
   test('TUN bootstrap never falls back through the proxy or the system resolver', () {
     final node = ProxyLink.parse('trojan://p@edge.test:443#test');

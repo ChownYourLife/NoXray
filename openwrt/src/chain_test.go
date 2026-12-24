@@ -141,3 +141,34 @@ func TestChainProbeCancellation(t *testing.T) {
 		t.Fatalf("missing chain gave %d", w.Code)
 	}
 }
+
+func TestRealityPreconnect(t *testing.T) {
+	reality := `{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"v.example","port":443,"users":[{"id":"u"}]}]},"streamSettings":{"network":"raw","security":"reality"}}`
+	node := func(id, network, security string) Node {
+		return Node{ID: id, Proto: "vless", Address: "v.example", Port: 443, UUID: "11111111-2222-3333-4444-555555555555",
+			Transport: TransportSettings{Network: network}, TLS: TLSSettings{Security: security, RealityPublicKey: "K"}}
+	}
+	st := dnsTestState()
+	st.Nodes = []Node{node("tcp", "tcp", "reality"), node("tcp2", "tcp", "reality"), node("xhttp", "xhttp", "reality"),
+		node("tls", "tcp", "tls"), {ID: "panel", Proto: "custom", CustomJSON: reality}}
+	st.Chains = []ProxyChain{{ID: "group", Hops: []string{"tcp", "tcp2"}, Strategy: "leastPing"}}
+	count := func(raw []byte, err error) int {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Count(raw, []byte(`"testpre":8`))
+	}
+	for target, want := range map[Target]int{
+		{Kind: "node", ID: "tcp"}: 1, {Kind: "node", ID: "panel"}: 1, {Kind: "node", ID: "xhttp"}: 0,
+		{Kind: "node", ID: "tls"}: 0, {Kind: "chain", ID: "group"}: 0,
+	} {
+		raw, _, err := BuildMainConfig(st, target, BuildOptions{})
+		if got := count(raw, err); got != want {
+			t.Errorf("%s: %d outbounds pre-connect, want %d", target.ID, got, want)
+		}
+	}
+	if got := count(BuildTestConfig(st.Nodes[0], st.Settings.DNS)); got != 0 {
+		t.Error("delay test pre-connects")
+	}
+}
