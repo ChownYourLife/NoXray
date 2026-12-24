@@ -115,9 +115,19 @@ func main() {
 	}()
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	sig := <-sigCh
-	log.Printf("received %s, shutting down", sig)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	for {
+		sig := <-sigCh
+		if sig == syscall.SIGHUP {
+			log.Printf("received SIGHUP, reapplying firewall rules")
+			if err := engine.ReapplyFirewall(); err != nil {
+				log.Printf("firewall reapply failed: %v", err)
+			}
+			continue
+		}
+		log.Printf("received %s, shutting down", sig)
+		break
+	}
 	bootCancel()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

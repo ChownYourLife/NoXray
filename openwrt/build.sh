@@ -6,6 +6,7 @@ REPO_DIR="$(cd "$OPENWRT_DIR/.." && pwd)"
 APP_DIR="$REPO_DIR/app"
 OUT_ROOT="$OPENWRT_DIR/build"
 RUN_TESTS=0
+BUILD_PKG=1
 TARGETS=()
 
 fail() { echo "openwrt/build.sh: $*" >&2; exit 1; }
@@ -13,10 +14,12 @@ fail() { echo "openwrt/build.sh: $*" >&2; exit 1; }
 for arg in "$@"; do
   case "$arg" in
     --test) RUN_TESTS=1 ;;
+    --no-pkg) BUILD_PKG=0 ;;
+    --pkg) BUILD_PKG=1 ;;
     arm64|armv7|amd64|host) TARGETS+=("$arg") ;;
     all) TARGETS+=(arm64 armv7 amd64) ;;
     -h|--help)
-      echo "Usage: bash openwrt/build.sh [--test] [arm64|armv7|amd64|host|all ...]"
+      echo "Usage: bash openwrt/build.sh [--test] [--no-pkg] [arm64|armv7|amd64|host|all ...]"
       exit 0
       ;;
     *) fail "unknown argument '$arg'" ;;
@@ -83,14 +86,22 @@ MODULE="$(cd "$SRC" && go list -m)"
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"
 
 if [[ $RUN_TESTS == 1 ]]; then
-  echo "› Running OpenWrt tests against Xray-core ($BUILD)…"
+  echo "› Running OpenWrt vet & tests against Xray-core ($BUILD)…"
   test_geo=""
   if [[ -s "$GEO_DIR/geoip.dat" && -s "$GEO_DIR/geosite.dat" ]]; then
     test_geo="$GEO_DIR"
   fi
   # go vet changes into every package's folder, and this one is only in the overlay. git clean removes it.
   mkdir -p "$SRC/proxy/tailscale"
-  (cd "$SRC" && NOXRAY_TEST_GEO="$test_geo" go test -v ./noxray_openwrt/...)
+  (
+    cd "$SRC"
+    go vet ./noxray_openwrt/...
+    if [[ "${NOXRAY_NO_RACE:-0}" == "1" ]]; then
+      NOXRAY_TEST_GEO="$test_geo" go test -v ./noxray_openwrt/...
+    else
+      CGO_ENABLED=1 NOXRAY_TEST_GEO="$test_geo" go test -race -v ./noxray_openwrt/...
+    fi
+  )
 fi
 
 build_one() {
@@ -111,7 +122,9 @@ build_one() {
 
   cp "$OPENWRT_DIR/files/noxray.init" "$dir/noxray.init"
   cp "$OPENWRT_DIR/files/install.sh" "$dir/install.sh"
-  chmod 0755 "$dir/noxray.init" "$dir/install.sh"
+  cp "$OPENWRT_DIR/files/noxray.fw4.include" "$dir/noxray.fw4.include"
+  cp "$OPENWRT_DIR/files/noxray.uci-defaults" "$dir/noxray.uci-defaults"
+  chmod 0755 "$dir/noxray.init" "$dir/install.sh" "$dir/noxray.fw4.include" "$dir/noxray.uci-defaults"
   cp "$OPENWRT_DIR/files/luci/"* "$dir/luci/"
   cp "$SRC/LICENSE" "$dir/LICENSE"
   cat > "$dir/SOURCE.txt" <<EOF
@@ -133,6 +146,9 @@ EOF
     local archive="$OUT_ROOT/noxray-openwrt-$target.tar.gz"
     tar -C "$OUT_ROOT" -czf "$archive" "$target"
     echo "  Archive: ${archive#"$REPO_DIR"/} ($(du -h "$archive" | cut -f1))"
+    if [[ $BUILD_PKG == 1 && -x "$OPENWRT_DIR/package.sh" ]]; then
+      OUT_DIR="$OUT_ROOT" bash "$OPENWRT_DIR/package.sh" "$target" "$dir"
+    fi
   fi
 }
 

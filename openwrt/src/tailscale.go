@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,15 +26,70 @@ const (
 	tagDNSTailnet = "dns-tailnet"
 
 	// Tailscale's own resolver and addresses, which the Tailscale outbound answers and carries.
-	// shortcut: a Headscale server's own device domain isn't covered, add a field for it when asked for.
-	magicDNS      = "100.100.100.100"
-	tailnetDomain = "domain:ts.net"
-	tailnetCIDR   = "100.64.0.0/10"
+	magicDNS             = "100.100.100.100"
+	defaultTailnetSuffix = "ts.net"
+	tailnetCIDR          = "100.64.0.0/10"
 
 	signInTimeout = 10 * time.Minute
 )
 
+// TailscalePeerStatus mirrors optional peer details published into status.json.
+type TailscalePeerStatus struct {
+	ID             string   `json:"id"`
+	HostName       string   `json:"hostName,omitempty"`
+	DNSName        string   `json:"dnsName,omitempty"`
+	IPs            []string `json:"ips,omitempty"`
+	Online         bool     `json:"online"`
+	ExitNodeOption bool     `json:"exitNodeOption,omitempty"`
+	ExitNode       bool     `json:"exitNode,omitempty"`
+	Relay          string   `json:"relay,omitempty"`
+	CurAddr        string   `json:"curAddr,omitempty"`
+	Direct         bool     `json:"direct,omitempty"`
+	KeyExpiry      string   `json:"keyExpiry,omitempty"`
+}
+
+// TailscaleDeviceStatus is the rich per-device Tailscale status read from status.json
+// and returned to the Web UI. It is a backward-compatible superset of tailscale.Status.
+type TailscaleDeviceStatus struct {
+	State          string                `json:"state"`
+	URL            string                `json:"url,omitempty"`
+	Message        string                `json:"message,omitempty"`
+	MagicDNSSuffix string                `json:"magicDnsSuffix,omitempty"`
+	KeyExpiry      string                `json:"keyExpiry,omitempty"`
+	SelfName       string                `json:"selfName,omitempty"`
+	SelfIPs        []string              `json:"selfIps,omitempty"`
+	ExitNodeID     string                `json:"exitNodeId,omitempty"`
+	ExitNodeName   string                `json:"exitNodeName,omitempty"`
+	Relay          string                `json:"relay,omitempty"`
+	Peers          []TailscalePeerStatus `json:"peers,omitempty"`
+}
+
 var unsafeIDRe = regexp.MustCompile(`[^A-Za-z0-9-]`)
+
+// normalizeTailnetSuffix cleans a MagicDNS domain suffix (e.g. ".example.internal." -> "example.internal").
+func normalizeTailnetSuffix(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "domain:")
+	s = strings.Trim(s, ".")
+	if s == "" || strings.ContainsAny(s, " /\t\r\n") {
+		return ""
+	}
+	return s
+}
+
+// effectiveTailnetSuffix returns the MagicDNS domain suffix for a Tailscale/Headscale
+// node without hardcoding ts.net when a custom suffix is configured or discovered.
+func effectiveTailnetSuffix(dir string, node Node) string {
+	if s := normalizeTailnetSuffix(node.MagicDNSSuffix); s != "" {
+		return s
+	}
+	if dir != "" {
+		if s := normalizeTailnetSuffix(tailscaleStatus(tailscaleFolder(dir, node.ID)).MagicDNSSuffix); s != "" {
+			return s
+		}
+	}
+	return defaultTailnetSuffix
+}
 
 // tailscaleFolder holds one device's identity. The ID can come from an imported file, so it mustn't
 // lead out of dir: the folder gets deleted.
@@ -41,7 +97,7 @@ func tailscaleFolder(dir, id string) string {
 	return filepath.Join(dir, "device-"+unsafeIDRe.ReplaceAllString(id, "_"))
 }
 
-func tailscaleStatus(folder string) (s tailscale.Status) {
+func tailscaleStatus(folder string) (s TailscaleDeviceStatus) {
 	if b, err := os.ReadFile(filepath.Join(folder, tailscale.StatusFile)); err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
@@ -49,6 +105,7 @@ func tailscaleStatus(folder string) (s tailscale.Status) {
 	if u, err := url.Parse(s.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		s.URL = ""
 	}
+	s.MagicDNSSuffix = normalizeTailnetSuffix(s.MagicDNSSuffix)
 	return s
 }
 
@@ -105,6 +162,15 @@ func (b *configBuilder) tailnetTarget(device Node) Target {
 	return Target{Kind: "node", ID: device.ID}
 }
 
+// addTailnetDomain registers the MagicDNS domain matcher for a Tailscale/Headscale device.
+func (b *configBuilder) addTailnetDomain(device Node) {
+	suffix := effectiveTailnetSuffix(b.tailscaleDir, device)
+	matcher := "domain:" + suffix
+	if !slices.Contains(b.tailnetDomains, matcher) {
+		b.tailnetDomains = append(b.tailnetDomains, matcher)
+	}
+}
+
 // signedInOutbounds is targetOutbounds for a config that carries traffic: a Tailscale server has to
 // be signed in first, as the browser couldn't load the sign-in page through it.
 func (b *configBuilder) signedInOutbounds(t Target, tag string) ([]map[string]any, error) {
@@ -123,6 +189,7 @@ func (b *configBuilder) signedInOutbounds(t Target, tag string) ([]map[string]an
 		if b.tailnetTag == "" {
 			b.tailnetTag = tag
 		}
+		b.addTailnetDomain(device)
 	}
 	return obs, err
 }
@@ -151,19 +218,70 @@ func (e *Engine) tailscaleRunning(folder string) bool {
 	return e.instance != nil && strings.Contains(e.lastConfig, string(name))
 }
 
-func (e *Engine) tailscaleStatuses() map[string]tailscale.Status {
-	var out map[string]tailscale.Status
+func (e *Engine) tailscaleStatuses() (map[string]TailscaleDeviceStatus, []string) {
+	var out map[string]TailscaleDeviceStatus
+	var domains []string
 	e.store.mu.RLock()
 	defer e.store.mu.RUnlock()
 	for _, n := range e.store.state.Nodes {
 		if n.Proto == "tailscale" {
 			if out == nil {
-				out = map[string]tailscale.Status{}
+				out = map[string]TailscaleDeviceStatus{}
 			}
-			out[n.ID] = tailscaleStatus(tailscaleFolder(e.tailscaleDir, n.ID))
+			st := tailscaleStatus(tailscaleFolder(e.tailscaleDir, n.ID))
+			if st.MagicDNSSuffix == "" {
+				st.MagicDNSSuffix = normalizeTailnetSuffix(n.MagicDNSSuffix)
+			}
+			out[n.ID] = st
+			if st.State == "signed-in" {
+				suffix := st.MagicDNSSuffix
+				if suffix == "" {
+					suffix = defaultTailnetSuffix
+				}
+				if !slices.Contains(domains, suffix) {
+					domains = append(domains, suffix)
+				}
+			}
 		}
 	}
-	return out
+	return out, domains
+}
+
+// ResetTailscale logs out / resets a Tailscale node's local device identity and
+// cached status so the user can re-authenticate or switch tailnets cleanly.
+func (e *Engine) ResetTailscale(id string) error {
+	node, ok := e.store.FindNode(id)
+	if !ok || node.Proto != "tailscale" {
+		return errors.New("server not found")
+	}
+	folder := tailscaleFolder(e.tailscaleDir, id)
+
+	e.mu.Lock()
+	running := e.tailscaleRunning(folder)
+	busy := e.signingIn[id]
+	e.mu.Unlock()
+	if busy {
+		return errors.New("sign-in is currently in progress; wait or cancel before resetting")
+	}
+
+	// If the currently running core owns this Tailscale state directory,
+	// disconnect cleanly first so tsnet releases files in folder.
+	if running {
+		if err := e.Disconnect(); err != nil {
+			return err
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.tailscaleRunning(folder) {
+		return errors.New("disconnect first, then reset Tailscale state")
+	}
+	if err := os.RemoveAll(folder); err != nil {
+		return fmt.Errorf("failed to reset Tailscale state: %w", err)
+	}
+	e.logs.AddDaemon("info", "Reset Tailscale identity for "+node.DisplayName())
+	return nil
 }
 
 // pruneTailscale deletes the identities of deleted servers, and sign-ins that were cut off.
@@ -186,10 +304,10 @@ func (e *Engine) pruneTailscale(startup bool) {
 
 // SignIn signs a device in with a process of its own, before any traffic depends on it, and returns
 // once there is a link to open. The status tells the page how it goes on.
-func (e *Engine) SignIn(id string) (tailscale.Status, error) {
+func (e *Engine) SignIn(id string) (TailscaleDeviceStatus, error) {
 	node, ok := e.store.FindNode(id)
 	if !ok || node.Proto != "tailscale" {
-		return tailscale.Status{}, errors.New("server not found")
+		return TailscaleDeviceStatus{}, errors.New("server not found")
 	}
 	folder := tailscaleFolder(e.tailscaleDir, id)
 	e.mu.Lock()
@@ -199,14 +317,14 @@ func (e *Engine) SignIn(id string) (tailscale.Status, error) {
 	}
 	e.mu.Unlock()
 	if running {
-		return tailscale.Status{}, errors.New("disconnect first, then sign in")
+		return TailscaleDeviceStatus{}, errors.New("disconnect first, then sign in")
 	}
 	if !busy {
 		if err := e.startSignIn(node, folder); err != nil {
 			e.mu.Lock()
 			delete(e.signingIn, id)
 			e.mu.Unlock()
-			return tailscale.Status{}, err
+			return TailscaleDeviceStatus{}, err
 		}
 	}
 	for range 80 {
@@ -219,7 +337,7 @@ func (e *Engine) SignIn(id string) (tailscale.Status, error) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return tailscale.Status{}, errors.New("the control server didn't answer")
+	return TailscaleDeviceStatus{}, errors.New("the control server didn't answer")
 }
 
 func (e *Engine) startSignIn(node Node, folder string) error {

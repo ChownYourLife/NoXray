@@ -59,9 +59,10 @@ type configBuilder struct {
 	balancers     []balancerSpec
 	loopbackRules []map[string]any
 	warnings      []string
-	tailscaleDir  string          // where Tailscale servers keep their identities; empty when only checking
-	tailnetTag    string          // the outbound that leads to the user's Tailscale devices
-	devices       map[string]bool // the Tailscale servers in the config so far
+	tailscaleDir   string          // where Tailscale servers keep their identities; empty when only checking
+	tailnetTag     string          // the outbound that leads to the user's Tailscale devices
+	tailnetDomains []string        // MagicDNS domain matchers (e.g. "domain:ts.net" or custom Headscale suffix)
+	devices        map[string]bool // the Tailscale servers in the config so far
 }
 
 func newConfigBuilder(st State, geo *GeoIndex) *configBuilder {
@@ -1627,8 +1628,12 @@ func (b *configBuilder) buildDNSConfig(remote, direct string, serverDomains []st
 		})
 	}
 	if b.tailnetTag != "" {
+		domains := b.tailnetDomains
+		if len(domains) == 0 {
+			domains = []string{"domain:" + defaultTailnetSuffix}
+		}
 		servers = append(servers, map[string]any{
-			"address": magicDNS, "domains": []string{tailnetDomain},
+			"address": magicDNS, "domains": domains,
 			"skipFallback": true, "finalQuery": true, "tag": tagDNSTailnet,
 		})
 	}
@@ -1756,8 +1761,12 @@ func (b *configBuilder) buildRoutingConfig(tproxyTags []string, ruleTags map[str
 
 	if b.tailnetTag != "" {
 		// Before Bypass LAN, which would send 100.64.0.0/10 direct.
+		domains := b.tailnetDomains
+		if len(domains) == 0 {
+			domains = []string{"domain:" + defaultTailnetSuffix}
+		}
 		add(map[string]any{"ip": []string{tailnetCIDR}, "outboundTag": b.tailnetTag})
-		add(map[string]any{"domain": []string{tailnetDomain}, "outboundTag": b.tailnetTag})
+		add(map[string]any{"domain": domains, "outboundTag": b.tailnetTag})
 	}
 	if b.st.Routing.BlockAds {
 		if b.geo.Contains("geosite.dat", "category-ads-all") {

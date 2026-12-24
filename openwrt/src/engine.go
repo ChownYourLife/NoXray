@@ -24,9 +24,9 @@ import (
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/dns"
+	"github.com/xtls/xray-core/features/routing"
 	"github.com/xtls/xray-core/features/stats"
 	_ "github.com/xtls/xray-core/main/distro/all"
-	"github.com/xtls/xray-core/proxy/tailscale"
 )
 
 type TrafficPoint struct {
@@ -40,7 +40,12 @@ type TrafficPoint struct {
 type StatusSnapshot struct {
 	Connected          bool           `json:"connected"`
 	Connecting         bool           `json:"connecting"`
+	Degraded           bool           `json:"degraded"`
+	DegradedReason     string         `json:"degradedReason,omitempty"`
+	RestartCount       int            `json:"restartCount,omitempty"`
+	NextRetrySec       int            `json:"nextRetrySec,omitempty"`
 	TProxyActive       bool           `json:"tproxyActive"`
+	NftTablePresent    bool           `json:"nftTablePresent"`
 	KillSwitch         bool           `json:"killSwitch"`
 	KillSwitchLockdown bool           `json:"killSwitchLockdown"`
 	DirectRulesActive  bool           `json:"directRulesActive"`
@@ -61,9 +66,13 @@ type StatusSnapshot struct {
 	LastError          string         `json:"lastError,omitempty"`
 	CoreVersion        string         `json:"coreVersion"`
 	Geo                GeoStatus      `json:"geo"`
+	Health             RouterHealth   `json:"health"`
 
-	Tailscale map[string]tailscale.Status `json:"tailscale,omitempty"` // by server
+	Tailscale map[string]TailscaleDeviceStatus `json:"tailscale,omitempty"` // by server
 }
+
+type instanceStarter func(cfg *core.Config, st State) (*core.Instance, error)
+type instanceHealthProbe func(inst *core.Instance) error
 
 type Engine struct {
 	store      *Store
@@ -84,9 +93,24 @@ type Engine struct {
 	lockdown         bool
 	activeKillSwitch bool
 	applyFirewall    func(FirewallConfig) error
+	checkFirewall    func() (bool, error)
+	startInstance    instanceStarter
+	healthProbe      instanceHealthProbe
+	healthProbes     systemHealthProbes
+	watchdogInterval time.Duration
+	backoffBase      time.Duration
+	backoffMax       time.Duration
 	instance         *core.Instance
 	connected        bool
 	connecting       bool
+	degraded         bool
+	degradedReason   string
+	desiredConnected bool
+	desiredTarget    Target
+	restartAttempts  int
+	nextRetryAt      time.Time
+	lastFirewallCfg  FirewallConfig
+	hasFirewallCfg   bool
 	tproxyActive     bool
 	activeTarget     Target
 	activeName       string
@@ -107,6 +131,36 @@ type Engine struct {
 	signingIn        map[string]bool // Tailscale servers, by ID
 }
 
+func defaultStartInstance(loaded *core.Config, st State) (*core.Instance, error) {
+	inst, err := core.New(loaded)
+	if err != nil {
+		return nil, err
+	}
+	remote, _, _ := dnsEndpoints(st.Settings.DNS, st.Routing.Mode == "direct")
+	if err := installDoH(inst, remote); err != nil {
+		_ = inst.Close()
+		return nil, err
+	}
+	if err := inst.Start(); err != nil {
+		_ = inst.Close()
+		return nil, err
+	}
+	return inst, nil
+}
+
+func defaultInstanceHealthProbe(inst *core.Instance) error {
+	if inst == nil {
+		return errors.New("core instance is nil")
+	}
+	if !inst.IsRunning() {
+		return errors.New("core instance is not running")
+	}
+	if inst.GetFeature(routing.RouterType()) == nil {
+		return errors.New("core routing feature unavailable")
+	}
+	return nil
+}
+
 func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *Engine {
 	if tproxyPort <= 0 {
 		tproxyPort = TProxyPortV4
@@ -121,15 +175,21 @@ func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *E
 	xlog.RegisterHandler(logs)
 
 	e := &Engine{
-		store:      store,
-		geo:        NewGeoIndex(assetsDir),
-		logs:       logs,
-		assetsDir:  assetsDir,
-		tproxyPort: tproxyPort,
-		noTProxy:   noTProxy,
-		stopCh:     make(chan struct{}),
-		probeSlots: make(chan struct{}, 2),
-		history:    make([]TrafficPoint, 0, 60),
+		store:            store,
+		geo:              NewGeoIndex(assetsDir),
+		logs:             logs,
+		assetsDir:        assetsDir,
+		tproxyPort:       tproxyPort,
+		noTProxy:         noTProxy,
+		stopCh:           make(chan struct{}),
+		probeSlots:       make(chan struct{}, 2),
+		history:          make([]TrafficPoint, 0, 60),
+		startInstance:    defaultStartInstance,
+		healthProbe:      defaultInstanceHealthProbe,
+		healthProbes:     defaultSystemHealthProbes(),
+		watchdogInterval: 5 * time.Second,
+		backoffBase:      2 * time.Second,
+		backoffMax:       60 * time.Second,
 
 		tailscaleDir: filepath.Join(filepath.Dir(store.path), "tailscale"),
 		signingIn:    map[string]bool{},
@@ -137,10 +197,12 @@ func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *E
 	e.pruneTailscale(true)
 	if !noTProxy {
 		e.applyFirewall = ApplyFirewall
+		e.checkFirewall = FirewallTablePresent
 	}
-	e.wg.Add(2)
+	e.wg.Add(3)
 	go e.trafficLoop()
 	go e.schedulerLoop()
+	go e.watchdogLoop()
 	return e
 }
 
@@ -251,10 +313,160 @@ func (e *Engine) installFirewall(cfg FirewallConfig) error {
 			return err
 		}
 	}
+	e.lastFirewallCfg = cfg
+	e.hasFirewallCfg = true
 	e.lastNftRules = RenderNftRules(cfg)
 	e.tproxyActive = e.applyFirewall != nil && cfg.Mode == FirewallTProxy
 	e.lockdown = e.applyFirewall != nil && cfg.Mode == FirewallKillSwitchOnly
 	e.activeKillSwitch = e.applyFirewall != nil && cfg.Mode != FirewallOff && cfg.KillSwitch
+	return nil
+}
+
+func (e *Engine) watchdogLoop() {
+	defer e.wg.Done()
+	e.mu.Lock()
+	interval := e.watchdogInterval
+	e.mu.Unlock()
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			e.watchdogTick()
+		}
+	}
+}
+
+func (e *Engine) backoffDelay(attempt int) time.Duration {
+	base := e.backoffBase
+	if base <= 0 {
+		base = 2 * time.Second
+	}
+	maxD := e.backoffMax
+	if maxD < base {
+		maxD = 60 * time.Second
+	}
+	d := base
+	for i := 1; i < attempt; i++ {
+		if d >= maxD/2 {
+			return maxD
+		}
+		d *= 2
+	}
+	if d > maxD {
+		return maxD
+	}
+	return d
+}
+
+// watchdogTick checks the live instance health (and firewall presence if active)
+// and recovers dead or degraded instances with exponential backoff.
+func (e *Engine) watchdogTick() {
+	e.mu.Lock()
+	if e.connecting {
+		e.mu.Unlock()
+		return
+	}
+	desired := e.desiredConnected
+	target := e.desiredTarget
+	connected := e.connected
+	inst := e.instance
+	probe := e.healthProbe
+	nextRetry := e.nextRetryAt
+	e.mu.Unlock()
+
+	if !desired || target.IsEmpty() {
+		return
+	}
+
+	if connected {
+		var probeErr error
+		if probe != nil {
+			probeErr = probe(inst)
+		} else if inst == nil {
+			probeErr = errors.New("core instance is nil")
+		}
+		if probeErr == nil {
+			// Healthy: ensure any stale degraded flag from a prior transient failure is cleared.
+			e.mu.Lock()
+			if e.connected && e.degraded && !strings.HasPrefix(e.degradedReason, "Reload failed") {
+				e.degraded = false
+				e.degradedReason = ""
+				e.restartAttempts = 0
+				e.nextRetryAt = time.Time{}
+			}
+			e.mu.Unlock()
+			return
+		}
+		e.logs.AddDaemon("error", "Watchdog health probe failed: "+probeErr.Error())
+		e.mu.Lock()
+		e.degraded = true
+		e.degradedReason = "Core health probe failed: " + probeErr.Error()
+		e.lastError = e.degradedReason
+		if e.restartAttempts == 0 {
+			e.nextRetryAt = time.Now()
+		}
+		nextRetry = e.nextRetryAt
+		e.mu.Unlock()
+	}
+
+	if !nextRetry.IsZero() && time.Now().Before(nextRetry) {
+		return
+	}
+
+	e.mu.Lock()
+	e.restartAttempts++
+	attempt := e.restartAttempts
+	delay := e.backoffDelay(attempt)
+	e.nextRetryAt = time.Now().Add(delay)
+	e.mu.Unlock()
+
+	e.logs.AddDaemon("warning", fmt.Sprintf("Watchdog attempting recovery (attempt %d, next backoff %s)", attempt, delay))
+	if err := e.connectTarget(target, watchdogRecover); err != nil {
+		e.mu.Lock()
+		e.degraded = true
+		e.degradedReason = fmt.Sprintf("Recovery attempt %d failed: %v", attempt, err)
+		e.lastError = err.Error()
+		e.mu.Unlock()
+		e.logs.AddDaemon("error", fmt.Sprintf("Watchdog recovery attempt %d failed: %v", attempt, err))
+		return
+	}
+	e.mu.Lock()
+	e.degraded = false
+	e.degradedReason = ""
+	e.restartAttempts = 0
+	e.nextRetryAt = time.Time{}
+	e.mu.Unlock()
+	e.logs.AddDaemon("info", "Watchdog recovered core instance")
+}
+
+// ReapplyFirewall reapplies the active (or idle) nftables ruleset, e.g. after
+// an external full firewall flush or fw4 hook trigger.
+func (e *Engine) ReapplyFirewall() error {
+	e.transition.Lock()
+	defer e.transition.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.applyFirewall == nil {
+		return nil
+	}
+	cfg := e.lastFirewallCfg
+	if !e.hasFirewallCfg {
+		cfg = idleFirewall(e.store.Snapshot().Settings)
+	}
+	if err := e.installFirewall(cfg); err != nil {
+		return err
+	}
+	if strings.HasPrefix(e.degradedReason, "Firewall table inet noxray is missing") {
+		e.degraded = false
+		e.degradedReason = ""
+	}
+	e.logs.AddDaemon("info", "Reapplied nftables table inet noxray")
 	return nil
 }
 
@@ -316,6 +528,7 @@ const (
 	manualConnect connectReason = iota
 	bootConnect
 	reloadConfig
+	watchdogRecover
 )
 
 func (e *Engine) connectTarget(target Target, reason connectReason) error {
@@ -343,6 +556,14 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 	if reason == bootConnect && (!st.Settings.AutoConnect || e.isConnected()) {
 		return nil
 	}
+	if reason == watchdogRecover {
+		e.mu.Lock()
+		stillDesired := e.desiredConnected
+		e.mu.Unlock()
+		if !stillDesired {
+			return nil
+		}
+	}
 	if target.IsEmpty() {
 		target = st.Target
 	}
@@ -363,17 +584,44 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 		TailscaleDir: e.tailscaleDir,
 	})
 	if err != nil {
-		e.setLastError(err.Error())
+		e.mu.Lock()
+		if reason == reloadConfig && e.connected {
+			e.degraded = true
+			e.degradedReason = "Reload failed (previous instance kept): " + err.Error()
+		}
+		e.lastError = err.Error()
+		e.mu.Unlock()
 		return err
 	}
 
 	loaded, err := core.LoadConfig("json", bytes.NewReader(cfgBytes))
 	if err != nil {
-		e.setLastError(err.Error())
+		e.mu.Lock()
+		if reason == reloadConfig && e.connected {
+			e.degraded = true
+			e.degradedReason = "Reload failed (previous instance kept): " + err.Error()
+		}
+		e.lastError = err.Error()
+		e.mu.Unlock()
 		return fmt.Errorf("invalid xray config: %w", err)
 	}
 
+	// Capture previous working snapshot so a failed reload can restore it
+	// cleanly instead of leaving the router disconnected.
 	e.mu.Lock()
+	prevConnected := e.connected && e.instance != nil
+	prevConfig := e.lastConfig
+	prevTarget := e.activeTarget
+	prevName := e.activeName
+	prevWarnings := append([]string(nil), e.warnings...)
+	prevStartedAt := e.startedAt
+	prevFirewallCfg := e.lastFirewallCfg
+	prevHasFirewallCfg := e.hasFirewallCfg
+	starter := e.startInstance
+	if starter == nil {
+		starter = defaultStartInstance
+	}
+
 	// Keep the guard installed across restarts, including failed starts.
 	// KeepOnDisconnect only controls an intentional disconnect.
 	if st.Settings.KillSwitch.Enabled {
@@ -387,6 +635,10 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 	e.connecting = true
 	e.lastError = ""
 	e.lastConfig = string(cfgBytes)
+	if reason == manualConnect || reason == bootConnect {
+		e.desiredConnected = true
+		e.desiredTarget = target
+	}
 	if e.instance != nil {
 		_ = e.instance.Close()
 		e.instance = nil
@@ -396,29 +648,59 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 
 	e.logs.SetLevel(st.Settings.Inbound.LogLevel)
 	e.logs.SetAccess(st.Settings.Inbound.AccessLog)
-	inst, err := core.New(loaded)
-	if err == nil {
-		remote, _, _ := dnsEndpoints(st.Settings.DNS, st.Routing.Mode == "direct")
-		err = installDoH(inst, remote)
-	}
-	if err == nil {
-		err = inst.Start()
-	}
+	inst, err := starter(loaded, st)
 	xlog.RegisterHandler(e.logs)
+
+	nextFirewallCfg := FirewallConfig{
+		Mode: FirewallTProxy, TProxyPortV4: e.tproxyPort, TProxyPortV6: e.tproxyPort + 1,
+		EnableIPv6: enableIPv6, KillSwitch: st.Settings.KillSwitch.Enabled,
+		PrivateDirect: privateDirect(st),
+		LANDevice:     os.Getenv("NOXRAY_LAN_DEVICE"),
+		Tailnet:       st.Routing.Mode != "direct" && bytes.Contains(cfgBytes, []byte(`"protocol":"tailscale"`)),
+	}
+
 	e.mu.Lock()
 	if err == nil {
-		err = e.installFirewall(FirewallConfig{
-			Mode: FirewallTProxy, TProxyPortV4: e.tproxyPort, TProxyPortV6: e.tproxyPort + 1,
-			EnableIPv6: enableIPv6, KillSwitch: st.Settings.KillSwitch.Enabled,
-			PrivateDirect: privateDirect(st),
-			LANDevice:     os.Getenv("NOXRAY_LAN_DEVICE"),
-			Tailnet:       st.Routing.Mode != "direct" && bytes.Contains(cfgBytes, []byte(`"protocol":"tailscale"`)),
-		})
+		err = e.installFirewall(nextFirewallCfg)
 	}
 	if err != nil {
 		if inst != nil {
 			_ = inst.Close()
 		}
+		// Transactional rollback on reload: restore the previous working
+		// instance and firewall rules when possible so a bad reload never
+		// leaves the router silently disconnected.
+		if reason == reloadConfig && prevConnected && prevConfig != "" {
+			e.mu.Unlock()
+			restored, restoreErr := e.restorePreviousInstance(starter, prevConfig, st)
+			e.mu.Lock()
+			if restoreErr == nil && restored != nil {
+				fwRestoreErr := error(nil)
+				if prevHasFirewallCfg {
+					fwRestoreErr = e.installFirewall(prevFirewallCfg)
+				}
+				if fwRestoreErr == nil {
+					e.instance = restored
+					e.connected = true
+					e.connecting = false
+					e.activeTarget = prevTarget
+					e.activeName = prevName
+					e.startedAt = prevStartedAt
+					e.warnings = prevWarnings
+					e.lastConfig = prevConfig
+					e.degraded = true
+					e.degradedReason = "Reload failed; rolled back to previous config: " + err.Error()
+					e.lastError = err.Error()
+					e.mu.Unlock()
+					e.logs.AddDaemon("warning", e.degradedReason)
+					return err
+				}
+				_ = restored.Close()
+				restoreErr = fwRestoreErr
+			}
+			e.logs.AddDaemon("error", fmt.Sprintf("Reload rollback failed: %v", restoreErr))
+		}
+
 		if st.Settings.KillSwitch.Enabled && st.Settings.KillSwitch.KeepOnDisconnect && hasDirectRules(st) {
 			err = errors.Join(err, e.startDirectLocked(st))
 		} else if !st.Settings.KillSwitch.Enabled {
@@ -426,6 +708,10 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 		}
 		e.connecting = false
 		e.lastError = err.Error()
+		if reason == reloadConfig || reason == watchdogRecover || e.desiredConnected {
+			e.degraded = true
+			e.degradedReason = "Connection failed: " + err.Error()
+		}
 		e.mu.Unlock()
 		e.logs.AddDaemon("error", "Connect failed: "+err.Error())
 		return err
@@ -450,6 +736,12 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 	e.instance = inst
 	e.connected = true
 	e.connecting = false
+	e.desiredConnected = true
+	e.desiredTarget = target
+	e.degraded = false
+	e.degradedReason = ""
+	e.restartAttempts = 0
+	e.nextRetryAt = time.Time{}
 	e.activeTarget = target
 	e.activeName = name
 	e.startedAt = time.Now()
@@ -461,6 +753,16 @@ func (e *Engine) connectTarget(target Target, reason connectReason) error {
 	e.mu.Unlock()
 	e.logs.AddDaemon("info", "Connected: "+name)
 	return nil
+}
+
+func (e *Engine) restorePreviousInstance(starter instanceStarter, prevConfig string, st State) (*core.Instance, error) {
+	loaded, err := core.LoadConfig("json", strings.NewReader(prevConfig))
+	if err != nil {
+		return nil, err
+	}
+	inst, err := starter(loaded, st)
+	xlog.RegisterHandler(e.logs)
+	return inst, err
 }
 
 func (e *Engine) Disconnect() error {
@@ -475,6 +777,12 @@ func (e *Engine) Disconnect() error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.desiredConnected = false
+	e.desiredTarget = Target{}
+	e.degraded = false
+	e.degradedReason = ""
+	e.restartAttempts = 0
+	e.nextRetryAt = time.Time{}
 	if err := e.applyIdleLocked(st); err != nil {
 		return err
 	}
@@ -548,20 +856,66 @@ func (e *Engine) Status() StatusSnapshot {
 	alerts := ComputeAccountAlerts(e.store.state.Subscriptions, time.Now())
 	e.store.mu.RUnlock()
 	geo := e.geo.Status()
-	devices := e.tailscaleStatuses()
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	devices, tsDomains := e.tailscaleStatuses()
 
+	// Inspect live nftables table presence outside mu so command execution never
+	// stalls concurrent state updates.
+	e.mu.Lock()
+	checkFW := e.checkFirewall
+	applyFW := e.applyFirewall
+	e.mu.Unlock()
+
+	nftChecked := false
+	nftPresent := false
+	if checkFW != nil {
+		nftChecked = true
+		if ok, err := checkFW(); err == nil && ok {
+			nftPresent = true
+		}
+	}
+
+	e.mu.Lock()
 	hist := make([]TrafficPoint, len(e.history))
 	copy(hist, e.history)
+
+	tproxyActive := e.tproxyActive
+	lockdown := e.lockdown
+	activeKS := e.activeKillSwitch
+	degraded := e.degraded
+	degradedReason := e.degradedReason
+	warnings := append([]string{}, e.warnings...)
+
+	nftExpected := applyFW != nil && (tproxyActive || lockdown || activeKS)
+	if nftChecked && nftExpected && !nftPresent {
+		// The nftables table was wiped externally (e.g. fw4 flush / nft flush ruleset).
+		// Do not report stale in-memory TPROXY or kill-switch protection as active.
+		tproxyActive = false
+		lockdown = false
+		activeKS = false
+		degraded = true
+		if degradedReason == "" {
+			degradedReason = "Firewall table inet noxray is missing (rules were flushed)"
+		}
+		warnings = append(warnings, "Firewall table inet noxray is missing (possible full firewall flush). Reconnect or reload firewall rules.")
+	}
+
+	nextRetrySec := 0
+	if !e.nextRetryAt.IsZero() && time.Now().Before(e.nextRetryAt) {
+		nextRetrySec = int(time.Until(e.nextRetryAt).Seconds()) + 1
+	}
 
 	snap := StatusSnapshot{
 		Connected:          e.connected,
 		Connecting:         e.connecting,
-		TProxyActive:       e.tproxyActive,
-		KillSwitch:         e.activeKillSwitch,
-		KillSwitchLockdown: e.lockdown,
-		DirectRulesActive:  e.lockdown && e.tproxyActive,
+		Degraded:           degraded,
+		DegradedReason:     degradedReason,
+		RestartCount:       e.restartAttempts,
+		NextRetrySec:       nextRetrySec,
+		TProxyActive:       tproxyActive,
+		NftTablePresent:    nftPresent,
+		KillSwitch:         activeKS,
+		KillSwitchLockdown: lockdown,
+		DirectRulesActive:  lockdown && tproxyActive,
 		ActiveTarget:       e.activeTarget,
 		ActiveName:         e.activeName,
 		ProxyUpRate:        e.proxyUpRate,
@@ -569,21 +923,24 @@ func (e *Engine) Status() StatusSnapshot {
 		DirectUpRate:       e.dirUpRate,
 		DirectDownRate:     e.dirDownRate,
 		History:            hist,
-		Warnings:           append([]string{}, e.warnings...),
+		Warnings:           warnings,
 		Alerts:             alerts,
 		LastError:          e.lastError,
 		CoreVersion:        core.Version(),
 		Geo:                geo,
 		Tailscale:          devices,
 	}
-	if os.Getenv("NOXRAY_FLOW_OFFLOAD") == "1" {
-		snap.Warnings = append(snap.Warnings, "OpenWrt flow offloading can bypass traffic interception. Disable software and hardware flow offloading and restart NoXray.")
-	}
 	if e.connected && !e.startedAt.IsZero() {
 		snap.UptimeSec = int64(time.Since(e.startedAt).Seconds())
 	}
 	if e.connected && e.instance != nil {
 		snap.ProxyUp, snap.ProxyDown, snap.DirectUp, snap.DirectDown = e.lastProxyUp, e.lastProxyDown, e.lastDirUp, e.lastDirDown
+	}
+	e.mu.Unlock()
+
+	snap.Health = e.collectRouterHealth(nftPresent, nftChecked, nftExpected, devices, tsDomains)
+	if snap.Health.FlowOffloading {
+		snap.Warnings = append(snap.Warnings, "OpenWrt flow offloading can bypass traffic interception. Disable software and hardware flow offloading and restart NoXray.")
 	}
 	return snap
 }

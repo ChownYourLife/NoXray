@@ -1,0 +1,12 @@
+#!/bin/sh
+# fw4 include hook for NoXray.
+# Reapplies NoXray's separate `inet noxray` nftables table if fw4 performed a
+# full firewall reset or restart while the daemon is running.
+
+set -eu
+
+if pidof noxray-openwrt >/dev/null 2>&1; then
+	if ! nft list table inet noxray >/dev/null 2>&1; then
+		killall -HUP noxray-openwrt 2>/dev/null || true
+	fi
+fi

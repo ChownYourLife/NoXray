@@ -77,7 +77,8 @@ type Node struct {
 	WireGuard      WireGuardSettings `json:"wireguard"`
 	FinalMaskJSON  string            `json:"finalmaskJSON,omitempty"`
 	CustomJSON     string            `json:"customJSON,omitempty"`
-	ControlURL     string            `json:"controlURL,omitempty"` // Tailscale: a Headscale server; Address is the exit node
+	ControlURL     string            `json:"controlURL,omitempty"`     // Tailscale: a Headscale server; Address is the exit node
+	MagicDNSSuffix string            `json:"magicDNSSuffix,omitempty"` // Tailscale/Headscale: custom MagicDNS domain suffix (e.g. corp.internal)
 	SubscriptionID string            `json:"subscriptionId,omitempty"`
 	LatencyMs      int               `json:"latencyMs"` // 0 untested, -1 failed, >0 ms
 	Summary        string            `json:"summary,omitempty"`

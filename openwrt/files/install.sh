@@ -107,6 +107,14 @@ done
 cp "$SCRIPT_DIR/noxray.init" /etc/init.d/noxray
 chmod 0755 /etc/init.d/noxray
 
+if [ -f "$SCRIPT_DIR/noxray.fw4.include" ]; then
+  cp "$SCRIPT_DIR/noxray.fw4.include" /usr/share/noxray/fw4-include.sh
+  chmod 0755 /usr/share/noxray/fw4-include.sh
+fi
+if [ -f "$SCRIPT_DIR/noxray.uci-defaults" ]; then
+  sh "$SCRIPT_DIR/noxray.uci-defaults" || true
+fi
+
 if [ -d /usr/share/luci/menu.d ] && [ -d "$SCRIPT_DIR/luci" ]; then
   mkdir -p /usr/share/luci/menu.d /usr/share/rpcd/acl.d /www/luci-static/resources/view/noxray
   cp "$SCRIPT_DIR/luci/menu.json" /usr/share/luci/menu.d/luci-app-noxray.json

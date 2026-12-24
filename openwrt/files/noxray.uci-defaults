@@ -1,0 +1,26 @@
+#!/bin/sh
+# OpenWrt uci-defaults hook for NoXray: registers the fw4 include and ensures
+# /etc/noxray preserves state.json across sysupgrades.
+
+set -eu
+
+# Register fw4 include once (idempotent).
+if command -v uci >/dev/null 2>&1 && [ -f /etc/config/firewall ]; then
+	if [ "$(uci -q get firewall.noxray || true)" != "include" ]; then
+		uci set firewall.noxray='include'
+		uci set firewall.noxray.type='script'
+		uci set firewall.noxray.path='/usr/share/noxray/fw4-include.sh'
+		uci set firewall.noxray.fw4_compatible='1'
+		uci set firewall.noxray.enabled='1'
+		uci commit firewall
+	fi
+fi
+
+# Keep /etc/noxray across OpenWrt sysupgrades.
+if [ -d /etc/sysupgrade.conf.d ]; then
+	printf '/etc/noxray/\n' > /etc/sysupgrade.conf.d/noxray.conf
+elif [ -f /etc/sysupgrade.conf ]; then
+	grep -qxF '/etc/noxray/' /etc/sysupgrade.conf 2>/dev/null || printf '/etc/noxray/\n' >> /etc/sysupgrade.conf
+fi
+
+exit 0

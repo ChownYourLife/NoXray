@@ -69,21 +69,55 @@ function setErr(msg) {
   renderAlerts();
 }
 
+const MORE_SECTIONS = ["subscriptions", "logs", "settings"];
+
+function openMoreSheet() {
+  const bg = document.getElementById("moreSheetBg");
+  const btn = document.getElementById("mobileMoreBtn");
+  if (!bg) return;
+  bg.classList.add("open");
+  if (btn) btn.setAttribute("aria-expanded", "true");
+}
+
+function closeMoreSheet() {
+  const bg = document.getElementById("moreSheetBg");
+  const btn = document.getElementById("mobileMoreBtn");
+  if (!bg) return;
+  bg.classList.remove("open");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function go(sec) {
   if (!SECTIONS.includes(sec)) return;
+  closeMoreSheet();
   activeSec = sec;
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + sec));
-  document.querySelectorAll("#sideNav .nav-item, #bottomNav button").forEach(b => b.classList.toggle("active", b.dataset.sec === sec));
+  document.querySelectorAll("#sideNav .nav-item, #bottomNav button[data-sec], #moreSheetNav .more-sheet-item").forEach(b => b.classList.toggle("active", b.dataset.sec === sec));
+  const moreBtn = document.getElementById("mobileMoreBtn");
+  if (moreBtn) moreBtn.classList.toggle("active", MORE_SECTIONS.includes(sec));
   if (sec === "routing") loadDevices();
   if (sec === "connections") loadConnections();
   if (sec === "logs") loadLogs();
   if (sec === "settings") fillSettingsForm();
 }
 
-document.querySelectorAll("#sideNav .nav-item, #bottomNav button").forEach(btn => {
+document.querySelectorAll("#sideNav .nav-item, #bottomNav button[data-sec], #moreSheetNav .more-sheet-item").forEach(btn => {
   btn.addEventListener("click", () => go(btn.dataset.sec));
 });
+const mobileMoreBtn = document.getElementById("mobileMoreBtn");
+if (mobileMoreBtn) {
+  mobileMoreBtn.addEventListener("click", () => {
+    const bg = document.getElementById("moreSheetBg");
+    if (bg && bg.classList.contains("open")) closeMoreSheet();
+    else openMoreSheet();
+  });
+}
 document.addEventListener("keydown", e => {
+  const moreBg = document.getElementById("moreSheetBg");
+  if (moreBg && moreBg.classList.contains("open")) {
+    if (e.key === "Escape") closeMoreSheet();
+    return;
+  }
   if (document.getElementById("modalBg").classList.contains("open")) {
     if (e.key === "Escape") closeModal();
     return;
@@ -127,6 +161,10 @@ function renderAlerts() {
   let html = "";
   if (globalError) {
     html += `<div class="notice err"><span>${esc(globalError)}</span><button class="btn sm" onclick="setErr('')">×</button></div>`;
+  }
+  if (status.degraded && status.degradedReason) {
+    const retryPart = status.nextRetrySec > 0 ? ` (${t("retryingIn")} ${status.nextRetrySec}s)` : "";
+    html += `<div class="notice warn"><span><strong>${esc(t("degradedState"))}:</strong> ${esc(status.degradedReason)}${esc(retryPart)}</span></div>`;
   }
   if (status.lastError) {
     html += `<div class="notice err"><span>${esc(status.lastError)}</span></div>`;
@@ -251,6 +289,8 @@ function renderStatus() {
   document.getElementById("navNodeCount").textContent = (state.nodes || []).length;
   document.getElementById("navSubCount").textContent = (state.subscriptions || []).length;
   document.getElementById("navChainCount").textContent = (state.chains || []).length;
+  const moreSubCount = document.getElementById("moreSubCount");
+  if (moreSubCount) moreSubCount.textContent = (state.subscriptions || []).length;
 
   document.getElementById("sideDot").className = "dot" + (isConn ? " on" : (isKS ? " ks" : ""));
   document.getElementById("sideStateText").textContent = isBusy ? t("connecting") : (isConn ? t("connected") : idleLabel);
@@ -356,7 +396,85 @@ function renderStatus() {
   document.getElementById("localProxySummary").textContent =
     "TPROXY :12345" + (ports.length ? "  ·  " + ports.join("  ·  ") : "");
 
+  renderRouterHealth();
   renderAlerts();
+}
+
+function renderRouterHealth() {
+  const grid = document.getElementById("routerHealthGrid");
+  if (!grid) return;
+  const h = status.health || {};
+  const mem = h.memory || {};
+
+  const memTone = mem.pressure === "critical" ? "bad" : (mem.pressure === "warn" ? "warn" : "ok");
+  const memState = mem.pressure === "critical" ? t("healthMemCrit") : (mem.pressure === "warn" ? t("healthMemWarn") : t("healthMemOk"));
+  const memDetail = mem.detail || (mem.goAllocBytes ? fmtBytes(mem.goAllocBytes) : "—");
+
+  const nftStatus = h.nftTableStatus || (status.nftTablePresent ? "present" : "disabled");
+  const nftTone = nftStatus === "missing" ? "bad" : (nftStatus === "present" ? "ok" : "muted");
+  const nftLabel = nftStatus === "missing" ? t("healthNftMissing") : (nftStatus === "present" ? t("healthNftPresent") : t("healthNftOff"));
+
+  const flowTone = h.flowOffloading ? "bad" : "ok";
+  const flowLabel = h.flowOffloading ? t("healthFlowConflict") : t("healthFlowOk");
+  const flowDetail = h.flowOffloadHw ? "SW/HW" : (h.flowOffloading ? "SW" : "—");
+
+  const rebindState = h.dnsRebind || "unknown";
+  const rebindTone = rebindState === "warn" ? "warn" : (rebindState === "ok" ? "ok" : "muted");
+  const rebindLabel = rebindState === "warn" ? t("healthRebindWarn") : (rebindState === "ok" ? t("healthRebindOk") : t("healthRebindUnknown"));
+
+  const tsKey = h.tailscaleKey || "none";
+  const tsTone = tsKey === "expired" ? "bad" : (tsKey === "expiring" ? "warn" : (tsKey === "ok" ? "ok" : "muted"));
+  const tsLabel = tsKey === "expired" ? t("healthTsExpired") : (tsKey === "expiring" ? t("healthTsExpiring") : (tsKey === "ok" ? t("healthTsOk") : t("healthTsNone")));
+
+  const degradedBadge = document.getElementById("degradedBadge");
+  if (degradedBadge) {
+    if (status.degraded) {
+      degradedBadge.style.display = "inline-flex";
+      degradedBadge.className = "badge orange";
+      degradedBadge.textContent = t("healthDegraded");
+    } else {
+      degradedBadge.style.display = "inline-flex";
+      degradedBadge.className = "badge blue";
+      degradedBadge.textContent = t("healthHealthy");
+    }
+  }
+  const summarySub = document.getElementById("healthSummarySub");
+  if (summarySub) {
+    if (status.degraded && status.degradedReason) {
+      summarySub.textContent = status.degradedReason;
+    } else {
+      summarySub.textContent = `Xray ${status.coreVersion || "—"}`;
+    }
+  }
+  const reapplyBtn = document.getElementById("reapplyFwBtn");
+  if (reapplyBtn) {
+    reapplyBtn.style.display = nftStatus === "missing" ? "inline-flex" : "none";
+  }
+
+  const items = [
+    { label: t("healthMemory"), val: memState, detail: memDetail, tone: memTone },
+    { label: t("healthNft"), val: nftLabel, detail: "table inet noxray", tone: nftTone },
+    { label: t("healthFlow"), val: flowLabel, detail: flowDetail, tone: flowTone },
+    { label: t("healthRebind"), val: rebindLabel, detail: h.dnsRebindNote || "", tone: rebindTone },
+    { label: t("healthTsKey"), val: tsLabel, detail: h.tailscaleNote || "", tone: tsTone },
+  ];
+  grid.innerHTML = items.map(it => `
+    <div class="health-tile ${it.tone}">
+      <div class="health-label"><span class="health-dot"></span><span>${esc(it.label)}</span></div>
+      <div class="health-val">${esc(it.val)}</div>
+      ${it.detail ? `<div class="health-detail">${esc(it.detail)}</div>` : ""}
+    </div>
+  `).join("");
+}
+
+async function reapplyFirewall() {
+  const btn = document.getElementById("reapplyFwBtn");
+  if (btn) btn.disabled = true;
+  try {
+    status = await api("POST", "/api/firewall/reapply");
+    renderStatus();
+  } catch (e) { setErr(e.message); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function setServerFilter(f) {
@@ -503,21 +621,31 @@ function renderNodeRow(n, subName) {
   const sel = (state.target?.kind === "node" && state.target?.id === n.id) || (status.connected && status.activeTarget?.kind === "node" && status.activeTarget?.id === n.id);
   const busy = pingPending.has(pingKey(n));
   const delay = delayPending.has(n.id) ? t("testing") : (n.latencyMs > 0 ? n.latencyMs + " ms" : n.latencyMs < 0 ? t("failedProbe") : t("testDelay"));
+  const ts = n.proto === "tailscale" ? (status.tailscale?.[n.id] || {}) : null;
+  const tsMetaParts = [];
+  if (ts) {
+    if (n.address) tsMetaParts.push(n.address);
+    if (n.controlURL) tsMetaParts.push(n.controlURL);
+    if (ts.magicDnsSuffix || n.magicDNSSuffix) tsMetaParts.push(ts.magicDnsSuffix || n.magicDNSSuffix);
+    if (ts.relay) tsMetaParts.push("DERP " + ts.relay);
+    if (ts.peers?.length) tsMetaParts.push(`${ts.peers.filter(p => p.online).length}/${ts.peers.length} ${t("tsPeers")}`);
+  }
   return `
     <div class="item-row ${sel ? "selected" : ""}" onclick="connectTarget('node', '${esc(n.id)}')">
       <div class="item-main">
         <div class="item-title">
           <span class="badge">${esc(n.proto)}</span>
           <span>${esc(n.name || n.address || n.proto)}</span>
+          ${ts?.keyExpiry && new Date(ts.keyExpiry) <= new Date() ? `<span class="badge red">${esc(t("healthTsExpired"))}</span>` : ""}
         </div>
         <div class="item-sub">
-          <span>${n.proto === "tailscale" ? esc([n.address, n.controlURL].filter(Boolean).join(" · ")) : `${esc(n.address)}:${n.port || ""}`}</span>
+          <span>${n.proto === "tailscale" ? esc(tsMetaParts.join(" · ")) : `${esc(n.address)}:${n.port || ""}`}</span>
           ${subName ? `<span class="badge blue">${esc(subName)}</span>` : ""}
           ${n.summary ? `<span>${esc(n.summary)}</span>` : ""}
         </div>
       </div>
       <div class="row-actions node-tools" onclick="event.stopPropagation()">
-        ${n.proto === "tailscale" ? signInButton(n) : `
+        ${n.proto === "tailscale" ? signInButton(n) + `<button class="btn sm" onclick="openTailscaleModal('${esc(n.id)}')">${esc(t("tsDetails"))}</button>` : `
         <button class="btn sm ping-btn" data-ping="${esc(n.id)}" title="${esc(t('pingHint'))}" aria-live="polite" aria-busy="${busy}" ${busy || pingBatch ? "disabled" : ""} onclick="pingNode(state.nodes.find(n => n.id === this.dataset.ping))">${pingLabel(n)}</button>
         <button class="btn sm delay-btn" data-delay="${esc(n.id)}" title="${esc(t('testDelay'))}" ${delayPending.has(n.id) ? "disabled" : ""} onclick="testSingle(this.dataset.delay)">${routeIcon("arrow")}<bdi>${esc(delay)}</bdi></button>`}
         <button class="btn sm" onclick="openNodeModal('${esc(n.id)}')">${esc(t("edit"))}</button>
@@ -535,6 +663,117 @@ function signInButton(n) {
   if (s.state === "sign-in" && s.url) return `<a class="btn sm primary" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(t("tsOpen"))}</a>`;
   const busy = signingIn.has(n.id);
   return `<button class="btn sm primary" ${busy ? "disabled" : ""} onclick="signIn('${esc(n.id)}')">${esc(t(busy ? "tsWaiting" : "tsSignIn"))}</button>`;
+}
+
+function openTailscaleModal(id) {
+  const n = (state.nodes || []).find(x => x.id === id);
+  if (!n) return;
+  const s = status.tailscale?.[id] || {};
+  const suffix = s.magicDnsSuffix || n.magicDNSSuffix || "ts.net";
+  const peers = s.peers || [];
+  const exitCandidates = peers.filter(p => p.exitNodeOption);
+  const keyExpiryText = s.keyExpiry ? new Date(s.keyExpiry).toLocaleString() : t("tsKeyNoExpiry");
+  const selfInfo = [s.selfName, ...(s.selfIps || [])].filter(Boolean).join(" · ");
+  const exitRows = `
+    <div class="ts-peer-row">
+      <div class="item-main">
+        <div class="item-title"><span>${esc(t("tsExitAuto"))}</span>${!n.address ? `<span class="badge blue">${esc(t("tsActiveExit"))}</span>` : ""}</div>
+      </div>
+      <button class="btn sm" ${!n.address ? "disabled" : ""} onclick="selectTailscaleExit('${esc(id)}', '')">${esc(t("tsUseExit"))}</button>
+    </div>
+    ${exitCandidates.map(p => {
+      const targetVal = (p.ips && p.ips[0]) || (p.dnsName || "").replace(/\.$/, "") || p.hostName || p.id;
+      const isActive = p.exitNode || (n.address && (n.address === targetVal || n.address === p.hostName || n.address === p.dnsName));
+      return `
+        <div class="ts-peer-row">
+          <div class="item-main">
+            <div class="item-title">
+              <span>${esc(p.hostName || p.dnsName || p.id)}</span>
+              <span class="badge ${p.online ? "blue" : ""}">${esc(t(p.online ? "tsOnline" : "tsOffline"))}</span>
+              ${isActive ? `<span class="badge orange">${esc(t("tsActiveExit"))}</span>` : ""}
+            </div>
+            <div class="item-sub">
+              <span>${esc((p.ips || []).join(", "))}</span>
+              ${p.direct && p.curAddr ? `<span class="badge blue">${esc(t("tsDirect"))}: ${esc(p.curAddr)}</span>` : (p.relay ? `<span class="badge">${esc(t("tsRelay"))}: ${esc(p.relay)}</span>` : "")}
+            </div>
+          </div>
+          <button class="btn sm" ${isActive ? "disabled" : ""} onclick="selectTailscaleExit('${esc(id)}', '${esc(targetVal)}')">${esc(t("tsUseExit"))}</button>
+        </div>
+      `;
+    }).join("")}
+  `;
+  const peerRows = peers.length ? peers.map(p => {
+    const connBadge = p.direct && p.curAddr
+      ? `<span class="badge blue">${esc(t("tsDirect"))} (${esc(p.curAddr)})</span>`
+      : (p.relay ? `<span class="badge">${esc(t("tsRelay"))} (${esc(p.relay)})</span>` : "");
+    return `
+      <div class="ts-peer-row">
+        <div class="item-main">
+          <div class="item-title">
+            <span>${esc(p.hostName || p.dnsName || p.id)}</span>
+            <span class="badge ${p.online ? "blue" : ""}">${esc(t(p.online ? "tsOnline" : "tsOffline"))}</span>
+            ${p.exitNodeOption ? `<span class="badge orange">exit</span>` : ""}
+            ${connBadge}
+          </div>
+          <div class="item-sub">
+            ${p.dnsName ? `<span>${esc(p.dnsName)}</span>` : ""}
+            ${p.ips?.length ? `<span>${esc(p.ips.join(", "))}</span>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("") : `<div class="muted">${esc(t("tsNoPeers"))}</div>`;
+
+  openModal(`
+    <div class="card-head">
+      <h3>${esc(n.name || "Tailscale")}</h3>
+      <button class="btn sm" onclick="closeModal()">×</button>
+    </div>
+    <div class="form-stack">
+      <div class="sub-box ts-meta-grid">
+        <div><small class="muted">${esc(t("tsSelf"))}</small><div>${esc(selfInfo || "—")}</div></div>
+        <div><small class="muted">${esc(t("tsMagicDNS"))}</small><div><bdi>${esc(suffix)}</bdi></div></div>
+        <div><small class="muted">${esc(t("tsRelay"))}</small><div>${esc(s.relay || "—")}</div></div>
+        <div><small class="muted">${esc(t("tsKeyExpiry"))}</small><div>${esc(keyExpiryText)}</div></div>
+      </div>
+      <div>
+        <strong style="font-size:13px">${esc(t("tsExitCandidates"))}</strong>
+        <div class="sub-box" style="margin-top:6px">${exitRows}</div>
+      </div>
+      <div>
+        <strong style="font-size:13px">${esc(t("tsPeers"))} (${peers.length})</strong>
+        <div class="sub-box" style="margin-top:6px">${peerRows}</div>
+      </div>
+      <div class="row-actions" style="justify-content:space-between">
+        <button class="btn danger" type="button" onclick="logoutTailscale('${esc(id)}')">${esc(t("tsLogout"))}</button>
+        <div class="row-actions">
+          ${signInButton(n)}
+          <button class="btn" onclick="closeModal()">${esc(t("cancel"))}</button>
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+async function selectTailscaleExit(id, exitNode) {
+  try {
+    const res = await api("POST", `/api/nodes/${encodeURIComponent(id)}/tailscale/exit-node`, { exitNode });
+    state = res.state;
+    status = res.status;
+    renderAll();
+    openTailscaleModal(id);
+  } catch (e) { setErr(e.message); }
+}
+
+async function logoutTailscale(id) {
+  if (!confirm(t("tsLogoutConfirm"))) return;
+  try {
+    const res = await api("POST", `/api/nodes/${encodeURIComponent(id)}/tailscale/logout`, {});
+    state = res.state;
+    status = res.status;
+    closeModal();
+    renderAll();
+  } catch (e) { setErr(e.message); }
 }
 
 const signingIn = new Set();
@@ -1396,16 +1635,25 @@ function openNodeModal(id) {
           <label class="field"><span>Salamander Pass</span><input id="nHyObfs" value="${esc(n.hysteria?.obfsPassword || "")}"></label>
           <label class="field"><span>Up/Down Mbps</span><input id="nHyMbps" placeholder="50/100" value="${n.hysteria?.upMbps || n.hysteria?.downMbps ? `${n.hysteria?.upMbps || 0}/${n.hysteria?.downMbps || 0}` : ""}"></label>
         </div>
-        <div id="nWgFields" class="row-3" style="margin-top:8px">
-          <label class="field"><span>WG Private Key</span><input id="nWgPriv" value="${esc(n.wireguard?.secretKey || "")}"></label>
-          <label class="field"><span>WG Public Key</span><input id="nWgPub" value="${esc(n.wireguard?.publicKey || "")}"></label>
-          <label class="field"><span>WG Addresses</span><input id="nWgAddrs" value="${esc(n.wireguard?.addresses || "172.16.0.2/32")}"></label>
+        <div id="nWgFields" class="form-stack" style="margin-top:8px">
+          <div class="row-3">
+            <label class="field"><span>WG Private Key</span><input id="nWgPriv" value="${esc(n.wireguard?.secretKey || "")}"></label>
+            <label class="field"><span>WG Public Key</span><input id="nWgPub" value="${esc(n.wireguard?.publicKey || "")}"></label>
+            <label class="field"><span>WG Addresses</span><input id="nWgAddrs" value="${esc(n.wireguard?.addresses || "")}" placeholder="172.16.0.2/32"></label>
+          </div>
+          <div class="row-3">
+            <label class="field"><span>${esc(t("wgPsk"))}</span><input id="nWgPsk" value="${esc(n.wireguard?.preSharedKey || "")}"></label>
+            <label class="field"><span>${esc(t("wgMtu"))}</span><input id="nWgMtu" type="number" min="0" value="${n.wireguard?.mtu || ""}"></label>
+            <label class="field"><span>${esc(t("wgKeepAlive"))}</span><input id="nWgKeepAlive" type="number" min="0" value="${n.wireguard?.keepAlive || ""}"></label>
+          </div>
+          <label class="field"><span>${esc(t("wgReserved"))}</span><input id="nWgReserved" value="${esc(n.wireguard?.reserved || "")}" placeholder="1,2,3"></label>
         </div>
       </div>
       <div id="nTsFields" class="form-stack" style="display:none">
         <label class="field"><span>${esc(t("tsExit"))}</span><input id="nTsExit" value="${esc(n.proto === "tailscale" ? n.address : "")}" placeholder="home-server"></label>
         <label class="field"><span>${esc(t("tsKey"))}</span><input id="nTsKey" value="${esc(n.proto === "tailscale" ? n.password : "")}" placeholder="tskey-auth-…"></label>
         <label class="field"><span>${esc(t("tsControl"))}</span><input id="nTsControl" value="${esc(n.controlURL || "")}" placeholder="https://headscale.example.com"></label>
+        <label class="field"><span>${esc(t("tsMagicDNS"))}</span><input id="nTsMagicDNS" value="${esc(n.magicDNSSuffix || "")}" placeholder="tailnet.example.com"></label>
         <div class="muted">${esc(t("tsHint"))}</div>
       </div>
       <div id="nCustomFields" style="display:none">
@@ -1426,62 +1674,103 @@ function toggleNodeFields() {
   document.getElementById("nTsFields").style.display = p === "tailscale" ? "grid" : "none";
   document.getElementById("nCustomFields").style.display = p === "custom" ? "block" : "none";
   document.getElementById("nHyFields").style.display = p === "hysteria2" ? "grid" : "none";
-  document.getElementById("nWgFields").style.display = p === "wireguard" ? "grid" : "none";
+  document.getElementById("nWgFields").style.display = p === "wireguard" ? "flex" : "none";
 }
 
 async function saveNodeModal(id) {
+  const existing = id ? (state.nodes || []).find(x => x.id === id) : null;
   const proto = document.getElementById("nProto").value;
+  const sameProto = existing && existing.proto === proto;
+  const base = sameProto ? JSON.parse(JSON.stringify(existing)) : {};
   const mbps = (document.getElementById("nHyMbps").value || "").split("/");
   const obfsPass = document.getElementById("nHyObfs").value;
   const net = document.getElementById("nNet").value;
   const pathVal = document.getElementById("nPath").value;
+  const hostVal = document.getElementById("nHost").value.trim();
+
   const node = {
+    ...base,
     id,
     proto,
     name: document.getElementById("nName").value.trim(),
-    address: document.getElementById("nAddr").value.trim(),
-    port: Number(document.getElementById("nPort").value) || 443,
-    uuid: (proto === "socks" || proto === "http") ? "" : document.getElementById("nUUID").value.trim(),
-    username: (proto === "socks" || proto === "http") ? document.getElementById("nUUID").value.trim() : "",
-    flow: proto === "vless" ? document.getElementById("nPass").value.trim() : "",
-    password: proto === "vless" ? "" : document.getElementById("nPass").value,
-    method: document.getElementById("nMethod").value.trim(),
-    encryption: "none",
-    transport: {
-      network: net,
-      headerType: "none",
-      host: net === "grpc" ? "" : document.getElementById("nHost").value.trim(),
-      authority: net === "grpc" ? document.getElementById("nHost").value.trim() : "",
-      path: net === "grpc" ? "" : pathVal,
-      serviceName: net === "grpc" ? pathVal : "",
-    },
-    tls: {
-      security: document.getElementById("nSec").value,
-      sni: document.getElementById("nSNI").value.trim(),
-      fingerprint: document.getElementById("nFP").value.trim(),
-      realityPublicKey: document.getElementById("nPBK").value.trim(),
-      realityShortId: document.getElementById("nSID").value.trim(),
-      pinnedPeerCertSha256: document.getElementById("nPin").value.trim(),
-    },
-    hysteria: {
-      hopPorts: document.getElementById("nHyPorts").value.trim(),
-      obfsType: obfsPass ? "salamander" : "",
-      obfsPassword: obfsPass,
-      upMbps: Number(mbps[0]) || 0,
-      downMbps: Number(mbps[1]) || 0,
-    },
-    wireguard: {
-      secretKey: document.getElementById("nWgPriv").value.trim(),
-      publicKey: document.getElementById("nWgPub").value.trim(),
-      addresses: document.getElementById("nWgAddrs").value.trim(),
-      mtu: 1420,
-    },
-    customJSON: document.getElementById("nCustomJSON").value,
   };
+
   if (proto === "tailscale") {
     node.address = document.getElementById("nTsExit").value.trim();
     node.password = document.getElementById("nTsKey").value.trim();
     node.controlURL = document.getElementById("nTsControl").value.trim();
+    node.magicDNSSuffix = document.getElementById("nTsMagicDNS").value.trim();
+  } else if (proto === "custom") {
+    node.customJSON = document.getElementById("nCustomJSON").value;
+  } else {
+    node.address = document.getElementById("nAddr").value.trim();
+    node.port = Number(document.getElementById("nPort").value) || 443;
+    if (proto === "socks" || proto === "http") {
+      node.username = document.getElementById("nUUID").value.trim();
+      node.password = document.getElementById("nPass").value;
+    } else if (proto === "vless") {
+      node.uuid = document.getElementById("nUUID").value.trim();
+      node.flow = document.getElementById("nPass").value.trim();
+      node.encryption = sameProto ? (base.encryption || "none") : "none";
+    } else {
+      node.uuid = document.getElementById("nUUID").value.trim();
+      node.password = document.getElementById("nPass").value;
+    }
+    node.method = document.getElementById("nMethod").value.trim();
+
+    if (proto === "vless" || proto === "vmess" || proto === "trojan") {
+      const prevT = sameProto ? (base.transport || {}) : {};
+      node.transport = {
+        ...prevT,
+        network: net,
+        headerType: prevT.headerType || "none",
+        host: net === "grpc" ? (prevT.host || "") : hostVal,
+        authority: net === "grpc" ? hostVal : (prevT.authority || ""),
+        path: net === "grpc" ? (prevT.path || "") : pathVal,
+        serviceName: net === "grpc" ? pathVal : (prevT.serviceName || ""),
+      };
+    }
+
+    if (proto === "vless" || proto === "vmess" || proto === "trojan" || proto === "socks" || proto === "http" || proto === "hysteria2") {
+      const prevTLS = sameProto ? (base.tls || {}) : {};
+      node.tls = {
+        ...prevTLS,
+        security: document.getElementById("nSec").value,
+        sni: document.getElementById("nSNI").value.trim(),
+        fingerprint: document.getElementById("nFP").value.trim(),
+        realityPublicKey: document.getElementById("nPBK").value.trim(),
+        realityShortId: document.getElementById("nSID").value.trim(),
+        pinnedPeerCertSha256: document.getElementById("nPin").value.trim(),
+      };
+    }
+
+    if (proto === "hysteria2") {
+      const prevHy = sameProto ? (base.hysteria || {}) : {};
+      node.hysteria = {
+        ...prevHy,
+        hopPorts: document.getElementById("nHyPorts").value.trim(),
+        obfsType: obfsPass ? (prevHy.obfsType || "salamander") : "",
+        obfsPassword: obfsPass,
+        upMbps: Number(mbps[0]) || 0,
+        downMbps: Number(mbps[1]) || 0,
+      };
+    }
+
+    if (proto === "wireguard") {
+      const prevWg = sameProto ? (base.wireguard || {}) : {};
+      const mtuRaw = document.getElementById("nWgMtu").value.trim();
+      const kaRaw = document.getElementById("nWgKeepAlive").value.trim();
+      node.wireguard = {
+        ...prevWg,
+        secretKey: document.getElementById("nWgPriv").value.trim(),
+        publicKey: document.getElementById("nWgPub").value.trim(),
+        addresses: document.getElementById("nWgAddrs").value.trim(),
+        preSharedKey: document.getElementById("nWgPsk").value.trim(),
+        reserved: document.getElementById("nWgReserved").value.trim(),
+        mtu: mtuRaw !== "" ? Number(mtuRaw) : (prevWg.mtu || 1420),
+        keepAlive: kaRaw !== "" ? Number(kaRaw) : 0,
+      };
+    }
   }
   try {
     const res = await api("POST", "/api/nodes", node);

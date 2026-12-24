@@ -24,11 +24,33 @@ bash openwrt/build.sh arm64 armv7 amd64
 GOFLAGS='-bench=.' bash openwrt/build.sh --test
 ```
 
-Archives are written to `openwrt/build/noxray-openwrt-<arch>.tar.gz`. The optional last command measures geo index construction and logging on the build host.
+`openwrt/build.sh --test` runs `go vet` and `go test -race` against the pinned Xray core overlay. Architecture builds write tarballs to `openwrt/build/noxray-openwrt-<arch>.tar.gz` and OpenWrt packages to `openwrt/build/noxray-<version>-<arch>.ipk` (plus `openwrt/build/noxray-<version>-<arch>.apk` when `apk mkpkg` from `apk-tools` v3 is installed on the build host). Pass `--no-pkg` if you only want the tarball.
+
+You can also run `bash openwrt/package.sh <arm64|armv7|amd64>` directly after a build, or copy `openwrt/package/noxray` into an OpenWrt SDK `package/` tree and build with `make package/noxray/compile V=s`. The optional last command above measures geo index construction and logging on the build host.
 
 ## Install on the Router
 
-Check `uname -m` on the router. Substitute your router address and architecture in the ARM64 example below. Installation restarts NoXray and retains `/etc/noxray/state.json`. Back up that file privately along with the previous package before updating. It contains credentials. On an older installation the firewall can open during the restart, so pause sensitive traffic first.
+Check `uname -m` on the router. Substitute your router address, version, and architecture in the ARM64 examples below. Installation restarts NoXray and retains `/etc/noxray/state.json`. Back up that file privately along with the previous package before updating, as it contains credentials. On an older installation the firewall can open during the restart, so pause sensitive traffic first.
+
+### Install from an `.ipk` or `.apk` package
+
+The package registers the `fw4` include script (`/usr/share/noxray/fw4-include.sh`), adds `/etc/noxray/` to `/etc/sysupgrade.conf.d/noxray.conf`, and marks `/etc/noxray/state.json` as a conffile so upgrades preserve your servers and settings.
+
+On OpenWrt with `opkg`:
+
+```bash
+scp openwrt/build/noxray-1.1.0-arm64.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 "opkg update && opkg install /tmp/noxray-1.1.0-arm64.ipk"
+```
+
+On OpenWrt 25.12+ with `apk`:
+
+```bash
+scp openwrt/build/noxray-1.1.0-arm64.apk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 "apk add --allow-untrusted /tmp/noxray-1.1.0-arm64.apk"
+```
+
+### Install from a tarball
 
 ```bash
 scp openwrt/build/noxray-openwrt-arm64.tar.gz root@192.168.1.1:/tmp/
@@ -56,16 +78,16 @@ In **Routing**, select a destination to filter the list or search by name, addre
 
 ## Tailscale
 
-In **Servers**, click **+ Add server** and choose `tailscale`. Every field is optional: an exit node, an auth key and, for Headscale, the address of your control server. Save, click **Sign in** beside the server, then open the sign-in page. With an auth key you can skip the page.
+In **Servers**, click **+ Add server** and choose `tailscale`. Every field is optional: an exit node, an auth key, a Headscale control server address, and a custom MagicDNS suffix if your Headscale server does not use `ts.net`. Save, click **Sign in** beside the server, then open the sign-in page. With an auth key you can skip the page. Click **Details** on a Tailscale server to inspect peers, DERP or direct connection paths, MagicDNS suffix, key expiry, exit-node candidates, or to log out and reset the router's local identity.
 
 - When you connect to this server, internet traffic leaves through the exit node.
-- With any other server, your Tailscale devices (`100.64.0.0/10` and `*.ts.net`) stay reachable from the LAN. **Direct** mode turns this off.
+- With any other server, your Tailscale devices (`100.64.0.0/10` and your MagicDNS domain, defaulting to `*.ts.net` or your Headscale suffix) stay reachable from the LAN. **Direct** mode turns this off.
 - In a chain Tailscale has to be the last server, and its own connection goes through the servers before it. It can't be in a group.
 - Tailscale always goes through its relay servers over TCP, so expect more latency than with the official client.
 - Only TCP and UDP reach your devices, so `ping` gets no answer. Devices are reachable over IPv4 only.
 - There is no delay test for Tailscale servers.
 
-`dnsmasq` drops private addresses in DNS answers, so `*.ts.net` names don't resolve on the LAN until you allow them:
+`dnsmasq` drops private addresses in DNS answers, so MagicDNS names do not resolve on the LAN until you allow your domain (replace `ts.net` with your Headscale MagicDNS suffix if customized). The Dashboard **Router health** card flags missing rebind entries, nftables table resets, memory pressure, flow-offloading conflicts, and expiring Tailscale keys.
 
 ```sh
 uci add_list dhcp.@dnsmasq[0].rebind_domain='ts.net'

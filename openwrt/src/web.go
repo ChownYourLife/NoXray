@@ -173,8 +173,30 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/nodes", func(w http.ResponseWriter, r *http.Request) {
+		rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		var patch map[string]json.RawMessage
+		if err := json.Unmarshal(rawBody, &patch); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		var idHolder struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rawBody, &idHolder)
+
 		var node Node
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512*1024)).Decode(&node); err != nil {
+		isNew := true
+		if idHolder.ID != "" {
+			if existing, ok := store.FindNode(idHolder.ID); ok {
+				node = existing
+				isNew = false
+			}
+		}
+		if err := applyNodePatch(&node, rawBody, patch, !isNew); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
@@ -195,19 +217,28 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		isNew := node.ID == ""
 		if isNew {
-			node.ID = newID()
+			if node.ID == "" {
+				node.ID = newID()
+			}
 		}
 		st, err := store.Update(func(s *State) error {
 			replaced := false
 			for i := range s.Nodes {
 				if s.Nodes[i].ID == node.ID {
-					if node.SubscriptionID == "" {
-						node.SubscriptionID = s.Nodes[i].SubscriptionID
+					merged := s.Nodes[i]
+					if err := applyNodePatch(&merged, rawBody, patch, true); err != nil {
+						return err
 					}
-					node.LatencyMs = s.Nodes[i].LatencyMs
-					s.Nodes[i] = node
+					if merged.Proto == "" {
+						merged.Proto = "vless"
+					}
+					if merged.SubscriptionID == "" {
+						merged.SubscriptionID = s.Nodes[i].SubscriptionID
+					}
+					merged.LatencyMs = s.Nodes[i].LatencyMs
+					node = merged
+					s.Nodes[i] = merged
 					replaced = true
 					break
 				}
@@ -241,6 +272,63 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, s)
+	})
+
+	mux.HandleFunc("POST /api/nodes/{id}/tailscale/logout", func(w http.ResponseWriter, r *http.Request) {
+		if err := engine.ResetTailscale(r.PathValue("id")); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": engine.Status(),
+			"state":  store.Snapshot(),
+		})
+	})
+
+	mux.HandleFunc("POST /api/nodes/{id}/tailscale/exit-node", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var body struct {
+			ExitNode string `json:"exitNode"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		var updated Node
+		st, err := store.Update(func(s *State) error {
+			for i := range s.Nodes {
+				if s.Nodes[i].ID == id && s.Nodes[i].Proto == "tailscale" {
+					s.Nodes[i].Address = strings.TrimSpace(body.ExitNode)
+					updated = s.Nodes[i]
+					return nil
+				}
+			}
+			return errors.New("Tailscale server not found")
+		})
+		if err != nil {
+			writeError(w, http.StatusNotFound, err)
+			return
+		}
+		stActive := engine.Status()
+		if stActive.Connected && stActive.ActiveTarget.Kind == "node" && stActive.ActiveTarget.ID == id {
+			if err := engine.connectTarget(Target{}, reloadConfig); err != nil {
+				writeError(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"node":   updated,
+			"state":  st,
+			"status": engine.Status(),
+		})
+	})
+
+	mux.HandleFunc("POST /api/firewall/reapply", func(w http.ResponseWriter, r *http.Request) {
+		if err := engine.ReapplyFirewall(); err != nil {
+			writeError(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, engine.Status())
 	})
 
 	mux.HandleFunc("POST /api/nodes/{id}/duplicate", func(w http.ResponseWriter, r *http.Request) {
@@ -912,6 +1000,69 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// applyNodePatch merges a JSON node payload onto dst. For existing nodes,
+// omitted top-level and nested object keys are preserved so partial edits
+// (such as renaming an imported WireGuard or VLESS node) never discard fields
+// that the editor does not expose or did not send.
+func applyNodePatch(dst *Node, rawBody []byte, patch map[string]json.RawMessage, existing bool) error {
+	if !existing {
+		return json.Unmarshal(rawBody, dst)
+	}
+	origProto := dst.Proto
+	if rawProto, ok := patch["proto"]; ok {
+		var nextProto string
+		if err := json.Unmarshal(rawProto, &nextProto); err != nil {
+			return err
+		}
+		if nextProto != "" && origProto != "" && nextProto != origProto {
+			// Protocol changed explicitly: replace protocol-specific fields while keeping identity/metadata.
+			subID := dst.SubscriptionID
+			lat := dst.LatencyMs
+			id := dst.ID
+			*dst = Node{}
+			if err := json.Unmarshal(rawBody, dst); err != nil {
+				return err
+			}
+			dst.ID = id
+			if dst.SubscriptionID == "" {
+				dst.SubscriptionID = subID
+			}
+			dst.LatencyMs = lat
+			return nil
+		}
+	}
+
+	// Start from existing struct: json.Unmarshal updates only fields present in
+	// rawBody and preserves omitted fields at both top-level and nested structs.
+	// Guard against explicit null nested objects wiping existing sub-structs.
+	base := *dst
+	if err := json.Unmarshal(rawBody, dst); err != nil {
+		return err
+	}
+	isNullRaw := func(key string) bool {
+		raw, ok := patch[key]
+		return ok && strings.TrimSpace(string(raw)) == "null"
+	}
+	if isNullRaw("transport") {
+		dst.Transport = base.Transport
+	}
+	if isNullRaw("tls") {
+		dst.TLS = base.TLS
+	}
+	if isNullRaw("hysteria") {
+		dst.Hysteria = base.Hysteria
+	}
+	if isNullRaw("wireguard") {
+		dst.WireGuard = base.WireGuard
+	}
+	dst.ID = base.ID
+	if dst.SubscriptionID == "" {
+		dst.SubscriptionID = base.SubscriptionID
+	}
+	dst.LatencyMs = base.LatencyMs
+	return nil
 }
 
 func renderFaviconSVG(st StatusSnapshot) string {
