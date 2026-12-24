@@ -1,10 +1,11 @@
 # Tests the OpenWrt client against NoDelay's Xray core, builds it for arm64, armv7 and amd64, and
 # uploads the archives as one artifact. Runs on every push that touches the client or the core pin,
-# on any branch, and from the Actions tab.
+# on any branch, from the Actions tab, and when called by release.yml.
 name: OpenWrt build
 
 on:
   workflow_dispatch:
+  workflow_call:
   push:
     paths:
       - "openwrt/**"
@@ -25,7 +26,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version: "1.27.4"
           cache: false
 
       # The Go tests only compile inside the Xray source tree, where build.sh copies them.
@@ -35,5 +36,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: noxray-openwrt
-          path: openwrt/build/noxray-openwrt-*.tar.gz
+          path: |
+            openwrt/build/noxray-openwrt-*.tar.gz
+            openwrt/build/noxray-*.ipk
+            openwrt/build/noxray-*.apk
           if-no-files-found: error

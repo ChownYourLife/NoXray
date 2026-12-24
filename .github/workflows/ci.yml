@@ -1,0 +1,90 @@
+# Pull request and push CI quality gate: runs Flutter analysis and tests, Swift tests and helper
+# build, OpenWrt Go vet + race tests, and Tailscale Go outbound vet + race tests.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    name: Flutter analyze & test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Fetch packages
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Test
+        working-directory: app
+        run: flutter test
+
+  swift:
+    name: Swift test & helper build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Swift package tests
+        run: swift test
+
+      - name: Build universal NoXrayHelper
+        run: |
+          swift build -c release --arch arm64 --arch x86_64 --product NoXrayHelper
+          bin_dir="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+          archs="$(lipo -archs "$bin_dir/NoXrayHelper")"
+          echo "NoXrayHelper archs: $archs"
+          [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
+
+  openwrt:
+    name: OpenWrt Go vet & race tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Vet and race-test OpenWrt package
+        run: bash openwrt/build.sh --test
+
+  tailscale:
+    name: Tailscale outbound Go vet & race tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Vet and race-test Tailscale outbound
+        run: bash app/tool/overlay.sh --test -count=1
