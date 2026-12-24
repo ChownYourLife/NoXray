@@ -9,4 +9,13 @@
     <string name="disconnect">Disconnect</string>
     <string name="widget_description">Connect or disconnect with one tap</string>
     <string name="automation_off">Turn on “Allow automation apps” in NoXray’s settings first.</string>
+    <string name="notif_channel_vpn">VPN status</string>
+    <string name="notif_channel_vpn_description">Shows when NoXray is connected or holding the kill switch, with a Disconnect button.</string>
+    <string name="notif_channel_alerts">VPN alerts</string>
+    <string name="notif_channel_alerts_description">Alerts when the VPN pauses or needs attention, such as reselecting apps.</string>
+    <string name="notif_connecting">Connecting to %1$s…</string>
+    <string name="notif_connected">Connected to %1$s</string>
+    <string name="notif_blocking">In-app kill switch is blocking traffic while NoXray holds the tunnel. Disconnecting releases the tunnel; for system-wide lockdown while closed, use Android Always-on VPN.</string>
+    <string name="notif_only_apps_empty_title">Selected apps not found</string>
+    <string name="notif_only_apps_empty">None of your selected apps are installed. VPN paused instead of routing all apps. Open NoXray to reselect apps.</string>
 </resources>

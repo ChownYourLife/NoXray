@@ -159,8 +159,12 @@ func TestOutbound(t *testing.T) {
 	if err := <-signedIn; err != nil {
 		t.Fatal(err)
 	}
-	if s := readStatus(); s != (tailscale.Status{State: "signed-in"}) {
+	if s := readStatus(); s.State != "signed-in" || s.URL != "" || s.Message != "" {
 		t.Error("after signing in: ", s)
+	} else if s.MagicDNSSuffix != "tail-scale.ts.net" {
+		t.Errorf("MagicDNSSuffix = %q, want tail-scale.ts.net", s.MagicDNSSuffix)
+	} else if len(s.Peers) == 0 {
+		t.Errorf("expected peer snapshot in status.json, got none: %+v", s)
 	}
 	if err := try(x, "peer.tail-scale.ts.net", 7); err != nil {
 		t.Error("peer by name: ", err)
@@ -376,5 +380,90 @@ func TestChain(t *testing.T) {
 	}
 	if control.NumNodes() != nodes {
 		t.Error("signed in without the outbound in front of it")
+	}
+}
+
+// TestCustomMagicDNSSuffix verifies that Headscale / custom MagicDNS domains (not ending in ts.net)
+// resolve peers by FQDN and publish the custom suffix in status.json.
+func TestCustomMagicDNSSuffix(t *testing.T) {
+	netns.SetEnabled(false)
+	defer netns.SetEnabled(true)
+	const customDomain = "headscale.internal"
+	control := &testcontrol.Server{
+		DERPMap:        integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
+		DNSConfig:      &tailcfg.DNSConfig{Proxied: true, Domains: []string{customDomain}},
+		MagicDNSDomain: customDomain,
+		AllOnline:      true,
+		Logf:           logger.Discard,
+	}
+	control.HTTPTestServer = httptest.NewServer(control)
+	defer control.HTTPTestServer.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	peer := &tsnet.Server{Dir: t.TempDir(), Hostname: "nas", ControlURL: control.BaseURL(), UserLogf: logger.Discard}
+	defer peer.Close()
+	if _, err := peer.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := peer.Listen("tcp", ":7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go echo(c)
+		}
+	}()
+
+	state := t.TempDir()
+	settings, _ := json.Marshal(map[string]string{
+		"stateDir": state, "hostname": "noxray", "controlUrl": control.BaseURL(),
+	})
+	config, err := serial.LoadJSONConfig(strings.NewReader(fmt.Sprintf(
+		`{"log":{"loglevel":"warning"},"outbounds":[{"protocol":"tailscale","settings":%s}]}`, settings)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := core.New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+
+	c, err := core.Dial(ctx, instance, xnet.TCPDestination(xnet.ParseAddress("nas."+customDomain), 7))
+	if err != nil {
+		t.Fatalf("dial custom MagicDNS FQDN: %v", err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(20 * time.Second))
+	if _, err := c.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(c, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "ping" {
+		t.Fatalf("got %q, want ping", buf)
+	}
+
+	b, err := os.ReadFile(filepath.Join(state, tailscale.StatusFile))
+	if err != nil {
+		t.Fatalf("read status.json: %v", err)
+	}
+	var st tailscale.Status
+	if err := json.Unmarshal(b, &st); err != nil {
+		t.Fatalf("unmarshal status.json: %v", err)
+	}
+	if st.MagicDNSSuffix != customDomain {
+		t.Fatalf("status.json magicDnsSuffix = %q, want %q", st.MagicDNSSuffix, customDomain)
 	}
 }

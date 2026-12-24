@@ -8,4 +8,13 @@
     <string name="disconnect">قطع اتصال</string>
     <string name="widget_description">اتصال یا قطع اتصال با یک لمس</string>
     <string name="automation_off">اول «اجازه به برنامه‌های خودکارسازی» را در تنظیمات NoXray روشن کنید.</string>
+    <string name="notif_channel_vpn">وضعیت VPN</string>
+    <string name="notif_channel_vpn_description">هنگام اتصال یا فعال بودن کیل‌سوییچ NoXray، وضعیت و دکمهٔ قطع اتصال را نشان می‌دهد.</string>
+    <string name="notif_channel_alerts">هشدارهای VPN</string>
+    <string name="notif_channel_alerts_description">هشدارهایی هنگام توقف VPN یا نیاز به انتخاب دوبارهٔ برنامه‌ها.</string>
+    <string name="notif_connecting">در حال اتصال به %1$s…</string>
+    <string name="notif_connected">متصل به %1$s</string>
+    <string name="notif_blocking">کیل‌سوییچ درون‌برنامه‌ای تا زمانی که NoXray تونل را نگه دارد ترافیک را مسدود می‌کند. قطع اتصال تونل را آزاد می‌کند؛ برای قفل سیستمی هنگام بسته بودن برنامه از Always-on VPN اندروید استفاده کنید.</string>
+    <string name="notif_only_apps_empty_title">برنامه‌های انتخاب‌شده پیدا نشدند</string>
+    <string name="notif_only_apps_empty">هیچ‌کدام از برنامه‌های انتخاب‌شده نصب نیستند. برای جلوگیری از عبور همهٔ برنامه‌ها، VPN متوقف شد. NoXray را باز کنید و برنامه‌ها را دوباره انتخاب کنید.</string>
 </resources>

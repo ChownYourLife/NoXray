@@ -1,11 +1,14 @@
 package io.github.chownyourlife.noxray
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -68,6 +71,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 // The geo files are 28 MB: copied off the main thread.
                 "prepare" -> background({ call.argument<String>("assets")?.let(::copyGeoFiles) }) {
+                    requestNotificationPermissionIfNeeded()
                     val consent = VpnService.prepare(this)
                     if (consent == null) {
                         result.success(true)
@@ -79,7 +83,8 @@ class MainActivity : FlutterActivity() {
                 }
                 "start" -> {
                     val start = JSONObject(call.arguments as Map<*, *>).toString()
-                    startService(Intent(this, NoXrayVpnService::class.java).putExtra(NoXrayVpnService.EXTRA_START, start))
+                    val intent = Intent(this, NoXrayVpnService::class.java).putExtra(NoXrayVpnService.EXTRA_START, start)
+                    NoXrayVpnService.startServiceCompat(this, intent)
                     result.success(null)
                 }
                 "stop" -> {
@@ -186,8 +191,18 @@ class MainActivity : FlutterActivity() {
         null
     }
 
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        if (notificationPermissionRequested) return
+        notificationPermissionRequested = true
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION)
+    }
+
     companion object {
         private const val VPN_CONSENT = 0x4e58
+        private const val NOTIFICATION_PERMISSION = 0x4e5a
+        private var notificationPermissionRequested = false
         private val pool = Executors.newCachedThreadPool()
     }
 }
