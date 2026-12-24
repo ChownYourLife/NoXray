@@ -18,6 +18,7 @@ import 'package:noxray/platform/core_manager.dart';
 import 'package:noxray/platform/mac_helper.dart';
 import 'package:noxray/platform/system.dart';
 import 'package:noxray/platform/xray_tun.dart';
+import 'package:noxray/state/app_state.dart';
 
 const uuid = '00000000-0000-4000-8000-000000000001';
 
@@ -1288,5 +1289,167 @@ void main() {
       }
       if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
     }
+  }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
+
+  test('Auto balancer caps at 32 eligible servers when a 33rd is present and tracks failover choice & reason', () {
+    Paths.base = Directory.systemTemp.createTempSync('noxray-auto-cap').path;
+    final state = AppState();
+    addTearDown(state.dispose);
+
+    // 33 eligible servers plus 1 Tailscale node and 1 provider notice (both excluded from Auto).
+    final eligible = [
+      for (var i = 1; i <= 33; i++)
+        ProxyLink.parse('trojan://pw$i@node$i.example:443#Server$i'),
+    ];
+    final tailscale = Node()
+      ..name = 'TailscaleExit'
+      ..proto = ProxyProtocol.tailscale
+      ..address = 'home';
+    final notice = ProxyLink.parse('vless://$uuid@127.0.0.1:1?security=none#Expire%3A%202027-01-01');
+    state.store.nodes = [...eligible, tailscale, notice];
+
+    final builder = XrayConfigBuilder(state.store);
+    expect(builder.eligibleAutoNodes().length, 33);
+    expect(builder.autoCandidates().length, XrayConfigBuilder.autoCandidateLimit);
+    expect(builder.autoCandidates().map((n) => n.id), isNot(contains(eligible.last.id)),
+        reason: '33rd eligible server is excluded by the 32-server Auto cap');
+    expect(state.autoEligibleCount, 33);
+    expect(state.autoConsideredCount, 32);
+    expect(state.autoCapLimit, 32);
+    expect(state.autoIsCapped, isTrue);
+    expect(state.balancerTotalEligibleCount(const Target.auto()), 33);
+    expect(state.balancerEligibleCount(const Target.auto()), 32);
+    expect(state.detailOf(const Target.auto()), contains('32 of 33'));
+
+    // Built Auto config includes exactly 32 balancer members and observatory probe targets.
+    final config = builder.buildMain(const Target.auto());
+    final balancers = (at(config, ['routing', 'balancers']) as List).cast<Json>();
+    expect(balancers.single['selector'], hasLength(32));
+    expect((balancers.single['selector'] as List).first, 'proxy.m0');
+    expect((balancers.single['selector'] as List).last, 'proxy.m31');
+    expect(balancers.single['fallbackTag'], 'proxy.m0');
+    expect(at(config, ['observatory', 'subjectSelector']), hasLength(32));
+
+    // Simulate initial choice on member 0 followed by an outage failover to member 1.
+    state.observeAccessLineForTest(
+      '2026/12/24 10:00:00.000000 from 127.0.0.1:50001 accepted tcp:example.com:443 [http-in -> proxy.m0]',
+      runningTarget: const Target.auto(),
+    );
+    expect(state.autoActiveNodeId, eligible[0].id);
+    expect(state.activeBalancerNode?.id, eligible[0].id);
+    expect(state.balancerSwitchReason, 'Initial selection');
+    expect(state.balancerSwitchedAt, isNotNull);
+
+    final firstSwitchTime = state.balancerSwitchedAt!;
+    state.observeAccessLineForTest(
+      '2026/12/24 10:01:05.000000 from 127.0.0.1:50002 accepted tcp:example.com:443 [http-in -> proxy.m1]',
+      runningTarget: const Target.auto(),
+    );
+    expect(state.autoActiveNodeId, eligible[1].id);
+    expect(state.activeBalancerNode?.id, eligible[1].id);
+    expect(state.balancerSwitchReason, 'Failover / faster server');
+    expect(state.balancerSwitchedAt!.isAfter(firstSwitchTime), isTrue);
+
+    // Also verify failover visibility for a named failover group.
+    final group = ProxyChain()
+      ..id = 'grp-auto-vis'
+      ..name = 'BackupGroup'
+      ..strategy = 'leastPing'
+      ..hops = [eligible[0].id, eligible[1].id, eligible[2].id];
+    state.store.chains = [group];
+    expect(state.balancerEligibleCount(Target.chain(group.id)), 3);
+    state.observeAccessLineForTest(
+      '2026/12/24 10:02:00.000000 from 127.0.0.1:50003 accepted tcp:example.com:443 [http-in -> proxy.m2]',
+      runningTarget: Target.chain(group.id),
+    );
+    expect(state.activeBalancerNode?.id, eligible[2].id);
+    expect(state.balancerSwitchReason, 'Initial selection');
+  });
+
+  test('Auto balancer fails over to a healthy member when the primary member suffers an outage (live core)', () async {
+    final probeServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => probeServer.close(force: true));
+    probeServer.listen((req) {
+      req.response.statusCode = 204;
+      req.response.close();
+    });
+
+    final healthyEcho = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => healthyEcho.close(force: true));
+    healthyEcho.listen((req) {
+      req.response.write('via-healthy-member');
+      req.response.close();
+    });
+
+    final ports = await Net.freePorts(4, udp: true);
+    // Build 33 eligible servers; index 0 is dead (unreachable port), index 1 will be healthy,
+    // and index 32 (the 33rd server) verifies the 32-server cap is accepted and enforced.
+    final nodes = [
+      for (var i = 0; i < 33; i++)
+        ProxyLink.parse('trojan://pw@127.0.0.1:${ports[3]}?security=none#Srv${i + 1}'),
+    ];
+    final store = AppStore()
+      ..nodes = nodes
+      ..routing.bypassIran = false
+      ..routing.bypassLAN = false
+      ..settings.inbound.socksPort = ports[0]
+      ..settings.inbound.httpPort = ports[1]
+      ..settings.latencyTestURL = 'http://127.0.0.1:${probeServer.port}/generate_204';
+
+    final config = XrayConfigBuilder(store).buildMain(const Target.auto());
+    // Speed up observatory probe interval for the live outage test.
+    (config['observatory'] as Map)['probeInterval'] = '1s';
+    final outbounds = (config['outbounds'] as List).cast<Json>();
+    expect(outbounds.where((o) => '${o['tag']}'.startsWith('proxy.m')).length, 32);
+
+    // Replace member outbounds: proxy.m0 -> dead/blackhole (outage), proxy.m1 -> healthy freedom
+    // redirecting to healthyEcho (and probeServer works via freedom for m1 while dead for others).
+    for (final o in outbounds) {
+      final tag = '${o['tag']}';
+      if (!tag.startsWith('proxy.m')) continue;
+      o.remove('streamSettings');
+      if (tag == 'proxy.m1') {
+        o['protocol'] = 'freedom';
+        o['settings'] = <String, dynamic>{};
+      } else {
+        o['protocol'] = 'freedom';
+        o['settings'] = {
+          'firewall': [
+            {'action': 'block', 'logLevel': 'none'}
+          ]
+        };
+      }
+    }
+
+    final dir = Directory.systemTemp.createTempSync('noxray-failover-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(config));
+    final xray = await Process.start(core.path, ['run', '-c', file.path],
+        environment: {'XRAY_LOCATION_ASSET': core.parent.path});
+    unawaited(xray.stdout.drain<void>());
+    unawaited(xray.stderr.drain<void>());
+    addTearDown(() async {
+      xray.kill();
+      await xray.exitCode;
+    });
+
+    expect(await Net.waitForPort(ports[1], const Duration(seconds: 5)), isTrue);
+    // Wait up to 8s for observatory to detect proxy.m0 outage and route traffic through healthy proxy.m1.
+    String? body;
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final res = await httpGet(Uri.http('127.0.0.1:${healthyEcho.port}', '/'),
+            proxyPort: ports[1], timeout: const Duration(seconds: 2));
+        if (res.ok) {
+          body = utf8.decode(res.body);
+          break;
+        }
+      } on Object {
+        // Observatory still probing.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    expect(body, 'via-healthy-member', reason: 'Auto balancer must fail over from dead proxy.m0 to healthy proxy.m1');
   }, skip: core.existsSync() ? false : 'build the core first (tool/build_core.sh)');
 }
