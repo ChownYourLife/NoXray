@@ -1,4 +1,4 @@
-# Builds NoXray for Windows, macOS, Linux and Android and publishes them as a GitHub release.
+# Builds NoXray for Windows, macOS, Linux, Android and OpenWrt and publishes them as a GitHub release.
 # Push a tag that matches pubspec.yaml's version to run it:  git tag v2.2.0 && git push origin v2.2.0
 name: Release
 
@@ -29,6 +29,10 @@ jobs:
     needs: version
     uses: ./.github/workflows/linux.yml
 
+  openwrt:
+    needs: version
+    uses: ./.github/workflows/openwrt.yml
+
   macos:
     needs: version
     runs-on: macos-latest
@@ -38,7 +42,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: stable
+          go-version: "1.27.4"
           cache: false
 
       - uses: subosito/flutter-action@v2
@@ -73,7 +77,7 @@ jobs:
         working-directory: app
         env:
           NOXRAY_SIGN_IDENTITY: ${{ secrets.MACOS_CERT_P12 && secrets.MACOS_SIGN_IDENTITY || '' }}
-        run: bash tool/build_macos.sh
+        run: bash tool/build_macos.sh --universal
 
       - name: Zip
         run: ditto -c -k --keepParent app/build/macos/Build/Products/Release/*.app NoXray-macos.zip
@@ -106,7 +110,7 @@ jobs:
       require-release-key: true
 
   release:
-    needs: [windows, macos, linux, android]
+    needs: [windows, macos, linux, android, openwrt]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -124,6 +128,13 @@ jobs:
           mkdir out
           (cd dist/NoXray-windows-x64 && zip -qr ../../out/NoXray-windows-x64.zip .)
           mv dist/NoXray-windows-x64-setup/NoXray-windows-x64-setup.exe dist/NoXray-macos/NoXray-macos.zip dist/NoXray-linux-x64/NoXray-linux-x64.tar.gz dist/NoXray-android/NoXray-android.apk out/
+          shopt -s nullglob
+          openwrt_files=(dist/noxray-openwrt/*)
+          if [ "${#openwrt_files[@]}" -eq 0 ]; then
+            echo "::error::No OpenWrt release artifacts found in dist/noxray-openwrt" >&2
+            exit 1
+          fi
+          mv "${openwrt_files[@]}" out/
           cd out
           sha256sum * > SHA256SUMS.txt
           if [ -n "$GPG_PRIVATE_KEY" ]; then
