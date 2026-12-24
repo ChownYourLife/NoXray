@@ -46,17 +46,59 @@ class GpuFrameGuard {
     return sorted[idx];
   }
 
+  TimingsCallback? _callback;
+  VoidCallback? _plainLookListener;
+  AppState? _attachedState;
+
+  /// Whether the scheduler timings callback is currently registered.
+  bool get isAttached => _callback != null;
+
   void attach(AppState state) {
     if (const bool.fromEnvironment('DISABLE_GPU_GUARD') || !NX.glass || state.plainLookForced) return;
-    SchedulerBinding.instance.addTimingsCallback((List<FrameTiming> timings) {
-      if (state.plainLook.value || state.plainLookAutoDismissed) return;
+    if (state.plainLook.value || state.plainLookAutoDismissed) return;
+    detach();
+    _attachedState = state;
+    void onPlainLookChanged() {
+      if (state.plainLook.value || state.plainLookAutoDismissed) {
+        detach();
+      }
+    }
+
+    _plainLookListener = onPlainLookChanged;
+    state.plainLook.addListener(onPlainLookChanged);
+
+    void onTimings(List<FrameTiming> timings) {
+      if (state.plainLook.value || state.plainLookAutoDismissed) {
+        detach();
+        return;
+      }
       for (final t in timings) {
         final ms = t.rasterDuration.inMicroseconds / 1000.0;
         if (recordRasterMs(ms)) {
+          detach();
           state.activateAutoPlainLook(p90RasterMs);
           break;
         }
       }
-    });
+    }
+
+    _callback = onTimings;
+    SchedulerBinding.instance.addTimingsCallback(onTimings);
+  }
+
+  /// Unregisters the frame timings callback and any AppState listener.
+  void detach() {
+    final cb = _callback;
+    if (cb != null) {
+      _callback = null;
+      SchedulerBinding.instance.removeTimingsCallback(cb);
+    }
+    final listener = _plainLookListener;
+    final state = _attachedState;
+    if (listener != null && state != null) {
+      state.plainLook.removeListener(listener);
+    }
+    _plainLookListener = null;
+    _attachedState = null;
   }
 }

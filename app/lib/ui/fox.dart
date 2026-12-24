@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../l10n/l10n.dart';
@@ -106,12 +107,16 @@ class FoxConnectButton extends StatefulWidget {
     this.stage,
     this.failedStage,
     this.size = 148,
+    this.idleLabel,
   });
   final ConnStatus status;
   final ConnectStage? stage;
   final ConnectStage? failedStage;
   final VoidCallback onPressed;
   final double size;
+
+  /// Optional override for the idle label (e.g. "Import" when no servers are added yet).
+  final String? idleLabel;
 
   @override
   State<FoxConnectButton> createState() => _FoxConnectButtonState();
@@ -152,7 +157,9 @@ class _FoxConnectButtonState extends State<FoxConnectButton> with SingleTickerPr
   Widget build(BuildContext context) {
     final connected = widget.status == ConnStatus.connected;
     final on = connected || widget.status == ConnStatus.connecting;
-    final label = widget.status == ConnStatus.connecting ? tr('Cancel') : (on ? tr('Disconnect') : tr('Connect'));
+    final label = widget.status == ConnStatus.connecting
+        ? tr('Cancel')
+        : (on ? tr('Disconnect') : (widget.idleLabel ?? tr('Connect')));
     // Pressing it while connecting cancels; only a disconnect in progress can't be interrupted.
     final locked = widget.status == ConnStatus.disconnecting;
     // Always keep the NoDelay fox colours; disconnected stays crisp and inviting, never greyed out.

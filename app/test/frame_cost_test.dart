@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,6 +197,22 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  testWidgets('stationary GlassSurface does not schedule perpetual post-frame loops', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(width: 140, height: 48, child: GlassSurface(child: Text('Static'))),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    // After initial paint + one post-frame check, no frame should remain scheduled on idle glass.
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 }
 

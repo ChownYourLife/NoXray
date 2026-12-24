@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -44,11 +45,22 @@ class SettingsPage extends StatelessWidget {
             onChanged: (v) => state.mutate((s) => s.settings.hotSwap = v, aspects: const {AppAspect.settings}),
           ),
         if (NX.glass)
-          SettingSwitch(
-            title: tr('Plain look'),
-            subtitle: tr('No glass, blur or shaders. Use it if the window is blank, black or slow. If you can\'t reach this switch, start NoXray with --plain.'),
-            value: state.store.settings.plainLook,
-            onChanged: state.setPlainLook,
+          ValueListenableBuilder<bool>(
+            valueListenable: state.plainLook,
+            builder: (context, plainActive, _) {
+              final autoFallback = plainActive && !state.plainLookForced && !state.store.settings.plainLook;
+              final subtitle = state.plainLookForced
+                  ? tr('Forced on by --plain or NOXRAY_PLAIN=1.')
+                  : autoFallback
+                      ? tr('Turned on automatically after slow frames. Turn it off to restore glass effects.')
+                      : tr('No glass, blur or shaders. Use it if the window is blank, black or slow. If you can\'t reach this switch, start NoXray with --plain.');
+              return SettingSwitch(
+                title: tr('Plain look'),
+                subtitle: subtitle,
+                value: plainActive,
+                onChanged: state.plainLookForced ? null : state.setPlainLook,
+              );
+            },
           ),
         if (Platform.isAndroid) ...[
           SettingSwitch(
@@ -784,14 +796,26 @@ class _CoreSection extends StatelessWidget {
               const SizedBox(height: 8),
               TextFormField(
                 initialValue: s.geoipURL,
+                textDirection: TextDirection.ltr,
+                keyboardType: TextInputType.url,
                 onChanged: (v) => state.mutate((x) => x.settings.geoipURL = v.trim()),
-                decoration: InputDecoration(labelText: tr('geoip.dat address'), hintText: 'https://…/geoip.dat'),
+                decoration: InputDecoration(
+                  labelText: tr('geoip.dat address'),
+                  hintText: 'https://…/geoip.dat',
+                  hintTextDirection: TextDirection.ltr,
+                ),
               ),
               const SizedBox(height: 8),
               TextFormField(
                 initialValue: s.geositeURL,
+                textDirection: TextDirection.ltr,
+                keyboardType: TextInputType.url,
                 onChanged: (v) => state.mutate((x) => x.settings.geositeURL = v.trim()),
-                decoration: InputDecoration(labelText: tr('geosite.dat address'), hintText: 'https://…/geosite.dat'),
+                decoration: InputDecoration(
+                  labelText: tr('geosite.dat address'),
+                  hintText: 'https://…/geosite.dat',
+                  hintTextDirection: TextDirection.ltr,
+                ),
               ),
             ],
           ]),
@@ -889,9 +913,11 @@ class _TemplateEditorState extends State<_TemplateEditor> {
               controller: _text,
               minLines: 12,
               maxLines: 20,
-              style: const TextStyle(fontFamily: 'Menlo', fontSize: 12.5),
+              textDirection: TextDirection.ltr,
+              style: NX.mono.copyWith(fontSize: 12.5),
               decoration: InputDecoration(
                 hintText: '{\n  "outbounds": [{"tag": "tor", "protocol": "socks", "settings": {"address": "127.0.0.1", "port": 9050}}],\n  "routing": {"rules": [{"type": "field", "domain": ["domain:onion"], "outboundTag": "tor"}]}\n}',
+                hintTextDirection: TextDirection.ltr,
                 errorText: _error,
                 errorMaxLines: 3,
               ),

@@ -20,12 +20,15 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/gestures.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:noxray/core/access_log.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/main.dart';
 import 'package:noxray/platform/system.dart';
 import 'package:noxray/state/app_state.dart';
+import 'package:noxray/state/log_store.dart';
 import 'package:noxray/ui/liquid_glass.dart';
 import 'package:noxray/ui/theme.dart';
 import 'package:window_manager/window_manager.dart';
@@ -34,6 +37,12 @@ const _benchDir = String.fromEnvironment('BENCH_DIR');
 
 class _BenchState extends AppState {
   void poke() => notifyListeners();
+
+  void pushConnection(ConnectionEntry entry) {
+    connections.add(entry);
+    if (connections.length > 500) connections.removeRange(0, connections.length - 500);
+    connectionsVersion.value++;
+  }
 
   // Quitting the bench must leave the real app's connection alone: the app's own teardown stops any
   // TUN it finds running and restores the system DNS.
@@ -115,9 +124,14 @@ Future<void> _wide() async {
   await _scenario('wide settings scroll', _scrollDownUp);
   await _go('Routing');
   await _scenario('wide routing scroll', _scrollDownUp);
+  await _go('Connections');
+  await _scenario('wide connections live updates', _liveConnectionsUpdates);
+  await _scenario('wide connections scroll', _scrollDownUp);
+  await _go('Logs');
+  await _scenario('wide logs live updates', _liveLogsUpdates);
   await _go('Dashboard');
   await _scenario('wide page switching', () async {
-    for (final s in ['Servers', 'Subscriptions', 'Chains', 'Routing', 'Logs', 'Settings', 'Dashboard']) {
+    for (final s in ['Servers', 'Subscriptions', 'Chains', 'Routing', 'Connections', 'Logs', 'Settings', 'Dashboard']) {
       _tap(s);
       await _ms(450);
     }
@@ -126,6 +140,44 @@ Future<void> _wide() async {
   // Phone-sized window (compact layout with the floating tab bar).
   await windowManager.setSize(const Size(420, 880));
   await _ms(1200);
+}
+
+Future<void> _liveConnectionsUpdates() async {
+  const hosts = ['api.github.com', 'cdn.example.net', 'video.example.org', 'auth.example.com', 'dns.google'];
+  const apps = ['Browser', 'curl', 'Telegram', 'Code'];
+  const routes = ['proxy', 'direct', 'block'];
+  for (var batch = 0; batch < 16; batch++) {
+    for (var j = 0; j < 25; j++) {
+      final n = batch * 25 + j;
+      _state.pushConnection(ConnectionEntry(
+        time: DateTime.now(),
+        network: n % 5 == 0 ? 'udp' : 'tcp',
+        host: hosts[n % hosts.length],
+        port: n % 5 == 0 ? 443 : (n % 2 == 0 ? 443 : 80),
+        inbound: 'http-in',
+        outbound: routes[n % routes.length],
+        sourceHost: '127.0.0.1',
+        sourcePort: 40000 + (n % 20000),
+        app: apps[n % apps.length],
+      ));
+    }
+    await _ms(150);
+  }
+}
+
+Future<void> _liveLogsUpdates() async {
+  for (var batch = 0; batch < 25; batch++) {
+    for (var j = 0; j < 40; j++) {
+      final n = batch * 40 + j;
+      final level = switch (n % 10) {
+        0 => LogLevel.warning,
+        9 => LogLevel.error,
+        _ => LogLevel.info,
+      };
+      _state.logs.add('bench[$n] accepted tcp:node${n % 20}.example.com:443 [http-in -> proxy]', level);
+    }
+    await _ms(100);
+  }
 }
 
 /// To the console (logcat on a phone) and to `<dir>/bench.log`, which the GPU script reads.

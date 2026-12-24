@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../core/config_builder.dart';
@@ -311,7 +312,10 @@ class _NodeEditorState extends State<NodeEditor> {
                   controller: _link,
                   textDirection: TextDirection.ltr,
                   style: NX.mono.copyWith(fontSize: 12.5),
-                  decoration: InputDecoration(hintText: tr('Paste a vless://, vmess://, trojan://, ss://, hy2:// … link')),
+                  decoration: InputDecoration(
+                    hintText: tr('Paste a vless://, vmess://, trojan://, ss://, hy2:// … link'),
+                    hintTextDirection: TextDirection.ltr,
+                  ),
                   onSubmitted: _fillFromLink,
                 ),
               ),

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';

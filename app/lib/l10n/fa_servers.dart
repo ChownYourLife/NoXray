@@ -164,4 +164,7 @@ const faServers = <String, String>{
   'Control server (optional)': 'سرور کنترل (اختیاری)',
   'Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.':
       'بعد از ذخیره، مرورگر برای ورود باز می‌شود، مگر اینکه کلید ورود بدهید. اگر این سرور را انتخاب کنید، ترافیک اینترنت از نود خروجی رد می‌شود (اگر خالی بگذارید، اولین نود آنلاین). دستگاه‌های Tailscale شما با هر سروری در دسترس می‌مانند.',
+  'Incomplete': 'ناقص',
+  'Missing server': 'سرور ناموجود',
+  'Replace': 'جایگزینی',
 };

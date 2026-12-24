@@ -1,5 +1,6 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -672,8 +673,13 @@ class _RuleEditorState extends State<_RuleEditor> {
               Expanded(
                 child: TextFormField(
                   initialValue: rule.ports,
+                  textDirection: TextDirection.ltr,
                   onChanged: (v) => rule.ports = v.trim(),
-                  decoration: InputDecoration(labelText: tr('Ports'), hintText: tr('443 or 1000-2000,8443')),
+                  decoration: InputDecoration(
+                    labelText: tr('Ports'),
+                    hintText: tr('443 or 1000-2000,8443'),
+                    hintTextDirection: TextDirection.ltr,
+                  ),
                 ),
               ),
               const SizedBox(width: 10),

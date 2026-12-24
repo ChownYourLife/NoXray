@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' as ui show AppExitResponse, Image;
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -84,6 +85,7 @@ class _NoXrayAppState extends State<NoXrayApp> {
               theme: buildTheme(),
               locale: Locale(language),
               supportedLocales: const [Locale('en'), Locale('fa')],
+              // ignore: deprecated_member_use
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               // The interface is always dark, so glass takes the dark tone whatever the system appearance.
               builder: NX.glass
@@ -145,7 +147,9 @@ class _LanguageCrossFadeState extends State<_LanguageCrossFade> with SingleTicke
     final boundary = _boundary.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null ||
         !boundary.hasSize ||
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) return;
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) {
+      return;
+    }
     final ui.Image picture;
     try {
       picture = boundary.toImageSync(pixelRatio: View.of(context).devicePixelRatio);

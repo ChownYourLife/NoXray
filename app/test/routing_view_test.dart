@@ -1,6 +1,7 @@
 // Visual routing (ported from the OpenWrt web UI): flow tiles count and filter rules, on phone and desktop, LTR and RTL.
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/models.dart';

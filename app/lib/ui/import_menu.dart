@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:window_manager/window_manager.dart';
@@ -92,8 +93,9 @@ class _UrlDialogState extends State<_UrlDialog> {
               controller: _url,
               autofocus: true,
               keyboardType: TextInputType.url,
+              textDirection: TextDirection.ltr,
               onSubmitted: (v) => Navigator.pop(context, v),
-              decoration: const InputDecoration(hintText: 'https://…'),
+              decoration: const InputDecoration(hintText: 'https://…', hintTextDirection: TextDirection.ltr),
             ),
             const SizedBox(height: 8),
             Text(

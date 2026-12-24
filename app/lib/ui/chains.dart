@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
@@ -62,12 +63,20 @@ class _ChainCard extends StatelessWidget {
     final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.selection, AppAspect.latencies});
     final target = Target.chain(chain.id);
     final selected = state.store.selected == target;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final hopArrow = rtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded;
+    final missingIds = [for (final id in chain.hops) if (state.store.node(id) == null) id];
+    final incomplete = !chain.isGroup && (chain.hops.isEmpty || missingIds.isNotEmpty);
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text(chain.title, style: NX.display(17))),
           if (chain.isGroup)
             Tag(ProxyChain.strategyTitle(chain.strategy), background: NX.raised, foreground: NX.neutralTintText),
+          if (incomplete) ...[
+            const SizedBox(width: 6),
+            Tag(tr('Incomplete'), background: NX.orangeTint, foreground: NX.orangeText),
+          ],
           if (selected) ...[
             const SizedBox(width: 6),
             Tag(tr('Selected'), background: NX.blueTint, foreground: NX.blueTintText),
@@ -84,17 +93,37 @@ class _ChainCard extends StatelessWidget {
           Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, runSpacing: 6, children: [
             Tag(tr('You'), background: NX.raised, foreground: NX.tertiaryText),
             for (final (index, id) in chain.hops.indexed) ...[
-              const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
-              Tag(state.store.node(id)?.displayName ?? tr('Deleted server'),
-                  background: index == chain.hops.length - 1 ? NX.blueTint : NX.raised,
-                  foreground: index == chain.hops.length - 1 ? NX.blueTintText : NX.neutralTintText),
+              Icon(hopArrow, size: 14, color: NX.tertiaryText),
+              Builder(builder: (context) {
+                final missing = state.store.node(id) == null;
+                final isExit = index == chain.hops.length - 1;
+                return Tag(
+                  state.store.node(id)?.displayName ?? tr('Missing server'),
+                  background: missing ? NX.redTint : (isExit ? NX.blueTint : NX.raised),
+                  foreground: missing ? NX.redTintText : (isExit ? NX.blueTintText : NX.neutralTintText),
+                );
+              }),
             ],
-            const Icon(Icons.arrow_forward_rounded, size: 14, color: NX.tertiaryText),
+            Icon(hopArrow, size: 14, color: NX.tertiaryText),
             Tag(tr('Internet'), background: NX.raised, foreground: NX.tertiaryText),
           ]),
+        if (incomplete) ...[
+          const SizedBox(height: 10),
+          Text(
+            tr('A server in this chain is missing. Choose a replacement before connecting.'),
+            style: const TextStyle(fontSize: 12.5, color: NX.orangeText),
+          ),
+        ],
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton(onPressed: () => state.selectAndConnect(target), child: Text(tr('Use'))),
+          if (incomplete)
+            FilledButton.icon(
+              onPressed: () => showChainEditor(context, chain.copy()),
+              icon: const Icon(Icons.build_outlined, size: 15),
+              label: Text(tr('Choose replacement')),
+            )
+          else
+            FilledButton(onPressed: () => state.selectAndConnect(target), child: Text(tr('Use'))),
           OutlinedButton(onPressed: () => showChainEditor(context, chain.copy()), child: Text(tr('Edit'))),
           OutlinedButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
           LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
@@ -132,6 +161,16 @@ class _ChainEditorState extends State<_ChainEditor> {
     final nodes = state.store.nodes.where((n) => n.proto != ProxyProtocol.tailscale || !chain.isGroup && !_endsInTailscale);
     final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: nodes.toList()));
     if (id != null) setState(() => chain.hops.insert(chain.hops.length - (_endsInTailscale ? 1 : 0), id));
+  }
+
+  Future<void> _replaceHop(int index) async {
+    final state = AppScope.read(context);
+    final isLast = index == chain.hops.length - 1;
+    final nodes = state.store.nodes.where(
+      (n) => n.proto != ProxyProtocol.tailscale || (!chain.isGroup && isLast),
+    );
+    final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: nodes.toList()));
+    if (id != null) setState(() => chain.hops[index] = id);
   }
 
   bool get _endsInTailscale =>
@@ -193,37 +232,54 @@ class _ChainEditorState extends State<_ChainEditor> {
             constraints: const BoxConstraints(maxHeight: 320),
             child: ListView(shrinkWrap: true, children: [
               for (final (index, id) in chain.hops.indexed)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsetsDirectional.only(start: 12),
-                  decoration: BoxDecoration(color: NX.background, borderRadius: BorderRadius.circular(8)),
-                  child: Row(children: [
-                    Text('${index + 1}',
-                        style: const TextStyle(color: NX.tertiaryText, fontSize: 12, fontFeatures: NX.tabular)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(state.store.node(id)?.displayName ?? tr('Deleted server'),
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                Builder(builder: (context) {
+                  final existing = state.store.node(id);
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsetsDirectional.only(start: 12),
+                    decoration: BoxDecoration(
+                      color: existing == null ? NX.redTint : NX.background,
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                    IconButton(
-                      tooltip: tr('Move up'),
-                      onPressed: index == 0 || index > lastMovable ? null : () => setState(() => chain.hops.insert(index - 1, chain.hops.removeAt(index))),
-                      icon: const Icon(Icons.arrow_upward_rounded, size: 16),
-                    ),
-                    IconButton(
-                      tooltip: tr('Move down'),
-                      onPressed: index >= lastMovable
-                          ? null
-                          : () => setState(() => chain.hops.insert(index + 1, chain.hops.removeAt(index))),
-                      icon: const Icon(Icons.arrow_downward_rounded, size: 16),
-                    ),
-                    IconButton(
-                      tooltip: tr('Remove'),
-                      onPressed: () => setState(() => chain.hops.removeAt(index)),
-                      icon: const Icon(Icons.close_rounded, size: 16),
-                    ),
-                  ]),
-                ),
+                    child: Row(children: [
+                      Text('${index + 1}',
+                          style: const TextStyle(color: NX.tertiaryText, fontSize: 12, fontFeatures: NX.tabular)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          existing?.displayName ?? tr('Missing server'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: existing == null ? const TextStyle(color: NX.redTintText) : null,
+                        ),
+                      ),
+                      if (existing == null)
+                        TextButton(
+                          onPressed: () => _replaceHop(index),
+                          child: Text(tr('Replace')),
+                        ),
+                      IconButton(
+                        tooltip: tr('Move up'),
+                        onPressed: index == 0 || index > lastMovable
+                            ? null
+                            : () => setState(() => chain.hops.insert(index - 1, chain.hops.removeAt(index))),
+                        icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                      ),
+                      IconButton(
+                        tooltip: tr('Move down'),
+                        onPressed: index >= lastMovable
+                            ? null
+                            : () => setState(() => chain.hops.insert(index + 1, chain.hops.removeAt(index))),
+                        icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+                      ),
+                      IconButton(
+                        tooltip: tr('Remove'),
+                        onPressed: () => setState(() => chain.hops.removeAt(index)),
+                        icon: const Icon(Icons.close_rounded, size: 16),
+                      ),
+                    ]),
+                  );
+                }),
             ]),
           ),
           if (_endsInTailscale)
@@ -237,7 +293,7 @@ class _ChainEditorState extends State<_ChainEditor> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
         FilledButton(
-          onPressed: chain.hops.length < 2
+          onPressed: chain.hops.length < 2 || (!chain.isGroup && chain.hops.any((id) => state.store.node(id) == null))
               ? null
               : () {
                   if (chain.name.isEmpty) {

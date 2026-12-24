@@ -473,6 +473,7 @@ class GlassSurface extends StatelessWidget {
           // Lensing fades out under Reduce Transparency, like the system's.
           depth: env.reduceTransparency ? 0 : (large ? 20.0 : 14.0) * m,
           devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+          scrollPosition: Scrollable.maybeOf(context)?.position,
           child: CustomPaint(
             painter: _GlassPainter(
               shape: shape,
@@ -634,6 +635,7 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
     required this.cornerRadius,
     required this.depth,
     required this.devicePixelRatio,
+    this.scrollPosition,
     super.child,
   });
 
@@ -648,10 +650,20 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
   final double? cornerRadius;
   final double depth;
   final double devicePixelRatio;
+  final ScrollPosition? scrollPosition;
 
   @override
-  _RenderGlassBackdrop createRenderObject(BuildContext context) =>
-      _RenderGlassBackdrop(frost, stillBackdrop, backdropKey, blurReach, windowSize, cornerRadius, depth, devicePixelRatio);
+  _RenderGlassBackdrop createRenderObject(BuildContext context) => _RenderGlassBackdrop(
+        frost,
+        stillBackdrop,
+        backdropKey,
+        blurReach,
+        windowSize,
+        cornerRadius,
+        depth,
+        devicePixelRatio,
+        scrollPosition,
+      );
 
   @override
   void updateRenderObject(BuildContext context, _RenderGlassBackdrop renderObject) => renderObject
@@ -663,45 +675,130 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
     ..cornerRadius = cornerRadius
     ..lensDepth = depth
     ..devicePixelRatio = devicePixelRatio
-    ..markNeedsPaint();
+    ..scrollPosition = scrollPosition
+    ..schedulePositionCheck();
 }
 
 class _RenderGlassBackdrop extends RenderProxyBox {
-  _RenderGlassBackdrop(this._frost, this._still, this._backdropKey, this.blurReach, this.windowSize, this.cornerRadius,
-      this.lensDepth, this.devicePixelRatio);
+  _RenderGlassBackdrop(
+    this._frost,
+    this._still,
+    this._backdropKey,
+    this._blurReach,
+    this._windowSize,
+    this._cornerRadius,
+    this._lensDepth,
+    this._devicePixelRatio,
+    this._scrollPosition,
+  );
 
   ui.ImageFilter? _frost;
   set frost(ui.ImageFilter? value) {
+    if (_frost == value) return;
     final was = _readsScreen;
     _frost = value;
     if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
   }
 
   CustomPainter? _still;
   set stillBackdrop(CustomPainter? value) {
+    if (_still == value) return;
     final was = _readsScreen;
     _still = value;
     if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
   }
 
   BackdropKey? _backdropKey;
   set backdropKey(BackdropKey? value) {
+    if (_backdropKey == value) return;
     _backdropKey = value;
+    markNeedsPaint();
   }
 
-  double blurReach;
-  Size? windowSize;
-  double? cornerRadius;
-  double lensDepth;
-  double devicePixelRatio;
+  ScrollPosition? _scrollPosition;
+  set scrollPosition(ScrollPosition? value) {
+    if (identical(_scrollPosition, value)) return;
+    if (attached) _scrollPosition?.removeListener(_onScrollPositionChanged);
+    _scrollPosition = value;
+    if (attached) _scrollPosition?.addListener(_onScrollPositionChanged);
+  }
+
+  double _blurReach = 0;
+  double get blurReach => _blurReach;
+  set blurReach(double value) {
+    if (_blurReach == value) return;
+    _blurReach = value;
+    markNeedsPaint();
+  }
+
+  Size? _windowSize;
+  Size? get windowSize => _windowSize;
+  set windowSize(Size? value) {
+    if (_windowSize == value) return;
+    _windowSize = value;
+    markNeedsPaint();
+  }
+
+  double? _cornerRadius;
+  double? get cornerRadius => _cornerRadius;
+  set cornerRadius(double? value) {
+    if (_cornerRadius == value) return;
+    _cornerRadius = value;
+    markNeedsPaint();
+  }
+
+  double _lensDepth = 0;
+  double get lensDepth => _lensDepth;
+  set lensDepth(double value) {
+    if (_lensDepth == value) return;
+    _lensDepth = value;
+    markNeedsPaint();
+  }
+
+  double _devicePixelRatio = 1;
+  double get devicePixelRatio => _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (_devicePixelRatio == value) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
+
   ui.FragmentShader? _shader;
   Offset? _paintedAt;
+  bool _positionCheckScheduled = false;
 
   /// Live glass reads back what's painted beneath it, which costs a pass over the whole window.
   bool get _readsScreen => _frost != null && _still == null;
 
+  /// Whether this backdrop's visual output depends on its global screen position.
+  bool get _positionSensitive =>
+      _frost != null && (_still != null || (GlassRefraction._program != null && lensDepth >= 0.5));
+
   @override
   bool get alwaysNeedsCompositing => _readsScreen;
+
+  void _onScrollPositionChanged() {
+    schedulePositionCheck();
+  }
+
+  /// Schedules a single post-frame check (never a self-rearming loop) when layout, scroll,
+  /// or widget updates may have moved the glass in global coordinates.
+  void schedulePositionCheck() {
+    if (!attached || !_positionSensitive || _positionCheckScheduled) return;
+    _positionCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback(_checkPosition);
+  }
+
+  void _checkPosition(Duration _) {
+    _positionCheckScheduled = false;
+    if (!attached || !hasSize || !_positionSensitive) return;
+    final origin = localToGlobal(Offset.zero);
+    if (_paintedAt != null && origin != _paintedAt) {
+      markNeedsPaint();
+    }
+  }
 
   /// The lens, or null when there's no shader (frost only).
   ui.ImageFilter? _lens() {
@@ -796,30 +893,26 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   void performLayout() {
     super.performLayout();
     markNeedsPaint();
-  }
-
-  /// Glass that moves without relayout (scrolling, a parent's transform) re-aims its lens after each frame.
-  bool _watching = false;
-
-  void _recheck(Duration _) {
-    if (!attached) {
-      _watching = false;
-      return;
-    }
-    if (hasSize && _paintedAt != null && localToGlobal(Offset.zero) != _paintedAt) markNeedsPaint();
-    WidgetsBinding.instance.addPostFrameCallback(_recheck);
+    schedulePositionCheck();
   }
 
   @override
   void attach(PipelineOwner owner) {
     super.attach(owner);
-    if (_watching) return;
-    _watching = true;
-    WidgetsBinding.instance.addPostFrameCallback(_recheck);
+    _scrollPosition?.addListener(_onScrollPositionChanged);
+    schedulePositionCheck();
+  }
+
+  @override
+  void detach() {
+    _scrollPosition?.removeListener(_onScrollPositionChanged);
+    _positionCheckScheduled = false;
+    super.detach();
   }
 
   @override
   void dispose() {
+    _scrollPosition?.removeListener(_onScrollPositionChanged);
     _lensLayer.layer = null;
     _shader?.dispose();
     _stillImage?.dispose();
@@ -915,6 +1008,7 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
   Offset? _glowCenter;
   Size _size = Size.zero;
   double _growth = 0.06;
+  bool _focused = false;
 
   @override
   void dispose() {
@@ -1001,6 +1095,7 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
       ),
     );
     if (widget.onTap == null) return interactive;
+    final focusColor = GlassTheme.of(context).accent;
     return Semantics(
       button: true,
       enabled: widget.enabled,
@@ -1008,13 +1103,28 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
       child: FocusableActionDetector(
         enabled: widget.enabled,
         mouseCursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (f) {
+          if (_focused != f) setState(() => _focused = f);
+        },
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
             widget.onTap?.call();
             return null;
           }),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+            widget.onTap?.call();
+            return null;
+          }),
         },
-        child: interactive,
+        child: Container(
+          decoration: _focused
+              ? ShapeDecoration(
+                  shape: StadiumBorder(side: BorderSide(color: focusColor, width: 2)),
+                )
+              : null,
+          padding: _focused ? const EdgeInsets.all(2) : EdgeInsets.zero,
+          child: interactive,
+        ),
       ),
     );
   }
@@ -1177,6 +1287,11 @@ class GlassSwitch extends StatefulWidget {
 
 class _GlassSwitchState extends State<GlassSwitch> {
   bool _pressed = false;
+  bool _focused = false;
+
+  void _toggle() {
+    widget.onChanged?.call(!widget.value);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1187,23 +1302,40 @@ class _GlassSwitchState extends State<GlassSwitch> {
     final liftDuration = reduce ? const Duration(milliseconds: 180) : SpringCurve.press.settlingDuration;
     const w = 52.0, h = 28.0;
     final thumbW = _pressed ? 38.0 : 30.0, thumbH = _pressed ? 34.0 : 24.0;
-    final left = widget.value ? w - thumbW - 2 : 2.0;
+    final start = widget.value ? w - thumbW - 2 : 2.0;
     final enabled = widget.onChanged != null;
     final active = widget.activeColor ?? const Color(0xFF34C759);
+    final focusColor = GlassTheme.of(context).accent;
 
     return Semantics(
       toggled: widget.value,
       enabled: enabled,
       label: widget.semanticLabel,
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      onTap: enabled ? _toggle : null,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowFocusHighlight: (f) {
+          if (_focused != f) setState(() => _focused = f);
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+            if (enabled) _toggle();
+            return null;
+          }),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+            if (enabled) _toggle();
+            return null;
+          }),
+        },
         child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
           onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
           onTapCancel: () => setState(() => _pressed = false),
           onTapUp: enabled
               ? (_) {
                   setState(() => _pressed = false);
-                  widget.onChanged!(!widget.value);
+                  _toggle();
                 }
               : null,
           child: SizedBox(
@@ -1212,6 +1344,20 @@ class _GlassSwitchState extends State<GlassSwitch> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
+                if (_focused)
+                  Positioned(
+                    left: -3,
+                    right: -3,
+                    top: -3,
+                    bottom: -3,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: ShapeDecoration(
+                          shape: StadiumBorder(side: BorderSide(color: focusColor, width: 2)),
+                        ),
+                      ),
+                    ),
+                  ),
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 220),
                   decoration: ShapeDecoration(
@@ -1219,10 +1365,10 @@ class _GlassSwitchState extends State<GlassSwitch> {
                     color: widget.value ? active : const Color(0x26FFFFFF),
                   ),
                 ),
-                AnimatedPositioned(
+                AnimatedPositionedDirectional(
                   duration: _pressed ? liftDuration : moveDuration,
                   curve: _pressed ? lift : move,
-                  left: left,
+                  start: start,
                   top: (h - thumbH) / 2,
                   width: thumbW,
                   height: thumbH,

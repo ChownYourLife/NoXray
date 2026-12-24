@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../core/format.dart';
@@ -219,7 +220,11 @@ class _SubscriptionEditorState extends State<_SubscriptionEditor> {
             onChanged: onChanged,
             style: const TextStyle(fontSize: 13.5),
             textDirection: ltr ? TextDirection.ltr : null,
-            decoration: InputDecoration(labelText: label, hintText: hint),
+            decoration: InputDecoration(
+              labelText: label,
+              hintText: hint,
+              hintTextDirection: ltr ? TextDirection.ltr : null,
+            ),
           ),
         );
     return NxGlassDialog(

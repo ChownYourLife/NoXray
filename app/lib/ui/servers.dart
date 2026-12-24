@@ -1,5 +1,6 @@
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -461,7 +462,7 @@ class _GroupCard extends StatelessWidget {
               if (onReorder case final onReorder?)
                 SliverReorderableList(
                   itemCount: count,
-                  onReorder: onReorder,
+                  onReorderItem: (from, to) => onReorder(from, to > from ? to + 1 : to),
                   proxyDecorator: (child, _, __) => Material(color: Colors.transparent, child: child),
                   itemBuilder: (context, i) => ReorderableDelayedDragStartListener(
                     key: ValueKey(i),
@@ -508,24 +509,44 @@ class _GroupHeader extends StatelessWidget {
   final List<Widget> buttons;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 12, 14),
-        child: Row(children: [
-          if (leading != null) ...[leading!, const SizedBox(width: 10)],
-          Expanded(
-            child: Wrap(spacing: 20, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(meta, style: TextStyle(fontSize: 12, color: metaColor ?? NX.secondaryText)),
-              ]),
-              if (usage != null) SizedBox(width: 240, child: usage),
-            ]),
-          ),
-          const SizedBox(width: 12),
-          ...buttons,
+  Widget build(BuildContext context) {
+    final compact = isCompact(context);
+    final info = Expanded(
+      child: Wrap(spacing: 20, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 2),
+          Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: metaColor ?? NX.secondaryText)),
         ]),
-      );
+        if (usage != null) ConstrainedBox(constraints: const BoxConstraints(maxWidth: 240), child: usage),
+      ]),
+    );
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 16, 12, 14),
+      child: compact
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                if (leading != null) ...[leading!, const SizedBox(width: 10)],
+                info,
+              ]),
+              if (buttons.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: buttons,
+                ),
+              ],
+            ])
+          : Row(children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 10)],
+              info,
+              const SizedBox(width: 12),
+              ...buttons,
+            ]),
+    );
+  }
 }
 
 /// The server search field, so ⌘F (Ctrl+F) can focus it from anywhere.
@@ -834,11 +855,16 @@ class NodeRow extends StatelessWidget {
         NxMenuAction(
             value: () => showNodeEditor(context, node.copy()), icon: Icons.edit_outlined, label: tr('Edit…')),
         NxMenuAction(value: () => state.duplicate(node), icon: Icons.copy_all_outlined, label: tr('Duplicate')),
-        if (link != null)
+        if (link != null) ...[
+          NxMenuAction(
+              value: () => _showQr(context, node.displayName, link),
+              icon: Icons.qr_code_2_rounded,
+              label: tr('Share as QR code')),
           NxMenuAction(
               value: () => copyText(context, link, tr('Share link copied.')),
               icon: Icons.link_rounded,
               label: tr('Copy share link')),
+        ],
         const NxMenuDivider(),
         NxMenuAction(
           value: () async {
@@ -985,41 +1011,49 @@ class _Row extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: selected ? (NX.glass ? NX.accent.withValues(alpha: 0.14) : NX.selectedRow) : Colors.transparent,
-        child: InkWell(
-          onTap: onSelect,
-          onDoubleTap: onConnect,
-          onLongPress: () {
-            final box = context.findRenderObject() as RenderBox;
-            _openMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
-          },
-          onSecondaryTapUp: (details) => _openMenu(context, details.globalPosition),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 10, 10),
-            child: Row(children: [
-              _Radio(selected: selected, onTap: onSelect),
-              const SizedBox(width: 14),
-              if (leading != null) ...[leading!, const SizedBox(width: 6)],
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title,
+  Widget build(BuildContext context) {
+    final compact = isCompact(context);
+    return Material(
+      color: selected ? (NX.glass ? NX.accent.withValues(alpha: 0.14) : NX.selectedRow) : Colors.transparent,
+      child: InkWell(
+        onTap: onSelect,
+        onDoubleTap: onConnect,
+        onLongPress: () {
+          final box = context.findRenderObject() as RenderBox;
+          _openMenu(context, box.localToGlobal(box.size.center(Offset.zero)));
+        },
+        onSecondaryTapUp: (details) => _openMenu(context, details.globalPosition),
+        child: Padding(
+          padding: EdgeInsetsDirectional.fromSTEB(compact ? 12 : 16, 10, compact ? 4 : 10, 10),
+          child: Row(children: [
+            _Radio(selected: selected, onTap: onSelect),
+            SizedBox(width: compact ? 10 : 14),
+            if (leading != null) ...[leading!, const SizedBox(width: 6)],
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                if (detail != null && detail!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(detail!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                  if (detail != null && detail!.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(detail!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textDirection: detailColor == null ? TextDirection.ltr : null,
-                        style: TextStyle(fontSize: 12, color: detailColor ?? NX.tertiaryText)),
-                  ],
-                ]),
-              ),
+                      textDirection: detailColor == null ? TextDirection.ltr : null,
+                      style: TextStyle(fontSize: 12, color: detailColor ?? NX.tertiaryText)),
+                ],
+                if (compact && tags.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 6, runSpacing: 4, children: tags),
+                ],
+              ]),
+            ),
+            if (!compact)
               for (final tag in tags) Padding(padding: const EdgeInsetsDirectional.only(start: 14), child: tag),
-              const SizedBox(width: 14),
-              latency,
+            SizedBox(width: compact ? 8 : 14),
+            latency,
+            if (!compact) ...[
               const SizedBox(width: 6),
               if (details != null)
                 IconButton(
@@ -1029,20 +1063,23 @@ class _Row extends StatelessWidget {
                     tooltip: tr('Share as QR code'), onPressed: qr, icon: const Icon(Icons.qr_code_2_rounded, size: 17))
               else
                 const SizedBox(width: 40),
-              Builder(
-                builder: (context) => IconButton(
-                  tooltip: tr('More'),
-                  icon: const Icon(Icons.more_horiz_rounded, size: 18),
-                  onPressed: () {
-                    final box = context.findRenderObject() as RenderBox;
-                    _openMenu(context, box.localToGlobal(box.size.bottomCenter(Offset.zero)));
-                  },
-                ),
+            ],
+            Builder(
+              builder: (context) => IconButton(
+                tooltip: tr('More'),
+                visualDensity: compact ? VisualDensity.compact : null,
+                icon: const Icon(Icons.more_horiz_rounded, size: 18),
+                onPressed: () {
+                  final box = context.findRenderObject() as RenderBox;
+                  _openMenu(context, box.localToGlobal(box.size.bottomCenter(Offset.zero)));
+                },
               ),
-            ]),
-          ),
+            ),
+          ]),
         ),
-      );
+      ),
+    );
+  }
 }
 
 Future<void> _showNodeDetails(BuildContext context, Node node) {

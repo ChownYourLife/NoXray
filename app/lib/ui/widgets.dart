@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -318,12 +319,12 @@ class GlassActions extends StatelessWidget {
               style: FilledButton.styleFrom(minimumSize: const Size(0, 36)).merge(theme.filledButtonTheme.style),
             ),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            for (final (i, child) in children.indexed) ...[
-              if (i > 0) const SizedBox(width: 2),
-              child,
-            ],
-          ]),
+          child: Wrap(
+            spacing: 2,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: children,
+          ),
         ),
       ),
     );
@@ -470,29 +471,34 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     final shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(16));
     final openUp = _shouldOpenUp(MediaQuery.sizeOf(context));
 
+    final firstActionIndex = items.indexWhere((e) => e is NxMenuAction<T>);
     final menuContent = Material(
       type: MaterialType.transparency,
       child: SingleChildScrollView(
         child: IntrinsicWidth(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final entry in items)
-                switch (entry) {
-                  NxMenuDivider<T>() => Divider(
-                      height: 9,
-                      thickness: 1,
-                      indent: 8,
-                      endIndent: 8,
-                      color: NX.glass ? const Color(0x14FFFFFF) : NX.line,
-                    ),
-                  NxMenuAction<T>() => _NxMenuRow<T>(
-                      entry: entry,
-                      onTap: () => Navigator.of(context).pop(entry.value),
-                    ),
-                },
-            ],
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, entry) in items.indexed)
+                  switch (entry) {
+                    NxMenuDivider<T>() => Divider(
+                        height: 9,
+                        thickness: 1,
+                        indent: 8,
+                        endIndent: 8,
+                        color: NX.glass ? const Color(0x14FFFFFF) : NX.line,
+                      ),
+                    NxMenuAction<T>() => _NxMenuRow<T>(
+                        entry: entry,
+                        autofocus: i == firstActionIndex,
+                        onTap: () => Navigator.of(context).pop(entry.value),
+                      ),
+                  },
+              ],
+            ),
           ),
         ),
       ),
@@ -554,7 +560,15 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
         mediaPadding: mediaPadding,
         openUp: openUp,
       ),
-      child: animatedPanel,
+      child: FocusScope(
+        autofocus: true,
+        child: CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+          },
+          child: animatedPanel,
+        ),
+      ),
     );
   }
 
@@ -622,9 +636,10 @@ class _MenuPositionDelegate extends SingleChildLayoutDelegate {
 }
 
 class _NxMenuRow<T> extends StatefulWidget {
-  const _NxMenuRow({required this.entry, required this.onTap});
+  const _NxMenuRow({required this.entry, required this.onTap, this.autofocus = false});
   final NxMenuAction<T> entry;
   final VoidCallback onTap;
+  final bool autofocus;
 
   @override
   State<_NxMenuRow<T>> createState() => _NxMenuRowState<T>();
@@ -632,50 +647,84 @@ class _NxMenuRow<T> extends StatefulWidget {
 
 class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
   bool _hover = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final e = widget.entry;
     final fg = e.destructive ? NX.alert : (e.selected ? NX.selectedText : NX.text);
-    final bg = _hover
-        ? (e.destructive ? NX.alert.withValues(alpha: 0.14) : const Color(0x18FFFFFF))
+    final active = _hover || _focused;
+    final bg = active
+        ? (e.destructive ? NX.alert.withValues(alpha: 0.14) : const Color(0x1EFFFFFF))
         : (e.selected ? const Color(0x224D82F5) : Colors.transparent);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 110),
-          constraints: const BoxConstraints(minHeight: 34),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
-          child: Row(children: [
-            if (e.icon != null) ...[
-              Icon(e.icon, size: 16, color: e.destructive ? NX.alert : (e.selected ? NX.blueText : NX.secondaryText)),
-              const SizedBox(width: 9),
-            ],
-            Expanded(
-              child: Text(
-                e.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: NX.font,
-                  fontFamilyFallback: NX.fontFallback,
-                  fontSize: 13,
-                  fontWeight: e.selected ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
+    final focusBorder = _focused
+        ? Border.all(color: e.destructive ? NX.alert : NX.blueText, width: 1.8)
+        : Border.all(color: Colors.transparent, width: 1.8);
+    return Semantics(
+      button: true,
+      selected: e.selected,
+      label: e.label,
+      onTap: widget.onTap,
+      child: FocusableActionDetector(
+        autofocus: widget.autofocus,
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (h) {
+          if (_hover != h) setState(() => _hover = h);
+        },
+        onShowFocusHighlight: (f) {
+          if (_focused != f) setState(() => _focused = f);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowUp): PreviousFocusIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+            widget.onTap();
+            return null;
+          }),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+            widget.onTap();
+            return null;
+          }),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(10),
+              border: focusBorder,
+            ),
+            child: Row(children: [
+              if (e.icon != null) ...[
+                Icon(e.icon, size: 16, color: e.destructive ? NX.alert : (e.selected ? NX.blueText : NX.secondaryText)),
+                const SizedBox(width: 9),
+              ],
+              Expanded(
+                child: Text(
+                  e.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: NX.font,
+                    fontFamilyFallback: NX.fontFallback,
+                    fontSize: 13,
+                    fontWeight: e.selected ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                  ),
                 ),
               ),
-            ),
-            if (e.selected) ...[
-              const SizedBox(width: 10),
-              const Icon(Icons.check_rounded, size: 15, color: NX.blueText),
-            ],
-          ]),
+              if (e.selected) ...[
+                const SizedBox(width: 10),
+                const Icon(Icons.check_rounded, size: 15, color: NX.blueText),
+              ],
+            ]),
+          ),
         ),
       ),
     );
@@ -1011,14 +1060,14 @@ class SettingSwitch extends StatelessWidget {
   Widget build(BuildContext context) => SettingRow(
         title: title,
         subtitle: subtitle,
-        trailing: nxSwitch(value: value, onChanged: onChanged),
+        trailing: nxSwitch(value: value, onChanged: onChanged, semanticLabel: title),
       );
 }
 
 /// Liquid Glass: the thumb lifts into a glass lens while it's held.
-Widget nxSwitch({required bool value, required ValueChanged<bool>? onChanged}) => NX.glass
-    ? GlassSwitch(value: value, onChanged: onChanged, activeColor: NX.accent)
-    : Switch(value: value, onChanged: onChanged);
+Widget nxSwitch({required bool value, required ValueChanged<bool>? onChanged, String? semanticLabel}) => NX.glass
+    ? GlassSwitch(value: value, onChanged: onChanged, activeColor: NX.accent, semanticLabel: semanticLabel)
+    : Semantics(label: semanticLabel, child: Switch(value: value, onChanged: onChanged));
 
 /// A text field that reports its value when editing ends (Enter or focus loss), so the core
 /// isn't restarted on every keystroke.
@@ -1092,7 +1141,11 @@ class _CommitFieldState extends State<CommitField> {
       style: widget.monospace ? NX.mono.copyWith(fontSize: 12.5) : const TextStyle(fontSize: 13.5),
       // Every CommitField holds a config value (port, URL, DNS, list), so it reads left to right in Persian too.
       textDirection: TextDirection.ltr,
-      decoration: InputDecoration(hintText: widget.hint, labelText: widget.label),
+      decoration: InputDecoration(
+        hintText: widget.hint,
+        hintTextDirection: TextDirection.ltr,
+        labelText: widget.label,
+      ),
       onSubmitted: (_) => _commit(),
     );
     return widget.width == null ? field : SizedBox(width: widget.width, child: field);
@@ -1113,6 +1166,7 @@ class NxDropdown<T> extends StatefulWidget {
 
 class _NxDropdownState<T> extends State<NxDropdown<T>> {
   bool _hover = false;
+  bool _focused = false;
   bool _open = false;
 
   Future<void> _toggle() async {
@@ -1142,21 +1196,32 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
   Widget build(BuildContext context) {
     final current = widget.items.where((i) => i.$1 == widget.value).firstOrNull?.$2 ?? '';
     final bg = NX.glass
-        ? (_hover || _open ? const Color(0x70141E36) : const Color(0x5A0A1020))
-        : (_hover || _open ? NX.raised : NX.background);
-    final border = NX.glass
-        ? (_open
-            ? NX.blueText.withValues(alpha: 0.75)
-            : (_hover ? const Color(0x2EFFFFFF) : const Color(0x1CFFFFFF)))
-        : (_open ? NX.accent : NX.line);
+        ? (_hover || _open || _focused ? const Color(0x70141E36) : const Color(0x5A0A1020))
+        : (_hover || _open || _focused ? NX.raised : NX.background);
+    final border = _focused
+        ? NX.blueText
+        : NX.glass
+            ? (_open
+                ? NX.blueText.withValues(alpha: 0.75)
+                : (_hover ? const Color(0x2EFFFFFF) : const Color(0x1CFFFFFF)))
+            : (_open ? NX.accent : NX.line);
 
     return SizedBox(
       width: widget.width ?? 220,
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
-        onShowHoverHighlight: (h) => setState(() => _hover = h),
+        onShowHoverHighlight: (h) {
+          if (_hover != h) setState(() => _hover = h);
+        },
+        onShowFocusHighlight: (f) {
+          if (_focused != f) setState(() => _focused = f);
+        },
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) {
+            _toggle();
+            return null;
+          }),
+          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
             _toggle();
             return null;
           }),
@@ -1171,7 +1236,7 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(NX.controlRadius),
-              border: Border.all(color: border),
+              border: Border.all(color: border, width: _focused ? 1.8 : 1.0),
             ),
             child: Row(children: [
               Expanded(

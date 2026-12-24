@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/config_builder.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../core/subscription.dart';
@@ -11,6 +13,7 @@ import '../l10n/l10n.dart';
 import '../platform/engine.dart';
 import '../platform/leak_test.dart';
 import '../state/app_state.dart';
+import 'chains.dart';
 import 'fox.dart';
 import 'import_menu.dart';
 import 'shell.dart';
@@ -118,14 +121,24 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection});
+    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final width = MediaQuery.sizeOf(context).width;
-    final button = FoxConnectButton(
-      status: state.status,
-      stage: state.connectStage,
-      failedStage: state.failedStage,
-      size: width < 720 ? 172 : 148,
-      onPressed: state.toggleConnection,
+    final hasServers = state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty;
+    final button = Builder(
+      builder: (buttonContext) => FoxConnectButton(
+        status: state.status,
+        stage: state.connectStage,
+        failedStage: state.failedStage,
+        size: width < 720 ? 172 : 148,
+        idleLabel: hasServers ? null : tr('Import'),
+        onPressed: hasServers
+            ? state.toggleConnection
+            : () {
+                final box = buttonContext.findRenderObject() as RenderBox?;
+                if (box == null || !box.hasSize) return;
+                showImportMenu(buttonContext, box.localToGlobal(Offset.zero) & box.size);
+              },
+      ),
     );
     if (width < 720) {
       return NxCard(
@@ -157,14 +170,53 @@ class _StatusBlock extends StatelessWidget {
     final target = state.activeTarget;
     final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = centered ? TextAlign.center : TextAlign.start;
-    final autoUsing = target != null && target.isAuto ? state.detailOf(target) : '';
     final failedStage = state.failedStage;
+    final go = ShellNav.maybeOf(context);
+    final selectedChain = target != null && target.isChain ? state.store.chain(target.id) : null;
+    final incompleteChain = selectedChain != null &&
+        !selectedChain.isGroup &&
+        (selectedChain.hops.isEmpty || selectedChain.hops.any((id) => state.store.node(id) == null));
+    final hasFailure = (state.status == ConnStatus.failed && state.failureMessage != null) ||
+        (state.isConnected && state.trafficProblem != null);
+
+    // Failover summary for Auto or failover groups (will bind additional AppState failover metadata after merge).
+    final isFailoverTarget = target != null && (target.isAuto || (selectedChain?.isGroup ?? false));
+    final int? consideredCount;
+    final int? totalEligibleCount;
+    String? currentChoice;
+    if (target != null && target.isAuto) {
+      final eligible = XrayConfigBuilder(state.store).autoCandidates();
+      consideredCount = eligible.length;
+      totalEligibleCount = state.store.nodes
+          .where((n) =>
+              n.unsupportedReason == null &&
+              n.proto != ProxyProtocol.custom &&
+              n.proto != ProxyProtocol.tailscale &&
+              (n.subscriptionID == null || (state.store.subscription(n.subscriptionID!)?.enabled ?? true)))
+          .length;
+      currentChoice = state.autoActiveNodeId == null ? null : state.store.node(state.autoActiveNodeId!)?.displayName;
+    } else if (selectedChain != null && selectedChain.isGroup) {
+      final members = selectedChain.hops.where((id) => state.store.node(id) != null).length;
+      consideredCount = members;
+      totalEligibleCount = members;
+      currentChoice = null;
+    } else {
+      consideredCount = null;
+      totalEligibleCount = null;
+      currentChoice = null;
+    }
+
     return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
       Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
-      if (autoUsing.isNotEmpty) ...[
-        const SizedBox(height: 3),
-        Text(autoUsing, textAlign: textAlign, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12.5, color: NX.secondaryText)),
+      if (isFailoverTarget) ...[
+        const SizedBox(height: 4),
+        FailoverStatusSummary(
+          centered: centered,
+          consideredCount: consideredCount ?? 0,
+          totalEligibleCount: totalEligibleCount ?? 0,
+          capLimit: target.isAuto ? 32 : null,
+          currentChoice: currentChoice,
+        ),
       ],
       const SizedBox(height: 6),
       Text.rich(
@@ -182,6 +234,14 @@ class _StatusBlock extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: 13, color: NX.secondaryText),
       ),
+      if (incompleteChain) ...[
+        const SizedBox(height: 8),
+        IncompleteChainNotice(
+          chain: selectedChain,
+          centered: centered,
+          onChooseReplacement: () => showChainEditor(context, selectedChain.copy()),
+        ),
+      ],
       if (state.status == ConnStatus.failed && state.failureMessage != null) ...[
         const SizedBox(height: 8),
         SelectableText(
@@ -194,6 +254,24 @@ class _StatusBlock extends StatelessWidget {
       if (state.isConnected && state.trafficProblem != null) ...[
         const SizedBox(height: 8),
         SelectableText(state.trafficProblem!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
+      ],
+      if (hasFailure) ...[
+        const SizedBox(height: 10),
+        FailureRecoveryActions(
+          centered: centered,
+          onRetry: state.isTransitioning
+              ? null
+              : () {
+                  if (state.isConnected) {
+                    state.restartIfConnected();
+                  } else {
+                    state.connect();
+                  }
+                },
+          onSwitchServer: go == null ? null : () => go(Section.servers),
+          onOpenLogs: go == null ? null : () => go(Section.logs),
+          onChooseReplacement: incompleteChain ? () => showChainEditor(context, selectedChain.copy()) : null,
+        ),
       ],
       const SizedBox(height: 10),
       Wrap(
@@ -211,6 +289,152 @@ class _StatusBlock extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// Recovery buttons displayed beneath connection or traffic-check failures.
+class FailureRecoveryActions extends StatelessWidget {
+  const FailureRecoveryActions({
+    super.key,
+    this.centered = false,
+    this.onRetry,
+    this.onSwitchServer,
+    this.onOpenLogs,
+    this.onChooseReplacement,
+  });
+
+  final bool centered;
+  final VoidCallback? onRetry;
+  final VoidCallback? onSwitchServer;
+  final VoidCallback? onOpenLogs;
+  final VoidCallback? onChooseReplacement;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+        alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (onChooseReplacement != null)
+            FilledButton.icon(
+              onPressed: onChooseReplacement,
+              icon: const Icon(Icons.build_outlined, size: 15),
+              label: Text(tr('Choose replacement')),
+            ),
+          if (onRetry != null)
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 15),
+              label: Text(tr('Retry')),
+            ),
+          if (onSwitchServer != null)
+            OutlinedButton.icon(
+              onPressed: onSwitchServer,
+              icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+              label: Text(tr('Switch server')),
+            ),
+          if (onOpenLogs != null)
+            OutlinedButton.icon(
+              onPressed: onOpenLogs,
+              icon: const Icon(Icons.receipt_long_outlined, size: 15),
+              label: Text(tr('Open logs')),
+            ),
+        ],
+      );
+}
+
+/// Compact summary of Auto/Group failover pool eligibility, active member, and switch reason.
+class FailoverStatusSummary extends StatelessWidget {
+  const FailoverStatusSummary({
+    super.key,
+    required this.consideredCount,
+    required this.totalEligibleCount,
+    this.capLimit,
+    this.currentChoice,
+    this.switchReason,
+    this.switchedAt,
+    this.centered = false,
+  });
+
+  final int consideredCount;
+  final int totalEligibleCount;
+  final int? capLimit;
+  final String? currentChoice;
+  final String? switchReason;
+  final DateTime? switchedAt;
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) {
+    final textAlign = centered ? TextAlign.center : TextAlign.start;
+    final capped = capLimit != null && totalEligibleCount > capLimit!;
+    final parts = <String>[
+      if (currentChoice != null && currentChoice!.isNotEmpty) tr('Using {0}', [currentChoice!]),
+      if (capped)
+        tr('{0} of {1} eligible servers (cap {2})', [consideredCount, totalEligibleCount, capLimit!])
+      else if (totalEligibleCount == 1)
+        tr('1 eligible server')
+      else
+        tr('{0} eligible servers', [totalEligibleCount]),
+      if (switchReason != null && switchReason!.isNotEmpty)
+        switchedAt != null
+            ? tr('{0} · {1}', [switchReason!, Format.relative(switchedAt!)])
+            : switchReason!,
+    ];
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Text(
+      parts.join(' · '),
+      textAlign: textAlign,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 12.5, color: NX.secondaryText, height: 1.35),
+    );
+  }
+}
+
+/// Alert and action shown when a sequential chain has missing hops.
+class IncompleteChainNotice extends StatelessWidget {
+  const IncompleteChainNotice({
+    super.key,
+    required this.chain,
+    required this.onChooseReplacement,
+    this.centered = false,
+  });
+
+  final ProxyChain chain;
+  final VoidCallback onChooseReplacement;
+  final bool centered;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: NX.orangeTint,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: NX.orangeText.withValues(alpha: 0.35)),
+        ),
+        child: Wrap(
+          alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 6,
+          children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.warning_amber_rounded, size: 16, color: NX.orangeText),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  tr('A server in this chain is missing. Choose a replacement before connecting.'),
+                  style: const TextStyle(fontSize: 12.5, color: NX.orangeText),
+                ),
+              ),
+            ]),
+            TextButton(
+              onPressed: onChooseReplacement,
+              child: Text(tr('Choose replacement')),
+            ),
+          ],
+        ),
+      );
 }
 
 class _HeroLatency extends StatelessWidget {
@@ -671,6 +895,40 @@ class _LeakTestCard extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Renders labeled leak-test check sections (proxy-exit, OS-DNS, IPv6, WebRTC).
+class LeakCheckSectionsView extends StatelessWidget {
+  const LeakCheckSectionsView({super.key, required this.sections});
+  final List<({String id, String label, String status, String summary, List<String> details})> sections;
+
+  static Color _statusColor(String status) => switch (status) {
+        'safe' => NX.blueText,
+        'warning' => NX.orangeText,
+        'leak' => NX.alert,
+        _ => NX.tertiaryText,
+      };
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final section in sections) ...[
+            _LeakRow(
+              label: tr(section.label),
+              value: section.summary,
+              color: _statusColor(section.status),
+            ),
+            for (final detail in section.details)
+              _LeakRow(
+                label: '',
+                value: detail,
+                small: true,
+                ltr: true,
+              ),
+          ],
+        ],
+      );
 }
 
 class _LeakRow extends StatelessWidget {
