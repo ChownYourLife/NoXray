@@ -218,26 +218,41 @@ class SubscriptionDecoder {
 
   /// Keeps node IDs stable across refreshes so selections, chains and rules keep working.
   static List<Node> reconcile(List<Node> old, List<Node> incoming, String subscriptionID) {
-    final byIdentity = <String, Node>{};
-    final byServer = <String, Node>{};
-    for (final node in old) {
-      byIdentity.putIfAbsent(node.identityKey, () => node);
-      byServer.putIfAbsent(node.serverKey, () => node);
-    }
     final used = <String>{};
-    return incoming.map((node) {
-      node.subscriptionID = subscriptionID;
-      final match = byIdentity[node.identityKey];
-      final second = byServer[node.serverKey];
-      if (match != null && !used.contains(match.id)) {
+    final matched = <Node>{};
+    // Exact matches claim their IDs first. Panels also rotate credentials and addresses, so a name
+    // or endpoint is enough when only one server has it on both sides; a guess could misroute traffic.
+    final passes = <(String Function(Node), bool)>[
+      ((n) => n.identityKey, false),
+      ((n) => n.serverKey, false),
+      ((n) => n.name.trim(), true),
+      ((n) => n.address.isEmpty ? '' : '${n.proto.name}|${n.address.toLowerCase()}|${n.port}', true),
+    ];
+    for (final (key, unique) in passes) {
+      final byKey = <String, List<Node>>{};
+      for (final node in old) {
+        byKey.putIfAbsent(key(node), () => []).add(node);
+      }
+      final count = <String, int>{};
+      for (final node in incoming) {
+        count.update(key(node), (c) => c + 1, ifAbsent: () => 1);
+      }
+      for (final node in incoming) {
+        final k = key(node);
+        final candidates = byKey[k] ?? const <Node>[];
+        if (matched.contains(node) || k.isEmpty) continue;
+        if (unique && (candidates.length != 1 || count[k] != 1)) continue;
+        final match = candidates.where((n) => !used.contains(n.id)).firstOrNull;
+        if (match == null) continue;
         node.id = match.id;
         node.createdAt = match.createdAt;
-      } else if (second != null && !used.contains(second.id)) {
-        node.id = second.id;
-        node.createdAt = second.createdAt;
+        used.add(match.id);
+        matched.add(node);
       }
-      used.add(node.id);
-      return node;
-    }).toList();
+    }
+    for (final node in incoming) {
+      node.subscriptionID = subscriptionID;
+    }
+    return incoming;
   }
 }

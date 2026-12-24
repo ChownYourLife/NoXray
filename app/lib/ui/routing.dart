@@ -231,6 +231,27 @@ RoutingRule _template(String name, RuleOutbound outbound,
       ..domains = List.of(domains)
       ..ips = List.of(ips);
 
+// Explicit domains instead of geosite:meta-ai: older/alternate geosite.dat builds lack the tag and omit auth/Muse hosts.
+const _metaAiDomains = [
+  'domain:meta.ai',
+  'domain:ai.meta.com',
+  'domain:aidemos.meta.com',
+  'domain:llama.com',
+  'domain:llama.meta.com',
+  'domain:imagine.meta.com',
+  'domain:auth.meta.com',
+  'domain:accountscenter.meta.com',
+  'domain:muse.ai',
+  'domain:museai.com',
+  'domain:metaaiusercontent.com',
+  'domain:ecto1.ai',
+  'domain:ecto1usercontent.com',
+  'domain:hatch.club',
+  'domain:metaaivm.com',
+  'domain:meta-agents-apps.workers.dev',
+  'domain:vibes.ai',
+];
+
 /// The same presets as the OpenWrt web UI (routeTemplates in openwrt/src/ui/routing.js), by heading.
 List<(String, List<RoutingRule>)> _presets() {
   List<RoutingRule> sites(Map<String, String> names) => [
@@ -253,17 +274,18 @@ List<(String, List<RoutingRule>)> _presets() {
     ),
     (
       tr('Work & AI'),
-      sites(const {
-        'openai': 'ChatGPT / OpenAI',
-        'anthropic': 'Claude',
-        'google-gemini': 'Gemini',
-        'github': 'GitHub',
-        'gitlab': 'GitLab',
-        'docker': 'Docker',
-        'notion': 'Notion',
-        'slack': 'Slack',
-        'zoom': 'Zoom',
-      })
+      [
+        ...sites(const {'openai': 'ChatGPT / OpenAI', 'anthropic': 'Claude', 'google-gemini': 'Gemini'}),
+        _template('Meta AI / Muse', RuleOutbound.proxy, domains: _metaAiDomains),
+        ...sites(const {
+          'github': 'GitHub',
+          'gitlab': 'GitLab',
+          'docker': 'Docker',
+          'notion': 'Notion',
+          'slack': 'Slack',
+          'zoom': 'Zoom',
+        }),
+      ]
     ),
     (
       tr('Gaming'),

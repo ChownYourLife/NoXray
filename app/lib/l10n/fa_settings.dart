@@ -128,6 +128,11 @@ const faSettings = <String, String>{
       'قفل کامل: تا دوباره وصل نشوید یا کیل‌سوییچ را خاموش نکنید، هیچ ترافیکی خارج نمی‌شود.',
   'Helper': 'ابزار کمکی',
   'Install': 'نصب',
+  'Forward DNS to proxy': 'واگذاری DNS به پروکسی',
+  'Paused in per-app mode because all apps share system DNS.':
+      'در حالت انتخاب برنامه‌ها غیرفعال است، چون همهٔ برنامه‌ها از DNS مشترک سیستم استفاده می‌کنند.',
+  'The proxy resolves site names. Full TUN and Android VPN also capture DNS. IP rules only apply to connections made by IP.':
+      'پروکسی آدرس سایت‌ها را پیدا می‌کند. در حالت کامل TUN و VPN اندروید، درخواست‌های DNS هم از این مسیر می‌گذرند. قوانین IP فقط برای اتصال با آدرس IP اعمال می‌شوند.',
   'Remote DNS': 'DNS راه دور',
   'For sites that go through the proxy.': 'برای سایت‌هایی که از پروکسی عبور می‌کنند.',
   'Direct DNS': 'DNS مستقیم',
