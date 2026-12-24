@@ -52,10 +52,12 @@ object Controls {
             else -> toggleConnects(context)
         }
         if (!connect) {
+            // In-app lockdown holds the TUN open while NoXrayVpnService stays running; explicit teardown
+            // (block = false) releases the tunnel. System-wide lockdown after teardown requires Android Always-on VPN.
             NoXrayVpnService.current?.stop(block = lockdown(context))
         } else if (NoXrayVpnService.state != "connected" && NoXrayVpnService.state != "connecting") {
             if (VpnService.prepare(context) != null || !NoXrayVpnService.hasLastStart(context)) return false
-            context.startService(Intent(context, NoXrayVpnService::class.java))
+            NoXrayVpnService.startServiceCompat(context, Intent(context, NoXrayVpnService::class.java))
         }
         return true
     }

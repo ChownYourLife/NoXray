@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- "Connect when the phone starts" (Controls.kt). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Foreground VPN service compliance on Android 9+ / 14+ and persistent VPN status notification on Android 13+. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="NoXray"
@@ -85,10 +89,14 @@
         <service
             android:name=".NoXrayVpnService"
             android:exported="false"
+            android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="VPN tunnel service routing device traffic through Xray" />
         </service>
         <meta-data
             android:name="flutterEmbedding"
