@@ -1,18 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
-	TProxyPortV4 = 12345
-	TProxyPortV6 = 12346
-	TProxyMark   = 1
-	XrayMark     = 255
-	RouteTable   = 100
+	TProxyPortV4         = 12345
+	TProxyPortV6         = 12346
+	TProxyMark           = 1
+	XrayMark             = 255
+	RouteTable           = 100
+	firewallCmdTimeout   = 10 * time.Second
+	firewallQuickTimeout = 5 * time.Second
 )
 
 type FirewallMode int
@@ -32,6 +36,136 @@ type FirewallConfig struct {
 	LANDevice     string
 	PrivateDirect []netip.Prefix
 	Tailnet       bool // the config carries 100.64.0.0/10 to the user's Tailscale devices
+}
+
+// firewallRunner abstracts nft/ip/sysctl execution so rollback and table-presence
+// checks can be tested deterministically on any host OS.
+type firewallRunner interface {
+	Run(ctx context.Context, stdin string, name string, args ...string) ([]byte, error)
+	WriteFile(path string, data []byte) error
+}
+
+// firewallOps performs policy routing, nftables apply with rollback, and live
+// table presence inspection using a mockable command runner.
+type firewallOps struct {
+	runner firewallRunner
+}
+
+func (f firewallOps) Apply(cfg FirewallConfig) error {
+	if f.runner == nil {
+		return nil
+	}
+	var routesAdded []string
+	var rulesAdded []string
+	if cfg.Mode == FirewallTProxy {
+		var err error
+		routesAdded, rulesAdded, err = f.setupPolicyRouting(cfg.EnableIPv6)
+		if err != nil {
+			f.rollbackPolicyRouting(routesAdded, rulesAdded)
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), firewallCmdTimeout)
+	defer cancel()
+	out, err := f.runner.Run(ctx, RenderNftRules(cfg), "nft", "-f", "-")
+	if err != nil {
+		if cfg.Mode == FirewallTProxy {
+			// Roll back routes/rules created by this failed attempt.
+			f.rollbackPolicyRouting(routesAdded, rulesAdded)
+		}
+		return fmt.Errorf("nft apply failed: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	// The old rules may still be routing traffic until nft commits.
+	if cfg.Mode != FirewallTProxy {
+		f.cleanupPolicyRouting()
+	}
+	return nil
+}
+
+func (f firewallOps) TablePresent() (bool, error) {
+	if f.runner == nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), firewallQuickTimeout)
+	defer cancel()
+	out, err := f.runner.Run(ctx, "", "nft", "list", "table", "inet", "noxray")
+	if err != nil {
+		return false, fmt.Errorf("nft table inet noxray absent: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return strings.Contains(string(out), "table inet noxray"), nil
+}
+
+func (f firewallOps) setupPolicyRouting(enableIPv6 bool) (routesAdded []string, rulesAdded []string, err error) {
+	// Only the loopback reinjection path needs relaxed reverse-path checks.
+	// Keep the administrator's WAN and LAN anti-spoofing settings intact.
+	_ = f.runner.WriteFile("/proc/sys/net/ipv4/conf/lo/rp_filter", []byte("0\n"))
+	table, mark := fmt.Sprint(RouteTable), fmt.Sprintf("0x%x", TProxyMark)
+	for _, family := range []string{"-4", "-6"} {
+		if family == "-6" && !enableIPv6 {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), firewallQuickTimeout)
+		routeShow, routeShowErr := f.runner.Run(ctx, "", "ip", family, "route", "show", "table", table)
+		cancel()
+		routeExisted := routeShowErr == nil && strings.Contains(string(routeShow), "local default")
+
+		ctx, cancel = context.WithTimeout(context.Background(), firewallQuickTimeout)
+		out, runErr := f.runner.Run(ctx, "", "ip", family, "route", "replace", "local", "default", "dev", "lo", "table", table)
+		cancel()
+		if runErr != nil {
+			return routesAdded, rulesAdded, fmt.Errorf("ip %s route replace: %w (%s)", family, runErr, strings.TrimSpace(string(out)))
+		}
+		if !routeExisted {
+			routesAdded = append(routesAdded, family)
+		}
+
+		// Avoid accumulating duplicate rules on consecutive applications.
+		ctx, cancel = context.WithTimeout(context.Background(), firewallQuickTimeout)
+		out, runErr = f.runner.Run(ctx, "", "ip", family, "rule", "show", "priority", "100", "fwmark", mark, "table", table)
+		cancel()
+		if runErr != nil {
+			return routesAdded, rulesAdded, fmt.Errorf("read %s policy rules: %w (%s)", family, runErr, strings.TrimSpace(string(out)))
+		}
+		if len(strings.TrimSpace(string(out))) == 0 {
+			ctx, cancel = context.WithTimeout(context.Background(), firewallQuickTimeout)
+			out, runErr = f.runner.Run(ctx, "", "ip", family, "rule", "add", "fwmark", mark, "table", table, "priority", "100")
+			cancel()
+			if runErr != nil {
+				return routesAdded, rulesAdded, fmt.Errorf("ip %s rule add: %w (%s)", family, runErr, strings.TrimSpace(string(out)))
+			}
+			rulesAdded = append(rulesAdded, family)
+		}
+	}
+	return routesAdded, rulesAdded, nil
+}
+
+// rollbackPolicyRouting undoes only the routes and rules created by a failed
+// apply attempt, in reverse order, without disturbing unrelated tables.
+func (f firewallOps) rollbackPolicyRouting(routesAdded, rulesAdded []string) {
+	mark, table := fmt.Sprintf("0x%x", TProxyMark), fmt.Sprint(RouteTable)
+	for i := len(rulesAdded) - 1; i >= 0; i-- {
+		ctx, cancel := context.WithTimeout(context.Background(), firewallQuickTimeout)
+		_, _ = f.runner.Run(ctx, "", "ip", rulesAdded[i], "rule", "del", "priority", "100", "fwmark", mark, "table", table)
+		cancel()
+	}
+	for i := len(routesAdded) - 1; i >= 0; i-- {
+		ctx, cancel := context.WithTimeout(context.Background(), firewallQuickTimeout)
+		_, _ = f.runner.Run(ctx, "", "ip", routesAdded[i], "route", "del", "local", "default", "dev", "lo", "table", table)
+		cancel()
+	}
+}
+
+func (f firewallOps) cleanupPolicyRouting() {
+	// Never flush a shared routing table. Remove only our rule and lo route.
+	mark, table := fmt.Sprintf("0x%x", TProxyMark), fmt.Sprint(RouteTable)
+	for _, family := range []string{"-4", "-6"} {
+		ctx, cancel := context.WithTimeout(context.Background(), firewallQuickTimeout)
+		_, _ = f.runner.Run(ctx, "", "ip", family, "rule", "del", "priority", "100", "fwmark", mark, "table", table)
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), firewallQuickTimeout)
+		_, _ = f.runner.Run(ctx, "", "ip", family, "route", "del", "local", "default", "dev", "lo", "table", table)
+		cancel()
+	}
 }
 
 var (
