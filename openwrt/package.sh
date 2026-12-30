@@ -5,7 +5,14 @@ set -euo pipefail
 
 OPENWRT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$OPENWRT_DIR/.." && pwd)"
-VERSION="${NOXRAY_VERSION:-$(tr -d '[:space:]' < "$REPO_DIR/VERSION" 2>/dev/null || echo 1.1.0)}"
+VERSION="${NOXRAY_VERSION:-}"
+if [[ -z "$VERSION" && -r "$REPO_DIR/app/pubspec.yaml" ]]; then
+  VERSION="$(sed -n 's/^version:[[:space:]]*\([^+#[:space:]]*\).*/\1/p' "$REPO_DIR/app/pubspec.yaml" | head -n 1)"
+fi
+if [[ -z "$VERSION" && -r "$REPO_DIR/VERSION" ]]; then
+  VERSION="$(tr -d '[:space:]' < "$REPO_DIR/VERSION")"
+fi
+VERSION="${VERSION:-1.1.3}"
 RELEASE="${NOXRAY_RELEASE:-1}"
 OUT_DIR="${OUT_DIR:-$OPENWRT_DIR/build}"
 

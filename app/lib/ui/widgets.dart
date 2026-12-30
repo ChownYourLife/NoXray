@@ -23,7 +23,9 @@ class AppScope extends StatelessWidget {
 
   static AppState of(BuildContext context, {AppAspect? aspect}) {
     if (aspect != null) {
-      return InheritedModel.inheritFrom<_AppScopeModel>(context, aspect: aspect)!.state;
+      return InheritedModel.inheritFrom<_AppScopeModel>(context,
+              aspect: aspect)!
+          .state;
     }
     return context.dependOnInheritedWidgetOfExactType<_AppScopeModel>()!.state;
   }
@@ -32,13 +34,15 @@ class AppScope extends StatelessWidget {
     assert(aspects.isNotEmpty);
     late AppState state;
     for (final a in aspects) {
-      state = InheritedModel.inheritFrom<_AppScopeModel>(context, aspect: a)!.state;
+      state =
+          InheritedModel.inheritFrom<_AppScopeModel>(context, aspect: a)!.state;
     }
     return state;
   }
 
   /// Without subscribing to changes (for callbacks).
-  static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<_AppScopeModel>()!.state;
+  static AppState read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_AppScopeModel>()!.state;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -53,7 +57,8 @@ class AppScope extends StatelessWidget {
 }
 
 class _AppScopeModel extends InheritedModel<AppAspect> {
-  const _AppScopeModel({required this.state, required this.revisions, required super.child});
+  const _AppScopeModel(
+      {required this.state, required this.revisions, required super.child});
   final AppState state;
   final List<int> revisions;
 
@@ -67,7 +72,8 @@ class _AppScopeModel extends InheritedModel<AppAspect> {
   }
 
   @override
-  bool updateShouldNotifyDependent(_AppScopeModel old, Set<AppAspect> dependencies) {
+  bool updateShouldNotifyDependent(
+      _AppScopeModel old, Set<AppAspect> dependencies) {
     if (!identical(state, old.state)) return true;
     for (final dep in dependencies) {
       if (revisions[dep.index] != old.revisions[dep.index]) return true;
@@ -102,7 +108,10 @@ class NxCard extends StatelessWidget {
       return BoxDecoration(
         color: NX.card,
         borderRadius: BorderRadius.circular(r),
-        border: Border.all(color: env?.increaseContrast == true ? const Color(0x40FFFFFF) : NX.line),
+        border: Border.all(
+            color: env?.increaseContrast == true
+                ? const Color(0x40FFFFFF)
+                : NX.line),
       );
     }
     return _SmokedGlass(r);
@@ -123,16 +132,20 @@ class _SmokedGlass extends Decoration {
   const _SmokedGlass(this.radius);
   final double radius;
 
-  OutlinedBorder get shape => RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(radius));
+  OutlinedBorder get shape =>
+      RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(radius));
 
   @override
-  Path getClipPath(Rect rect, TextDirection textDirection) => shape.getOuterPath(rect, textDirection: textDirection);
+  Path getClipPath(Rect rect, TextDirection textDirection) =>
+      shape.getOuterPath(rect, textDirection: textDirection);
 
   @override
-  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _SmokedGlassPainter(this, onChanged ?? () {});
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _SmokedGlassPainter(this, onChanged ?? () {});
 
   @override
-  bool operator ==(Object other) => other is _SmokedGlass && other.radius == radius;
+  bool operator ==(Object other) =>
+      other is _SmokedGlass && other.radius == radius;
 
   @override
   int get hashCode => radius.hashCode;
@@ -145,14 +158,17 @@ class _SmokedGlassPainter extends BoxPainter {
         // where a path's blur needs an offscreen pass every frame.
         _shadow = BoxDecoration(
           borderRadius: BorderRadius.circular(glass.radius),
-          boxShadow: const [BoxShadow(color: Color(0x28000000), blurRadius: 20, offset: Offset(0, 8))],
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x34000000), blurRadius: 24, offset: Offset(0, 10))
+          ],
         ).createBoxPainter(onChanged),
         _fill = ShapeDecoration(
           shape: glass.shape,
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0xB81B253A), Color(0xA8131B2C)],
+            colors: [Color(0xC7182236), Color(0xB811192A)],
           ),
         ).createBoxPainter(onChanged);
 
@@ -166,7 +182,8 @@ class _SmokedGlassPainter extends BoxPainter {
     _fill.paint(canvas, offset, configuration);
     canvas.save();
     canvas.translate(offset.dx, offset.dy);
-    _SmokedGlassRimPainter(shape: _shape, textDirection: configuration.textDirection)
+    _SmokedGlassRimPainter(
+            shape: _shape, textDirection: configuration.textDirection)
         .paint(canvas, configuration.size ?? Size.zero);
     canvas.restore();
   }
@@ -180,7 +197,8 @@ class _SmokedGlassPainter extends BoxPainter {
 }
 
 class _SmokedGlassRimPainter extends CustomPainter {
-  const _SmokedGlassRimPainter({required this.shape, required this.textDirection});
+  const _SmokedGlassRimPainter(
+      {required this.shape, required this.textDirection});
   final OutlinedBorder shape;
   final TextDirection? textDirection;
 
@@ -194,18 +212,19 @@ class _SmokedGlassRimPainter extends CustomPainter {
     canvas.save();
     canvas.clipPath(path);
     canvas.drawRect(
-      const Rect.fromLTWH(0, 0, 10000, 32),
+      Rect.fromLTWH(0, 0, size.width, 32),
       Paint()
         ..shader = ui.Gradient.linear(
           Offset.zero,
           const Offset(0, 32),
-          [const Color(0x09FFFFFF), const Color(0x00FFFFFF)],
+          [const Color(0x0CFFFFFF), const Color(0x00FFFFFF)],
         ),
     );
     canvas.restore();
 
     // Top-lit specular hairline along the squircle edge.
-    final ring = shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
+    final ring =
+        shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
     canvas.drawPath(
       ring,
       Paint()
@@ -214,22 +233,32 @@ class _SmokedGlassRimPainter extends CustomPainter {
         ..shader = ui.Gradient.linear(
           rect.topLeft,
           rect.bottomRight,
-          const [Color(0x28FFFFFF), Color(0x10FFFFFF), Color(0x0AFFFFFF)],
+          const [Color(0x34FFFFFF), Color(0x18FFFFFF), Color(0x10FFFFFF)],
           const [0, 0.45, 1],
         ),
     );
   }
 
   @override
-  bool shouldRepaint(_SmokedGlassRimPainter old) => old.shape != shape || old.textDirection != textDirection;
+  bool shouldRepaint(_SmokedGlassRimPainter old) =>
+      old.shape != shape || old.textDirection != textDirection;
 }
 
 /// Page title row with actions; scrolls with the content on phones.
 class PageHeader extends StatelessWidget {
-  const PageHeader({super.key, required this.title, this.subtitle, this.actions = const [], this.primary});
+  const PageHeader(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      this.actions = const [],
+      this.primary,
+      this.tools});
   final String title;
   final String? subtitle;
   final List<Widget> actions;
+
+  /// A toolbar with its own glass background, such as the dashboard morph.
+  final Widget? tools;
 
   /// The page's one primary action (a [FilledButton]), placed last. In Liquid Glass it gets its own
   /// tinted capsule instead of sharing the secondary actions' glass.
@@ -244,15 +273,36 @@ class PageHeader extends StatelessWidget {
         Text(title, style: NX.display(compact ? 24 : 26)),
         if (subtitle != null) ...[
           const SizedBox(height: 4),
-          Text(subtitle!, style: const TextStyle(color: NX.secondaryText, fontSize: 13)),
+          Text(subtitle!,
+              style: const TextStyle(color: NX.secondaryText, fontSize: 13)),
         ],
       ],
     );
     // On macOS the sidebar logo sits below the window buttons; drop the title to its line.
     final belowWindowButtons = Platform.isMacOS && !compact;
+    final padding =
+        EdgeInsets.only(top: belowWindowButtons ? 14 : 0, bottom: 18);
+    if (tools != null) {
+      return Padding(
+        padding: padding,
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              titleBlock,
+              FittedBox(fit: BoxFit.scaleDown, child: tools!)
+            ],
+          ),
+        ),
+      );
+    }
     final all = [...actions, if (primary != null) primary!];
     return Padding(
-      padding: EdgeInsets.only(top: belowWindowButtons ? 14 : 0, bottom: 18),
+      padding: padding,
       child: compact && all.length > 1
           ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               titleBlock,
@@ -275,25 +325,36 @@ class PageHeader extends StatelessWidget {
                 BackdropGroup(
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (actions.isNotEmpty)
-                      Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: GlassActions(children: actions)),
+                      Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 8),
+                          child: GlassActions(children: actions)),
                     // A fixed space between groups: the primary action never shares the secondary glass.
                     if (primary != null)
-                      Padding(padding: const EdgeInsetsDirectional.only(start: 10), child: GlassPrimary(child: primary!)),
+                      Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 10),
+                          child: GlassPrimary(child: primary!)),
                   ]),
                 ),
               ] else
                 for (final action in all)
-                  Padding(padding: const EdgeInsetsDirectional.only(start: 8), child: action),
+                  Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8),
+                      child: action),
             ]),
     );
   }
 }
 
-/// Liquid Glass toolbar group: related actions share one glass capsule; inside it buttons lose their
-/// borders and fills (no glass on glass), except the tinted primary action.
+/// Liquid Glass toolbar group: related actions share one clear glass capsule; inside it buttons
+/// lose their borders and fills (no glass on glass), except the tinted primary action.
 class GlassActions extends StatelessWidget {
-  const GlassActions({super.key, required this.children});
+  const GlassActions({
+    super.key,
+    required this.children,
+    this.variant = GlassVariant.clear,
+  });
   final List<Widget> children;
+  final GlassVariant variant;
 
   @override
   Widget build(BuildContext context) {
@@ -305,18 +366,29 @@ class GlassActions extends StatelessWidget {
       minimumSize: const Size(0, 36),
       padding: const EdgeInsets.symmetric(horizontal: 14),
     );
+    final flatTheme = theme.outlinedButtonTheme.style?.copyWith(
+          side: flat.side,
+          backgroundColor: flat.backgroundColor,
+          foregroundColor: flat.foregroundColor,
+          minimumSize: flat.minimumSize,
+          padding: flat.padding,
+        ) ??
+        flat;
     return GlassInteractive(
       stretch: false,
       scale: 0.015,
       builder: (context, glow, center) => GlassSurface(
+        variant: variant,
         glow: glow * 0.6,
         glowCenter: center,
         padding: const EdgeInsets.all(4),
         child: Theme(
           data: theme.copyWith(
-            outlinedButtonTheme: OutlinedButtonThemeData(style: flat.merge(theme.outlinedButtonTheme.style)),
+            outlinedButtonTheme: OutlinedButtonThemeData(
+                style: flatTheme),
             filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 36)).merge(theme.filledButtonTheme.style),
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 36))
+                  .merge(theme.filledButtonTheme.style),
             ),
           ),
           child: Wrap(
@@ -340,6 +412,21 @@ class GlassPrimary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final flat = FilledButton.styleFrom(
+      backgroundColor: Colors.transparent,
+      disabledBackgroundColor: Colors.transparent,
+      foregroundColor: Colors.white,
+      disabledForegroundColor: Colors.white38,
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+    );
+    final flatTheme = theme.filledButtonTheme.style?.copyWith(
+          backgroundColor: flat.backgroundColor,
+          foregroundColor: flat.foregroundColor,
+          minimumSize: flat.minimumSize,
+          padding: flat.padding,
+        ) ??
+        flat;
     return GlassInteractive(
       scale: 0.035,
       builder: (context, glow, center) => GlassSurface(
@@ -349,14 +436,7 @@ class GlassPrimary extends StatelessWidget {
         child: Theme(
           data: theme.copyWith(
             filledButtonTheme: FilledButtonThemeData(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                disabledBackgroundColor: Colors.transparent,
-                foregroundColor: Colors.white,
-                disabledForegroundColor: Colors.white38,
-                minimumSize: const Size(0, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-              ).merge(theme.filledButtonTheme.style),
+              style: flatTheme,
             ),
           ),
           child: child,
@@ -399,10 +479,13 @@ Future<T?> showNxMenu<T>({
   double minWidth = 180,
   double? maxWidth,
 }) {
-  final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+  final overlay =
+      Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
   final anchorRect = overlay.globalToLocal(anchor.topLeft) & anchor.size;
   final media = MediaQuery.of(context);
-  final reduceMotion = NX.glass ? GlassEnvironment.of(context).reduceMotion : media.disableAnimations;
+  final reduceMotion = NX.glass
+      ? GlassEnvironment.of(context).reduceMotion
+      : media.disableAnimations;
   return Navigator.of(context).push<T>(
     _GlassMenuRoute<T>(
       anchor: anchorRect,
@@ -448,27 +531,36 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   String get barrierLabel => _barrierLabel;
 
   @override
-  Duration get transitionDuration => Duration(milliseconds: reduceMotion ? 120 : 220);
+  Duration get transitionDuration =>
+      Duration(milliseconds: reduceMotion ? 120 : 220);
 
   @override
-  Duration get reverseTransitionDuration => Duration(milliseconds: reduceMotion ? 100 : 150);
+  Duration get reverseTransitionDuration =>
+      Duration(milliseconds: reduceMotion ? 100 : 150);
 
-  double get _estimatedHeight =>
-      math.min(320.0, 10.0 + items.fold<double>(0.0, (sum, e) => sum + (e is NxMenuDivider<T> ? 9.0 : 34.0)));
+  double get _estimatedHeight => math.min(
+      320.0,
+      10.0 +
+          items.fold<double>(
+              0.0, (sum, e) => sum + (e is NxMenuDivider<T> ? 9.0 : 34.0)));
 
   bool _shouldOpenUp(Size overlaySize) {
     const edge = 12.0;
     final spaceBelow =
-        (overlaySize.height - mediaPadding.bottom - edge - (anchor.bottom + 6)).clamp(0.0, overlaySize.height);
-    final spaceAbove = ((anchor.top - 6) - (mediaPadding.top + edge)).clamp(0.0, overlaySize.height);
+        (overlaySize.height - mediaPadding.bottom - edge - (anchor.bottom + 6))
+            .clamp(0.0, overlaySize.height);
+    final spaceAbove = ((anchor.top - 6) - (mediaPadding.top + edge))
+        .clamp(0.0, overlaySize.height);
     return spaceBelow < _estimatedHeight && spaceAbove > spaceBelow;
   }
 
   @override
-  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
+  Widget buildPage(BuildContext context, Animation<double> animation,
+      Animation<double> secondaryAnimation) {
     final env = NX.glass ? GlassEnvironment.of(context) : null;
     final plain = env == null || env.reduceTransparency || env.increaseContrast;
-    final shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(16));
+    final shape =
+        RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(16));
     final openUp = _shouldOpenUp(MediaQuery.sizeOf(context));
 
     final firstActionIndex = items.indexWhere((e) => e is NxMenuAction<T>);
@@ -512,10 +604,13 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
         final raw = animation.value.clamp(0.0, 1.0);
         final t = reduceMotion
             ? raw
-            : (isClosing ? Curves.easeInCubic.transform(raw) : springOut.transform(raw));
+            : (isClosing
+                ? Curves.easeInCubic.transform(raw)
+                : springOut.transform(raw));
         final contentOpacity = isClosing
             ? Curves.easeInCubic.transform(raw)
-            : const Interval(0.0, 0.72, curve: Curves.easeOutCubic).transform(raw);
+            : const Interval(0.0, 0.72, curve: Curves.easeOutCubic)
+                .transform(raw);
 
         // Opacity only goes inside GlassSurface (or on plain non-glass menus), never around
         // GlassSurface, so BackdropFilter samples the live backdrop from frame 0.
@@ -525,10 +620,19 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
                     color: NX.glass ? const Color(0xFF141C2E) : NX.raised,
-                    shape: shape.copyWith(side: BorderSide(color: NX.glass ? const Color(0x28FFFFFF) : NX.line)),
-                    shadows: const [BoxShadow(color: Color(0x55000000), blurRadius: 24, offset: Offset(0, 10))],
+                    shape: shape.copyWith(
+                        side: BorderSide(
+                            color:
+                                NX.glass ? const Color(0x28FFFFFF) : NX.line)),
+                    shadows: const [
+                      BoxShadow(
+                          color: Color(0x55000000),
+                          blurRadius: 24,
+                          offset: Offset(0, 10))
+                    ],
                   ),
-                  child: Padding(padding: const EdgeInsets.all(5), child: menuContent),
+                  child: Padding(
+                      padding: const EdgeInsets.all(5), child: menuContent),
                 ),
               )
             : GlassSurface(
@@ -564,7 +668,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
         autofocus: true,
         child: CallbackShortcuts(
           bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).pop(),
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
           },
           child: animatedPanel,
         ),
@@ -573,8 +678,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   }
 
   @override
-  Widget buildTransitions(
-      BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) =>
+  Widget buildTransitions(BuildContext context, Animation<double> animation,
+          Animation<double> secondaryAnimation, Widget child) =>
       child;
 }
 
@@ -602,12 +707,19 @@ class _MenuPositionDelegate extends SingleChildLayoutDelegate {
     final rightPad = mediaPadding.right + edge;
     final topPad = mediaPadding.top + edge;
     final bottomPad = mediaPadding.bottom + edge;
-    final spaceBelow = (constraints.maxHeight - bottomPad - (anchor.bottom + 6)).clamp(0.0, constraints.maxHeight);
-    final spaceAbove = ((anchor.top - 6) - topPad).clamp(0.0, constraints.maxHeight);
-    final maxH = math.min(320.0, (openUp ? spaceAbove : spaceBelow).clamp(96.0, constraints.maxHeight));
-    final effMaxW = math.min(maxWidth ?? 340.0, (constraints.maxWidth - leftPad - rightPad).clamp(minWidth, constraints.maxWidth));
+    final spaceBelow = (constraints.maxHeight - bottomPad - (anchor.bottom + 6))
+        .clamp(0.0, constraints.maxHeight);
+    final spaceAbove =
+        ((anchor.top - 6) - topPad).clamp(0.0, constraints.maxHeight);
+    final maxH = math.min(320.0,
+        (openUp ? spaceAbove : spaceBelow).clamp(96.0, constraints.maxHeight));
+    final effMaxW = math.min(
+        maxWidth ?? 340.0,
+        (constraints.maxWidth - leftPad - rightPad)
+            .clamp(minWidth, constraints.maxWidth));
     final effMinW = math.min(minWidth, effMaxW);
-    return BoxConstraints(minWidth: effMinW, maxWidth: effMaxW, maxHeight: maxH);
+    return BoxConstraints(
+        minWidth: effMinW, maxWidth: effMaxW, maxHeight: maxH);
   }
 
   @override
@@ -618,10 +730,16 @@ class _MenuPositionDelegate extends SingleChildLayoutDelegate {
     final topPad = mediaPadding.top + edge;
     final bottomPad = mediaPadding.bottom + edge;
     final y = (openUp ? anchor.top - 6 - childSize.height : anchor.bottom + 6)
-        .clamp(topPad, math.max(topPad, size.height - bottomPad - childSize.height))
+        .clamp(topPad,
+            math.max(topPad, size.height - bottomPad - childSize.height))
         .toDouble();
-    final rawX = textDirection == TextDirection.rtl ? anchor.right - childSize.width : anchor.left;
-    final x = rawX.clamp(leftPad, math.max(leftPad, size.width - rightPad - childSize.width)).toDouble();
+    final rawX = textDirection == TextDirection.rtl
+        ? anchor.right - childSize.width
+        : anchor.left;
+    final x = rawX
+        .clamp(
+            leftPad, math.max(leftPad, size.width - rightPad - childSize.width))
+        .toDouble();
     return Offset(x, y);
   }
 
@@ -636,7 +754,8 @@ class _MenuPositionDelegate extends SingleChildLayoutDelegate {
 }
 
 class _NxMenuRow<T> extends StatefulWidget {
-  const _NxMenuRow({required this.entry, required this.onTap, this.autofocus = false});
+  const _NxMenuRow(
+      {required this.entry, required this.onTap, this.autofocus = false});
   final NxMenuAction<T> entry;
   final VoidCallback onTap;
   final bool autofocus;
@@ -652,10 +771,13 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
   @override
   Widget build(BuildContext context) {
     final e = widget.entry;
-    final fg = e.destructive ? NX.alert : (e.selected ? NX.selectedText : NX.text);
+    final fg =
+        e.destructive ? NX.alert : (e.selected ? NX.selectedText : NX.text);
     final active = _hover || _focused;
     final bg = active
-        ? (e.destructive ? NX.alert.withValues(alpha: 0.14) : const Color(0x1EFFFFFF))
+        ? (e.destructive
+            ? NX.alert.withValues(alpha: 0.14)
+            : const Color(0x1EFFFFFF))
         : (e.selected ? const Color(0x224D82F5) : Colors.transparent);
     final focusBorder = _focused
         ? Border.all(color: e.destructive ? NX.alert : NX.blueText, width: 1.8)
@@ -683,7 +805,8 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
             widget.onTap();
             return null;
           }),
-          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+          ButtonActivateIntent:
+              CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
             widget.onTap();
             return null;
           }),
@@ -702,7 +825,11 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
             ),
             child: Row(children: [
               if (e.icon != null) ...[
-                Icon(e.icon, size: 16, color: e.destructive ? NX.alert : (e.selected ? NX.blueText : NX.secondaryText)),
+                Icon(e.icon,
+                    size: 16,
+                    color: e.destructive
+                        ? NX.alert
+                        : (e.selected ? NX.blueText : NX.secondaryText)),
                 const SizedBox(width: 9),
               ],
               Expanded(
@@ -733,7 +860,11 @@ class _NxMenuRowState<T> extends State<_NxMenuRow<T>> {
 
 /// A scrolling page with the standard padding and width limit.
 class PageBody extends StatelessWidget {
-  const PageBody({super.key, required this.children, this.slivers = const [], this.maxWidth = 1120});
+  const PageBody(
+      {super.key,
+      required this.children,
+      this.slivers = const [],
+      this.maxWidth = 1120});
   final List<Widget> children;
 
   /// Sections after [children] that build lazily row by row (long lists), under the same width limit.
@@ -744,99 +875,55 @@ class PageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = isCompact(context);
     // Bottom inset: room for the floating tab bar in the Liquid Glass build.
-    final padding = EdgeInsets.fromLTRB(
-        compact ? 16 : 28, compact ? 12 : 26, compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom);
+    final padding = EdgeInsets.fromLTRB(compact ? 16 : 28, compact ? 12 : 26,
+        compact ? 16 : 28, 32 + MediaQuery.paddingOf(context).bottom);
     // Full width up to maxWidth, so a narrow child still lines up at the start rather than centered.
     Widget limit(List<Widget> column) => Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxWidth),
             child: SizedBox(
               width: double.infinity,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: column),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: column),
             ),
           ),
         );
-    final pinned = NX.glass && !compact && children.isNotEmpty && children.first is PageHeader;
-    // A header that scrolls away with the page only ever has the window background beneath it.
-    final first = children.isNotEmpty && children.first is PageHeader && !pinned
-        ? GlassStillBackdrop(painter: NxBackdrop.painter(context), child: children.first)
+    final header = children.firstOrNull is PageHeader
+        ? GlassStillBackdrop(
+            painter: NxBackdrop.painter(context), child: children.first)
         : null;
+    final pinned = NX.glass && !compact && header != null;
     // One list item per child: only what's on screen is built and laid out.
     final body = <Widget>[
       SliverList.list(children: [
-        if (first != null) limit([first]),
-        for (final child in children.skip(pinned || first != null ? 1 : 0)) limit([child]),
+        if (header != null && !pinned) limit([header]),
+        for (final child in children.skip(header == null ? 0 : 1))
+          limit([child]),
       ]),
       if (slivers.isNotEmpty)
         SliverLayoutBuilder(
           builder: (context, constraints) => SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: math.max(0.0, (constraints.crossAxisExtent - maxWidth) / 2)),
+            padding: EdgeInsets.symmetric(
+                horizontal: math.max(
+                    0.0, (constraints.crossAxisExtent - maxWidth) / 2)),
             sliver: SliverMainAxisGroup(slivers: slivers),
           ),
         ),
     ];
-    if (pinned) return _PinnedHeaderPage(header: limit([children.first]), body: body, padding: padding);
-    return CustomScrollView(slivers: [SliverPadding(padding: padding, sliver: SliverMainAxisGroup(slivers: body))]);
-  }
-}
-
-/// Liquid Glass (Mac): the page header stays put and content scrolls under its glass actions, with a
-/// progressive blur and soft gradient edge shown once content scrolls beneath it.
-class _PinnedHeaderPage extends StatefulWidget {
-  const _PinnedHeaderPage({required this.header, required this.body, required this.padding});
-  final Widget header;
-
-  /// Slivers.
-  final List<Widget> body;
-  final EdgeInsets padding;
-
-  @override
-  State<_PinnedHeaderPage> createState() => _PinnedHeaderPageState();
-}
-
-class _PinnedHeaderPageState extends State<_PinnedHeaderPage> {
-  bool _scrolled = false;
-
-  bool _onScroll(ScrollNotification n) {
-    final scrolled = n.metrics.pixels > 1;
-    if (n.depth == 0 && scrolled != _scrolled) setState(() => _scrolled = scrolled);
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = widget.padding;
-    return NotificationListener<ScrollNotification>(
-      onNotification: _onScroll,
-      child: CustomScrollView(slivers: [
-        PinnedHeaderSliver(
-          child: Stack(clipBehavior: Clip.none, children: [
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              bottom: -28,
-              child: IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity: _scrolled ? 1 : 0,
-                  duration: const Duration(milliseconds: 220),
-                  child: const GlassScrollEdge(top: true, height: 112, color: NX.background),
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(p.left, p.top, p.right, 0),
-              // Until content scrolls under it, the header's glass only covers the window background.
-              child: GlassStillBackdrop(painter: _scrolled ? null : NxBackdrop.painter(context), child: widget.header),
-            ),
-          ]),
-        ),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(p.left, 0, p.right, p.bottom),
-          sliver: SliverMainAxisGroup(slivers: widget.body),
-        ),
-      ]),
-    );
+    // A separate viewport clips rows at the header. The toolbar never
+    // samples a moving row and scrolling never repaints the header.
+    final list = CustomScrollView(slivers: [
+      SliverPadding(
+        padding: pinned ? padding.copyWith(top: 0) : padding,
+        sliver: SliverMainAxisGroup(slivers: body),
+      ),
+    ]);
+    if (!pinned) return list;
+    return Column(children: [
+      Padding(padding: padding.copyWith(bottom: 0), child: limit([header])),
+      Expanded(child: list),
+    ]);
   }
 }
 
@@ -849,14 +936,23 @@ class SectionLabel extends StatelessWidget {
         // Liquid Glass drops all-caps section headers.
         NX.glass ? text : text.toUpperCase(),
         style: NX.glass
-            ? const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: NX.secondaryText)
+            ? const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: NX.secondaryText)
             : TextStyle(
-                fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: NX.tracking(0.8), color: NX.tertiaryText),
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: NX.tracking(0.8),
+                color: NX.tertiaryText),
       );
 }
 
 class Tag extends StatelessWidget {
-  const Tag(this.text, {super.key, this.background = NX.raised, this.foreground = NX.secondaryText});
+  const Tag(this.text,
+      {super.key,
+      this.background = NX.raised,
+      this.foreground = NX.secondaryText});
   final String text;
   final Color background;
   final Color foreground;
@@ -867,11 +963,17 @@ class Tag extends StatelessWidget {
         decoration: BoxDecoration(
           color: background,
           borderRadius: BorderRadius.circular(NX.glass ? 20 : 6),
-          border: NX.glass ? Border.all(color: foreground.withValues(alpha: 0.22)) : null,
+          border: NX.glass
+              ? Border.all(color: foreground.withValues(alpha: 0.22))
+              : null,
         ),
         child: Text(text,
-            maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: foreground)),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: foreground)),
       );
 }
 
@@ -887,8 +989,9 @@ class StatusDot extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           shape: BoxShape.circle,
-          boxShadow:
-              NX.glass && color != NX.tertiaryText ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 8)] : null,
+          boxShadow: NX.glass && color != NX.tertiaryText
+              ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 8)]
+              : null,
         ),
       );
 }
@@ -904,18 +1007,25 @@ class LatencyBadge extends StatelessWidget {
     if (testing) {
       return const SizedBox(
         width: 64,
-        child: Center(child: SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.6))),
+        child: Center(
+            child: SizedBox.square(
+                dimension: 12,
+                child: CircularProgressIndicator(strokeWidth: 1.6))),
       );
     }
     final r = result;
     if (r == null) return const SizedBox(width: 64);
     final ms = r.milliseconds;
     final (Color bg, Color fg, String text) = ms == null
-        ? (NX.redTint, NX.redTintText, r.error != null ? tr(r.error!) : tr('Failed'))
-        : ms < 400
-            ? (NX.blueTint, NX.blueTintText, '$ms ms')
+        ? (
+            NX.redTint,
+            NX.redTintText,
+            r.error != null ? tr(r.error!) : tr('Failed')
+          )
+        : ms < 500
+            ? (NX.greenFastTint, NX.greenFastTintText, '$ms ms')
             : ms < 1000
-                ? (NX.raised, NX.neutralTintText, '$ms ms')
+                ? (NX.greenTint, NX.greenTintText, '$ms ms')
                 : (NX.orangeTint, NX.orangeText, '$ms ms');
     return Container(
       constraints: const BoxConstraints(minWidth: 64),
@@ -929,7 +1039,11 @@ class LatencyBadge extends StatelessWidget {
         text,
         textAlign: TextAlign.center,
         textDirection: ms != null ? TextDirection.ltr : null,
-        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, fontFeatures: NX.tabular).copyWith(color: fg),
+        style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                fontFeatures: NX.tabular)
+            .copyWith(color: fg),
       ),
     );
   }
@@ -938,7 +1052,11 @@ class LatencyBadge extends StatelessWidget {
 /// A row of mutually exclusive choices; the selected one gets a tint.
 class SegmentedChoice<T> extends StatelessWidget {
   const SegmentedChoice(
-      {super.key, required this.value, required this.options, required this.onChanged, this.height = 32});
+      {super.key,
+      required this.value,
+      required this.options,
+      required this.onChanged,
+      this.height = 32});
   final T value;
   final List<(T, String)> options;
   final ValueChanged<T> onChanged;
@@ -962,8 +1080,11 @@ class SegmentedChoice<T> extends StatelessWidget {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     // Liquid Glass draws one selection that glides instead (below).
-                    color: option == value && !NX.glass ? NX.selectedFill : Colors.transparent,
-                    borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 6),
+                    color: option == value && !NX.glass
+                        ? NX.selectedFill
+                        : Colors.transparent,
+                    borderRadius:
+                        BorderRadius.circular(NX.glass ? height / 2 : 6),
                   ),
                   child: Text(
                     title,
@@ -971,8 +1092,10 @@ class SegmentedChoice<T> extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12.5,
-                      fontWeight: option == value ? FontWeight.w600 : FontWeight.w500,
-                      color: option == value ? NX.selectedText : NX.secondaryText,
+                      fontWeight:
+                          option == value ? FontWeight.w600 : FontWeight.w500,
+                      color:
+                          option == value ? NX.selectedText : NX.secondaryText,
                     ),
                   ),
                 ),
@@ -985,8 +1108,11 @@ class SegmentedChoice<T> extends StatelessWidget {
     if (NX.glass && index >= 0) {
       final reduce = GlassEnvironment.of(context).reduceMotion;
       lens = AnimatedAlign(
-        alignment: AlignmentDirectional(options.length == 1 ? 0 : -1 + 2 * index / (options.length - 1), 0),
-        duration: reduce ? const Duration(milliseconds: 180) : SpringCurve.selection.settlingDuration,
+        alignment: AlignmentDirectional(
+            options.length == 1 ? 0 : -1 + 2 * index / (options.length - 1), 0),
+        duration: reduce
+            ? const Duration(milliseconds: 180)
+            : SpringCurve.selection.settlingDuration,
         curve: reduce ? Curves.easeOut : SpringCurve.selection,
         child: FractionallySizedBox(
           widthFactor: 1 / options.length,
@@ -1000,7 +1126,12 @@ class SegmentedChoice<T> extends StatelessWidget {
               ),
               borderRadius: BorderRadius.circular(height / 2),
               border: Border.all(color: const Color(0x38FFFFFF), width: 0.8),
-              boxShadow: const [BoxShadow(color: Color(0x28000000), blurRadius: 8, offset: Offset(0, 2))],
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x28000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2))
+              ],
             ),
           ),
         ),
@@ -1014,14 +1145,21 @@ class SegmentedChoice<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(NX.glass ? height / 2 : 9),
         border: Border.all(color: NX.glass ? const Color(0x16FFFFFF) : NX.line),
       ),
-      child: lens == null ? row : Stack(children: [Positioned.fill(child: lens), row]),
+      child: lens == null
+          ? row
+          : Stack(children: [Positioned.fill(child: lens), row]),
     );
   }
 }
 
 /// Title, optional explanation, and a control on the right.
 class SettingRow extends StatelessWidget {
-  const SettingRow({super.key, required this.title, this.subtitle, this.trailing, this.below});
+  const SettingRow(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      this.trailing,
+      this.below});
   final String title;
   final String? subtitle;
   final Widget? trailing;
@@ -1034,13 +1172,21 @@ class SettingRow extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 3),
-                  Text(subtitle!, style: TextStyle(fontSize: 12, color: NX.secondaryText, height: NX.bodyHeight)),
-                ],
-              ]),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w500)),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(subtitle!,
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: NX.secondaryText,
+                              height: NX.bodyHeight)),
+                    ],
+                  ]),
             ),
             if (trailing != null) ...[const SizedBox(width: 16), trailing!],
           ]),
@@ -1050,7 +1196,12 @@ class SettingRow extends StatelessWidget {
 }
 
 class SettingSwitch extends StatelessWidget {
-  const SettingSwitch({super.key, required this.title, this.subtitle, required this.value, required this.onChanged});
+  const SettingSwitch(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      required this.value,
+      required this.onChanged});
   final String title;
   final String? subtitle;
   final bool value;
@@ -1060,14 +1211,25 @@ class SettingSwitch extends StatelessWidget {
   Widget build(BuildContext context) => SettingRow(
         title: title,
         subtitle: subtitle,
-        trailing: nxSwitch(value: value, onChanged: onChanged, semanticLabel: title),
+        trailing:
+            nxSwitch(value: value, onChanged: onChanged, semanticLabel: title),
       );
 }
 
 /// Liquid Glass: the thumb lifts into a glass lens while it's held.
-Widget nxSwitch({required bool value, required ValueChanged<bool>? onChanged, String? semanticLabel}) => NX.glass
-    ? GlassSwitch(value: value, onChanged: onChanged, activeColor: NX.accent, semanticLabel: semanticLabel)
-    : Semantics(label: semanticLabel, child: Switch(value: value, onChanged: onChanged));
+Widget nxSwitch(
+        {required bool value,
+        required ValueChanged<bool>? onChanged,
+        String? semanticLabel}) =>
+    NX.glass
+        ? GlassSwitch(
+            value: value,
+            onChanged: onChanged,
+            activeColor: NX.accent,
+            semanticLabel: semanticLabel)
+        : Semantics(
+            label: semanticLabel,
+            child: Switch(value: value, onChanged: onChanged));
 
 /// A text field that reports its value when editing ends (Enter or focus loss), so the core
 /// isn't restarted on every keystroke.
@@ -1100,7 +1262,8 @@ class CommitField extends StatefulWidget {
 }
 
 class _CommitFieldState extends State<CommitField> {
-  late final TextEditingController _controller = TextEditingController(text: widget.value);
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.value);
   final FocusNode _focus = FocusNode();
 
   @override
@@ -1114,7 +1277,9 @@ class _CommitFieldState extends State<CommitField> {
   @override
   void didUpdateWidget(CommitField old) {
     super.didUpdateWidget(old);
-    if (!_focus.hasFocus && widget.value != _controller.text) _controller.text = widget.value;
+    if (!_focus.hasFocus && widget.value != _controller.text) {
+      _controller.text = widget.value;
+    }
   }
 
   void _commit() {
@@ -1136,9 +1301,14 @@ class _CommitFieldState extends State<CommitField> {
       maxLines: widget.obscure ? 1 : widget.maxLines,
       minLines: 1,
       obscureText: widget.obscure,
-      keyboardType: widget.numeric ? TextInputType.number : (widget.maxLines > 1 ? TextInputType.multiline : null),
-      inputFormatters: widget.numeric ? [FilteringTextInputFormatter.digitsOnly] : null,
-      style: widget.monospace ? NX.mono.copyWith(fontSize: 12.5) : const TextStyle(fontSize: 13.5),
+      keyboardType: widget.numeric
+          ? TextInputType.number
+          : (widget.maxLines > 1 ? TextInputType.multiline : null),
+      inputFormatters:
+          widget.numeric ? [FilteringTextInputFormatter.digitsOnly] : null,
+      style: widget.monospace
+          ? NX.mono.copyWith(fontSize: 12.5)
+          : const TextStyle(fontSize: 13.5),
       // Every CommitField holds a config value (port, URL, DNS, list), so it reads left to right in Persian too.
       textDirection: TextDirection.ltr,
       decoration: InputDecoration(
@@ -1148,13 +1318,20 @@ class _CommitFieldState extends State<CommitField> {
       ),
       onSubmitted: (_) => _commit(),
     );
-    return widget.width == null ? field : SizedBox(width: widget.width, child: field);
+    return widget.width == null
+        ? field
+        : SizedBox(width: widget.width, child: field);
   }
 }
 
 /// A labelled dropdown that opens a frosted Liquid Glass popover menu.
 class NxDropdown<T> extends StatefulWidget {
-  const NxDropdown({super.key, required this.value, required this.items, required this.onChanged, this.width});
+  const NxDropdown(
+      {super.key,
+      required this.value,
+      required this.items,
+      required this.onChanged,
+      this.width});
   final T value;
   final List<(T, String)> items;
   final ValueChanged<T> onChanged;
@@ -1183,7 +1360,8 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
         maxWidth: math.max(box.size.width, 320),
         items: [
           for (final (v, title) in widget.items)
-            NxMenuAction<T>(value: v, label: title, selected: v == widget.value),
+            NxMenuAction<T>(
+                value: v, label: title, selected: v == widget.value),
         ],
       );
       if (picked != null && mounted) widget.onChanged(picked);
@@ -1194,9 +1372,12 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final current = widget.items.where((i) => i.$1 == widget.value).firstOrNull?.$2 ?? '';
+    final current =
+        widget.items.where((i) => i.$1 == widget.value).firstOrNull?.$2 ?? '';
     final bg = NX.glass
-        ? (_hover || _open || _focused ? const Color(0x70141E36) : const Color(0x5A0A1020))
+        ? (_hover || _open || _focused
+            ? const Color(0x70141E36)
+            : const Color(0x5A0A1020))
         : (_hover || _open || _focused ? NX.raised : NX.background);
     final border = _focused
         ? NX.blueText
@@ -1221,7 +1402,8 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
             _toggle();
             return null;
           }),
-          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+          ButtonActivateIntent:
+              CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
             _toggle();
             return null;
           }),
@@ -1257,7 +1439,8 @@ class _NxDropdownState<T> extends State<NxDropdown<T>> {
                 turns: _open ? 0.5 : 0,
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOutCubic,
-                child: Icon(Icons.expand_more_rounded, size: 18, color: _open ? NX.blueText : NX.secondaryText),
+                child: Icon(Icons.expand_more_rounded,
+                    size: 18, color: _open ? NX.blueText : NX.secondaryText),
               ),
             ]),
           ),
@@ -1284,93 +1467,123 @@ class BannerView extends StatelessWidget {
               key: ValueKey(banner.id),
               liveRegion: true,
               child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: NX.glass
-                  ? GlassSurface(
-                      shape: const StadiumBorder(),
-                      tint: banner.isError ? const Color(0xFF9E2E3D) : const Color(0xFF2152B8),
-                      child: Material(
-                        type: MaterialType.transparency,
+                padding: const EdgeInsets.all(16),
+                child: NX.glass
+                    ? GlassSurface(
+                        shape: const StadiumBorder(),
+                        tint: banner.isError
+                            ? const Color(0xFF9E2E3D)
+                            : const Color(0xFF2152B8),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: state.dismissBanner,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 620),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 10),
+                                child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                          banner.isError
+                                              ? Icons.error_outline
+                                              : Icons.check_circle_outline,
+                                          size: 18,
+                                          color: Colors.white),
+                                      const SizedBox(width: 10),
+                                      Flexible(
+                                        child: Text(banner.message,
+                                            style: const TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w500,
+                                                color: Colors.white)),
+                                      ),
+                                      if (banner.actionLabel != null &&
+                                          banner.onAction != null) ...[
+                                        const SizedBox(width: 12),
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            foregroundColor: Colors.white,
+                                            backgroundColor:
+                                                const Color(0x2EFFFFFF),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 12, vertical: 6),
+                                            minimumSize: const Size(0, 28),
+                                          ),
+                                          onPressed: () {
+                                            state.dismissBanner();
+                                            banner.onAction!();
+                                          },
+                                          child: Text(banner.actionLabel!),
+                                        ),
+                                      ],
+                                    ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : Material(
+                        color: banner.isError ? NX.redTint : NX.blueTint,
+                        borderRadius: BorderRadius.circular(10),
+                        elevation: 6,
+                        shadowColor: Colors.black54,
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(999),
+                          borderRadius: BorderRadius.circular(10),
                           onTap: state.dismissBanner,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 620),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Icon(banner.isError ? Icons.error_outline : Icons.check_circle_outline,
-                                    size: 18, color: Colors.white),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(banner.message,
-                                      style: const TextStyle(
-                                          fontSize: 13, fontWeight: FontWeight.w500, color: Colors.white)),
-                                ),
-                                if (banner.actionLabel != null && banner.onAction != null) ...[
-                                  const SizedBox(width: 12),
-                                  TextButton(
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      backgroundColor: const Color(0x2EFFFFFF),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                      minimumSize: const Size(0, 28),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 10),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                        banner.isError
+                                            ? Icons.error_outline
+                                            : Icons.check_circle_outline,
+                                        size: 18,
+                                        color: banner.isError
+                                            ? NX.redTintText
+                                            : NX.blueTintText),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(banner.message,
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              color: banner.isError
+                                                  ? NX.redTintText
+                                                  : NX.blueTintText)),
                                     ),
-                                    onPressed: () {
-                                      state.dismissBanner();
-                                      banner.onAction!();
-                                    },
-                                    child: Text(banner.actionLabel!),
-                                  ),
-                                ],
-                              ]),
+                                    if (banner.actionLabel != null &&
+                                        banner.onAction != null) ...[
+                                      const SizedBox(width: 12),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: banner.isError
+                                              ? NX.redTintText
+                                              : NX.blueTintText,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 4),
+                                          minimumSize: const Size(0, 28),
+                                        ),
+                                        onPressed: () {
+                                          state.dismissBanner();
+                                          banner.onAction!();
+                                        },
+                                        child: Text(banner.actionLabel!),
+                                      ),
+                                    ],
+                                  ]),
                             ),
                           ),
                         ),
                       ),
-                    )
-                  : Material(
-                      color: banner.isError ? NX.redTint : NX.blueTint,
-                      borderRadius: BorderRadius.circular(10),
-                      elevation: 6,
-                      shadowColor: Colors.black54,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: state.dismissBanner,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 620),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(banner.isError ? Icons.error_outline : Icons.check_circle_outline,
-                                  size: 18, color: banner.isError ? NX.redTintText : NX.blueTintText),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                child: Text(banner.message,
-                                    style: TextStyle(
-                                        fontSize: 13, color: banner.isError ? NX.redTintText : NX.blueTintText)),
-                              ),
-                              if (banner.actionLabel != null && banner.onAction != null) ...[
-                                const SizedBox(width: 12),
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: banner.isError ? NX.redTintText : NX.blueTintText,
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                    minimumSize: const Size(0, 28),
-                                  ),
-                                  onPressed: () {
-                                    state.dismissBanner();
-                                    banner.onAction!();
-                                  },
-                                  child: Text(banner.actionLabel!),
-                                ),
-                              ],
-                            ]),
-                          ),
-                        ),
-                      ),
-                    ),
-            ),
+              ),
             ),
     );
   }
@@ -1420,14 +1633,20 @@ class ClipboardOfferBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        const Icon(Icons.content_paste_go_rounded, size: 18, color: NX.blueText),
+        const Icon(Icons.content_paste_go_rounded,
+            size: 18, color: NX.blueText),
         const SizedBox(width: 10),
         Flexible(
-          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+          child: Text(label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13)),
         ),
         const SizedBox(width: 12),
         FilledButton(
-          style: FilledButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 14)),
+          style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 14)),
           onPressed: () => state.acceptClipboardOffer(autoConnect: true),
           child: Text(tr('Add & connect')),
         ),
@@ -1482,12 +1701,18 @@ class NxGlassDialog extends StatelessWidget {
           backgroundColor: NX.dialogBackground,
           insetPadding: insetPadding,
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth ?? double.infinity, maxHeight: maxHeight ?? double.infinity),
+            constraints: BoxConstraints(
+                maxWidth: maxWidth ?? double.infinity,
+                maxHeight: maxHeight ?? double.infinity),
             child: child,
           ),
         );
       }
-      return AlertDialog(backgroundColor: NX.dialogBackground, title: title, content: content, actions: actions);
+      return AlertDialog(
+          backgroundColor: NX.dialogBackground,
+          title: title,
+          content: content,
+          actions: actions);
     }
 
     final body = child ??
@@ -1498,13 +1723,15 @@ class NxGlassDialog extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (title != null) ...[
-                DefaultTextStyle.merge(style: const TextStyle(color: NX.text), child: title!),
+                DefaultTextStyle.merge(
+                    style: const TextStyle(color: NX.text), child: title!),
                 const SizedBox(height: 14),
               ],
               if (content != null)
                 Flexible(
                   child: DefaultTextStyle.merge(
-                    style: const TextStyle(color: NX.secondaryText, fontSize: 13.5),
+                    style: const TextStyle(
+                        color: NX.secondaryText, fontSize: 13.5),
                     child: content!,
                   ),
                 ),
@@ -1522,7 +1749,8 @@ class NxGlassDialog extends StatelessWidget {
         );
 
     final env = GlassEnvironment.of(context);
-    final shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(28));
+    final shape =
+        RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(28));
     final constrained = ConstrainedBox(
       constraints: BoxConstraints(
         maxWidth: maxWidth ?? (child != null ? double.infinity : 540),
@@ -1532,7 +1760,8 @@ class NxGlassDialog extends StatelessWidget {
           ? DecoratedBox(
               decoration: ShapeDecoration(
                 color: const Color(0xFF141C2E),
-                shape: shape.copyWith(side: const BorderSide(color: Color(0x28FFFFFF))),
+                shape: shape.copyWith(
+                    side: const BorderSide(color: Color(0x28FFFFFF))),
               ),
               child: Material(type: MaterialType.transparency, child: body),
             )
@@ -1552,17 +1781,24 @@ class NxGlassDialog extends StatelessWidget {
   }
 }
 
-Future<bool> confirm(BuildContext context, {required String title, required String message, String? action}) async {
+Future<bool> confirm(BuildContext context,
+    {required String title, required String message, String? action}) async {
   final result = await showNxDialog<bool>(
     context: context,
     builder: (context) => NxGlassDialog(
       maxWidth: 420,
       title: Text(title, style: NX.display(18)),
-      content: Text(message, style: TextStyle(color: NX.secondaryText, fontSize: 13.5, height: NX.bodyHeight)),
+      content: Text(message,
+          style: TextStyle(
+              color: NX.secondaryText, fontSize: 13.5, height: NX.bodyHeight)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Cancel'))),
+        TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('Cancel'))),
         FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: action == null ? const Color(0xFFB4424F) : NX.accent),
+          style: FilledButton.styleFrom(
+              backgroundColor:
+                  action == null ? const Color(0xFFB4424F) : NX.accent),
           onPressed: () => Navigator.pop(context, true),
           child: Text(action ?? tr('Delete')),
         ),
@@ -1579,7 +1815,9 @@ void copyText(BuildContext context, String text, String message) {
 }
 
 /// A read-only monospace text sheet (generated config, share link).
-Future<void> showTextSheet(BuildContext context, {required String title, required String text}) => showNxDialog<void>(
+Future<void> showTextSheet(BuildContext context,
+        {required String title, required String text}) =>
+    showNxDialog<void>(
       context: context,
       builder: (context) => NxGlassDialog(
         insetPadding: const EdgeInsets.all(24),
@@ -1587,7 +1825,8 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
         maxHeight: 680,
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(child: Text(title, style: NX.display(18))),
               TextButton.icon(
@@ -1595,7 +1834,10 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
                 icon: const Icon(Icons.copy, size: 16),
                 label: Text(tr('Copy')),
               ),
-              IconButton(tooltip: tr('Close'), onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+              IconButton(
+                  tooltip: tr('Close'),
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close)),
             ]),
             const SizedBox(height: 12),
             Expanded(
@@ -1605,12 +1847,15 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
                 decoration: BoxDecoration(
                   color: NX.glass ? const Color(0x660A1020) : NX.background,
                   borderRadius: BorderRadius.circular(12),
-                  border: NX.glass ? Border.all(color: const Color(0x16FFFFFF)) : null,
+                  border: NX.glass
+                      ? Border.all(color: const Color(0x16FFFFFF))
+                      : null,
                 ),
                 child: SingleChildScrollView(
                   child: SelectableText(text,
                       textDirection: TextDirection.ltr,
-                      style: NX.mono.copyWith(fontSize: 12, color: NX.neutralTintText)),
+                      style: NX.mono
+                          .copyWith(fontSize: 12, color: NX.neutralTintText)),
                 ),
               ),
             ),
@@ -1620,4 +1865,5 @@ Future<void> showTextSheet(BuildContext context, {required String title, require
     );
 
 /// True on platforms where hover and right-click are the norm.
-bool get pointerFirst => Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+bool get pointerFirst =>
+    Platform.isMacOS || Platform.isWindows || Platform.isLinux;

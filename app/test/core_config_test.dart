@@ -373,6 +373,8 @@ void main() {
     expect(body, contains('"sniffing"'));
     expect(body, contains('"ipsExcluded"'));
     expect(body, contains('"domainsExcluded"'));
+    expect(src, contains('--gateway'));
+    expect(src, contains('--dns-address'));
     expect(body, isNot(contains('"servers"')));
   });
 
@@ -1045,6 +1047,7 @@ void main() {
 
     final p1 = MixedPort()
       ..port = 10810
+      ..listenAddress = '192.168.32.1'
       ..target = const Target.node('n1')
       ..enabled = true;
     final p2 = MixedPort()
@@ -1057,6 +1060,7 @@ void main() {
     expect(parsed.mixedPorts.length, 2);
     expect(parsed.mixedPorts[0].id, p1.id);
     expect(parsed.mixedPorts[0].port, 10810);
+    expect(parsed.mixedPorts[0].listenAddress, '192.168.32.1');
     expect(parsed.mixedPorts[0].target, const Target.node('n1'));
     expect(parsed.mixedPorts[0].enabled, isTrue);
     expect(parsed.mixedPorts[1].target, const Target.chain('c1'));
@@ -1099,6 +1103,7 @@ void main() {
       ..settings.inbound.mixedPorts = [
         MixedPort()
           ..port = 10810
+          ..listenAddress = '192.168.32.1'
           ..target = Target.node(extraNode.id),
         MixedPort()
           ..port = 10811
@@ -1128,6 +1133,7 @@ void main() {
     }
     final mixed10 = inbounds.firstWhere((i) => i['tag'] == 'mixed-10810');
     expect(mixed10['protocol'], 'mixed');
+    expect(mixed10['listen'], '192.168.32.1');
     expect(mixed10['port'], 10810);
     expect(mixed10['settings'], {'auth': 'noauth', 'udp': true});
     expect(inbounds.any((i) => i['tag'] == 'mixed-10811'), isTrue);
@@ -1162,10 +1168,14 @@ void main() {
       ..target = Target.node(extraNode.id));
     expect(() => XrayConfigBuilder(store).buildMain(Target.node(mainNode.id)), throwsA(isA<ConfigBuildError>()));
 
+    store.settings.inbound.mixedPorts.removeLast();
+    store.settings.inbound.mixedPorts.first.listenAddress = 'not-an-ip';
+    expect(() => XrayConfigBuilder(store).buildMain(Target.node(mainNode.id)), throwsA(isA<ConfigBuildError>()));
+
     if (core.existsSync()) {
       final dir = Directory.systemTemp.createTempSync('noxray-mixed-test-');
       try {
-        store.settings.inbound.mixedPorts.removeLast();
+        store.settings.inbound.mixedPorts.first.listenAddress = '';
         final validCfg = XrayConfigBuilder(store).buildMain(
           Target.node(mainNode.id),
           tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']),

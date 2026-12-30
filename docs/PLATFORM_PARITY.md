@@ -53,7 +53,7 @@ Status meanings:
 | QR code import | Implemented (screen capture + image file) | Implemented (screen capture + image file) | Partial (needs `grim`, `gnome-screenshot`, `spectacle`, `import`, or `scrot`; image file works) | Implemented (camera + image file) | Implemented (camera + image file) | Planned |
 | Menu bar / system tray and open at login | Implemented (menu bar popover + LaunchAgent) | Implemented (tray + HKCU Run key) | Implemented (AppIndicator tray + XDG autostart) | N/A | N/A | Implemented (procd init service + LuCI menu) |
 | Quick Settings tile, home widget, boot start, Tasker intents | N/A | N/A | N/A | Implemented | N/A | N/A |
-| In-app update check / installer | Planned (manual download) | Implemented (GitHub release check + Inno Setup silent install) | Planned (manual download) | Planned (manual APK install) | Planned | Planned (package or tarball upgrade) |
+| In-app update check / installer | Planned (manual download) | Implemented (GitHub release check + Inno Setup silent install) | Planned (manual download) | Planned (manual APK install) | Planned | Implemented (GitHub release check and SHA-256 verified self-update) |
 | English and Persian (RTL) interface | Implemented | Implemented | Implemented | Implemented | Implemented | Implemented |
 
 ## Release packaging notes

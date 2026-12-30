@@ -54,9 +54,31 @@ void main() {
   });
 
   test('picked apps survive a save', () {
-    final settings = TunSettings()..apps = ['/Applications/Telegram.app/'];
-    expect(TunSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>).apps,
-        ['/Applications/Telegram.app/']);
+    final settings = TunSettings()
+      ..apps = ['/Applications/Telegram.app/']
+      ..interfaceAddress = '192.168.32.2/30'
+      ..dnsAddress = '192.168.32.3';
+    final saved = TunSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>);
+    expect(saved.apps, ['/Applications/Telegram.app/']);
+    expect(saved.interfaceAddress, '192.168.32.2/30');
+    expect(saved.dnsAddress, '192.168.32.3');
+  });
+
+  test('custom TUN addresses reach the platform config', () {
+    final config = XrayTun.config(
+      socksPort: 40000,
+      mtu: 1500,
+      logLevel: 'warning',
+      apps: const [],
+      interfaceAddress: '192.168.32.2/30',
+      dnsAddress: '192.168.32.3',
+    );
+    final tun = ((config['inbounds'] as List).single as Map)['settings'] as Map;
+    expect(tun['gateway'], ['192.168.32.2/30', 'fd00:198:18::1/126']);
+    expect(tun['dns'], ['192.168.32.3']);
+    final rules = (config['routing'] as Map)['rules'] as List;
+    expect((rules[1] as Map)['ip'], ['192.168.32.3/32']);
+    expect((rules[1] as Map)['outboundTag'], 'noxray');
   });
 
   test('app labels', () {

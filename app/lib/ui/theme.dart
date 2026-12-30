@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -22,31 +23,34 @@ class NX {
   /// to compare both paths on one machine.
   static bool get frugalGpu => bool.hasEnvironment('FRUGAL_GPU')
       ? const bool.fromEnvironment('FRUGAL_GPU')
-      : defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.windows;
+      : defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.windows;
 
   // Interface surfaces
-  static const background = glass ? Color(0xFF0E1528) : Color(0xFF151B28);
-  static const sidebar = Color(0xFF182030);
-  static const card = Color(0xFF1C2433);
-  static const raised = Color(0xFF252F42);
-  static const line = Color(0xFF283146);
-  static const control = Color(0xFF313C54);
+  static const background = glass ? Color(0xFF080E1E) : Color(0xFF151B28);
+  static const sidebar = glass ? Color(0xFF131C30) : Color(0xFF182030);
+  static const card = glass ? Color(0xFF162034) : Color(0xFF1C2433);
+  static const raised = glass ? Color(0xFF1E2A42) : Color(0xFF252F42);
+  static const line = glass ? Color(0x28FFFFFF) : Color(0xFF283146);
+  static const control = glass ? Color(0x32FFFFFF) : Color(0xFF313C54);
   static const switchOff = Color(0xFF46516A);
-  static const selectedRow = Color(0xFF212B40);
+  static const selectedRow = glass ? Color(0x302C4D8C) : Color(0xFF212B40);
 
   /// Fills for things drawn on top of glass (glass never sits on glass).
-  static const chromeFill = Color(0x14FFFFFF);
-  static const chromeSelected = Color(0x24FFFFFF);
+  static const chromeFill = Color(0x1CFFFFFF);
+  static const chromeSelected = Color(0x32FFFFFF);
 
   // Shapes. Liquid Glass: capsules for controls, radii concentric with the window
-  // (window ≈ 26, sidebar inset 8 → 18 for the sidebar and cards).
-  static const double cardRadius = glass ? 18 : 14;
-  static const double controlRadius = glass ? 12 : 8;
+  // (window ≈ 28, sidebar inset 10 → 20 for the sidebar and cards).
+  static const double cardRadius = glass ? 22 : 14;
+  static const double controlRadius = glass ? 14 : 8;
 
   /// Modals keep the theme's glass dialog background; only the classic look paints its own.
   static const Color? dialogBackground = glass ? null : card;
-  static const OutlinedBorder buttonShape =
-      glass ? StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)));
+  static const OutlinedBorder buttonShape = glass
+      ? StadiumBorder()
+      : RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(8)));
 
   // Text (all at least 4.5:1 on cards)
   static const text = Color(0xFFE6EAF3);
@@ -70,6 +74,10 @@ class NX {
   static const orangeTint = Color(0xFF382D25);
   static const redTint = Color(0xFF3B252D);
   static const redTintText = Color(0xFFF09AA5);
+  static const greenTint = Color(0xFF173E31);
+  static const greenTintText = Color(0xFF7EE6B7);
+  static const greenFastTint = Color(0xFF0D6943);
+  static const greenFastTintText = Color(0xFFB8FFDA);
   static const neutralTintText = Color(0xFFC3CAD8);
 
   // The logo's colours, exact
@@ -110,7 +118,9 @@ class NX {
 
   /// Display text (titles, server names, big numbers): platform optical font in English,
   /// Vazirmatn in Persian (with taller line height so dots and ascenders never clip).
-  static TextStyle display(double size, {FontWeight weight = FontWeight.w600, Color color = text}) => TextStyle(
+  static TextStyle display(double size,
+          {FontWeight weight = FontWeight.w600, Color color = text}) =>
+      TextStyle(
         fontFamily: font,
         fontFamilyFallback: fontFallback,
         fontSize: size,
@@ -131,8 +141,12 @@ class NX {
         letterSpacing: tracking(-0.15),
       );
 
-  static const mono =
-      TextStyle(fontFamily: 'monospace', fontFamilyFallback: ['Menlo', 'Consolas', 'DejaVu Sans Mono', 'Roboto Mono']);
+  static const mono = TextStyle(fontFamily: 'monospace', fontFamilyFallback: [
+    'Menlo',
+    'Consolas',
+    'DejaVu Sans Mono',
+    'Roboto Mono'
+  ]);
 }
 
 ThemeData buildTheme() {
@@ -158,11 +172,13 @@ ThemeData buildTheme() {
   );
 
   final font = NX.font;
-  final base = ThemeData(brightness: Brightness.dark, useMaterial3: true, colorScheme: scheme);
+  final base = ThemeData(
+      brightness: Brightness.dark, useMaterial3: true, colorScheme: scheme);
   final text = base.textTheme.apply(bodyColor: NX.text, displayColor: NX.text);
 
-  OutlineInputBorder border(Color color) =>
-      OutlineInputBorder(borderRadius: BorderRadius.circular(NX.controlRadius), borderSide: BorderSide(color: color));
+  OutlineInputBorder border(Color color) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(NX.controlRadius),
+      borderSide: BorderSide(color: color));
 
   return ThemeData(
     brightness: Brightness.dark,
@@ -178,48 +194,72 @@ ThemeData buildTheme() {
     textTheme: text,
     visualDensity: VisualDensity.compact,
     splashFactory: InkRipple.splashFactory,
-    dividerTheme: DividerThemeData(color: NX.glass ? const Color(0x14FFFFFF) : NX.line, thickness: 1, space: 1),
+    dividerTheme: DividerThemeData(
+        color: NX.glass ? const Color(0x14FFFFFF) : NX.line,
+        thickness: 1,
+        space: 1),
     iconTheme: const IconThemeData(color: NX.secondaryText, size: 18),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : NX.text),
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? NX.accent : NX.switchOff),
+      thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? Colors.white : NX.text),
+      trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? NX.accent : NX.switchOff),
       trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
     ),
     checkboxTheme: CheckboxThemeData(
-      fillColor:
-          WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? NX.accent : Colors.transparent),
+      fillColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? NX.accent : Colors.transparent),
       side: const BorderSide(color: NX.switchOff, width: 1.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
     ),
     radioTheme: RadioThemeData(fillColor: WidgetStateProperty.all(NX.radio)),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: NX.glass ? const Color(0x5A0A1020) : NX.background,
+      fillColor: NX.glass ? const Color(0x480A1226) : NX.background,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      hintStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.tertiaryText),
-      labelStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.secondaryText),
-      helperStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.tertiaryText),
-      border: border(NX.glass ? const Color(0x1CFFFFFF) : NX.line),
-      enabledBorder: border(NX.glass ? const Color(0x1CFFFFFF) : NX.line),
-      focusedBorder: border(NX.glass ? NX.blueText.withValues(alpha: 0.75) : NX.accent),
+      hintStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          color: NX.tertiaryText),
+      labelStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          color: NX.secondaryText),
+      helperStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          color: NX.tertiaryText),
+      border: border(NX.glass ? const Color(0x28FFFFFF) : NX.line),
+      enabledBorder: border(NX.glass ? const Color(0x28FFFFFF) : NX.line),
+      focusedBorder:
+          border(NX.glass ? NX.blueText.withValues(alpha: 0.85) : NX.accent),
       errorBorder: border(NX.alert),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: NX.accent,
         foregroundColor: Colors.white,
-        textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, fontWeight: FontWeight.w600, fontSize: 13),
+        textStyle: TextStyle(
+            fontFamily: font,
+            fontFamilyFallback: NX.fontFallback,
+            fontWeight: FontWeight.w600,
+            fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: NX.buttonShape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        backgroundColor: NX.glass ? const Color(0x10FFFFFF) : null,
+        backgroundColor: NX.glass ? const Color(0x16FFFFFF) : null,
         foregroundColor: NX.text,
-        side: BorderSide(color: NX.glass ? const Color(0x22FFFFFF) : NX.control),
-        textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, fontWeight: FontWeight.w500, fontSize: 13),
+        side:
+            BorderSide(color: NX.glass ? const Color(0x2EFFFFFF) : NX.control),
+        textStyle: TextStyle(
+            fontFamily: font,
+            fontFamilyFallback: NX.fontFallback,
+            fontWeight: FontWeight.w500,
+            fontSize: 13),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         shape: NX.buttonShape,
       ),
@@ -227,21 +267,35 @@ ThemeData buildTheme() {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: NX.blueText,
-        textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, fontWeight: FontWeight.w500, fontSize: 13),
+        textStyle: TextStyle(
+            fontFamily: font,
+            fontFamilyFallback: NX.fontFallback,
+            fontWeight: FontWeight.w500,
+            fontSize: 13),
         shape: NX.buttonShape,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(foregroundColor: NX.secondaryText, iconSize: 18),
+      style:
+          IconButton.styleFrom(foregroundColor: NX.secondaryText, iconSize: 18),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: NX.glass ? NX.chromeFill : NX.raised,
       selectedColor: NX.selectedFill,
       side: BorderSide(color: NX.glass ? const Color(0x22FFFFFF) : NX.line),
-      shape: NX.glass ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      labelStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, fontSize: 12.5, color: NX.text),
-      secondaryLabelStyle:
-          TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, fontSize: 12.5, color: NX.selectedText),
+      shape: NX.glass
+          ? const StadiumBorder()
+          : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      labelStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          fontSize: 12.5,
+          color: NX.text),
+      secondaryLabelStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          fontSize: 12.5,
+          color: NX.selectedText),
       checkmarkColor: NX.selectedText,
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -249,34 +303,47 @@ ThemeData buildTheme() {
       color: NX.glass ? const Color(0xE8141C2E) : NX.raised,
       elevation: NX.glass ? 12 : null,
       surfaceTintColor: Colors.transparent,
-      textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.text, fontSize: 13),
+      textStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          color: NX.text,
+          fontSize: 13),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(NX.glass ? 16 : 10),
-          side: BorderSide(color: NX.glass ? const Color(0x26FFFFFF) : NX.line)),
+          side:
+              BorderSide(color: NX.glass ? const Color(0x26FFFFFF) : NX.line)),
     ),
     dialogTheme: NX.glass
         ? DialogThemeData(
             backgroundColor: const Color(0xEA141C2E),
             shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(28), side: const BorderSide(color: Color(0x24FFFFFF))))
+                borderRadius: BorderRadius.circular(28),
+                side: const BorderSide(color: Color(0x24FFFFFF))))
         : null,
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
           color: NX.glass ? const Color(0xEA182238) : NX.raised,
           borderRadius: BorderRadius.circular(NX.glass ? 10 : 6),
-          border: Border.all(color: NX.glass ? const Color(0x24FFFFFF) : NX.line)),
-      textStyle: TextStyle(fontFamily: font, fontFamilyFallback: NX.fontFallback, color: NX.text, fontSize: 12),
+          border:
+              Border.all(color: NX.glass ? const Color(0x24FFFFFF) : NX.line)),
+      textStyle: TextStyle(
+          fontFamily: font,
+          fontFamilyFallback: NX.fontFallback,
+          color: NX.text,
+          fontSize: 12),
       waitDuration: const Duration(milliseconds: 500),
     ),
     scrollbarTheme: ScrollbarThemeData(
-      thumbColor: WidgetStateProperty.all(NX.glass ? const Color(0x38FFFFFF) : NX.control),
+      thumbColor: WidgetStateProperty.all(
+          NX.glass ? const Color(0x38FFFFFF) : NX.control),
       radius: const Radius.circular(8),
       thickness: WidgetStateProperty.all(6),
       // Keep the thumb off the window edge and out of its rounded corners.
       crossAxisMargin: 3,
       mainAxisMargin: 14,
     ),
-    listTileTheme: const ListTileThemeData(iconColor: NX.secondaryText, textColor: NX.text, dense: true),
+    listTileTheme: const ListTileThemeData(
+        iconColor: NX.secondaryText, textColor: NX.text, dense: true),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: NX.sidebar,
       indicatorColor: NX.selectedFill,
@@ -287,12 +354,18 @@ ThemeData buildTheme() {
             fontFamilyFallback: NX.fontFallback,
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
-            color: s.contains(WidgetState.selected) ? NX.selectedText : NX.tertiaryText,
+            color: s.contains(WidgetState.selected)
+                ? NX.selectedText
+                : NX.tertiaryText,
           )),
-      iconTheme: WidgetStateProperty.resolveWith(
-          (s) => IconThemeData(size: 22, color: s.contains(WidgetState.selected) ? NX.selectedText : NX.tertiaryText)),
+      iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
+          size: 22,
+          color: s.contains(WidgetState.selected)
+              ? NX.selectedText
+              : NX.tertiaryText)),
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: NX.blueText, linearTrackColor: NX.control),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: NX.blueText, linearTrackColor: NX.control),
   );
 }
 
@@ -305,29 +378,37 @@ class NxBackdrop extends StatelessWidget {
   /// Paints the window background; still glass (the sidebar) frosts a copy of it.
   static CustomPainter painter(BuildContext context) {
     final env = GlassEnvironment.of(context);
-    return env.reduceTransparency || env.increaseContrast ? const _BackdropPainter(flat: true) : const _BackdropPainter();
+    return env.reduceTransparency || env.increaseContrast
+        ? const _BackdropPainter(flat: true)
+        : const _BackdropPainter();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      _CachedBackdrop(painter: painter(context), devicePixelRatio: MediaQuery.devicePixelRatioOf(context), child: child);
+  Widget build(BuildContext context) => _CachedBackdrop(
+      painter: painter(context),
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+      child: child);
 }
 
 /// The window background drawn once into an image and redrawn from it. Its gradient and three
 /// screen-sized glows filled the screen four times over every frame.
 class _CachedBackdrop extends SingleChildRenderObjectWidget {
-  const _CachedBackdrop({required this.painter, required this.devicePixelRatio, super.child});
+  const _CachedBackdrop(
+      {required this.painter, required this.devicePixelRatio, super.child});
   final CustomPainter painter;
   final double devicePixelRatio;
 
   @override
-  _RenderCachedBackdrop createRenderObject(BuildContext context) => _RenderCachedBackdrop(painter, devicePixelRatio);
+  _RenderCachedBackdrop createRenderObject(BuildContext context) =>
+      _RenderCachedBackdrop(painter, devicePixelRatio);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderCachedBackdrop renderObject) => renderObject
-    ..painter = painter
-    ..devicePixelRatio = devicePixelRatio
-    ..markNeedsPaint();
+  void updateRenderObject(
+          BuildContext context, _RenderCachedBackdrop renderObject) =>
+      renderObject
+        ..painter = painter
+        ..devicePixelRatio = devicePixelRatio
+        ..markNeedsPaint();
 }
 
 class _RenderCachedBackdrop extends RenderProxyBox {
@@ -346,7 +427,8 @@ class _RenderCachedBackdrop extends RenderProxyBox {
         painter.paint(Canvas(recorder)..scale(devicePixelRatio), size);
         final picture = recorder.endRecording();
         _image?.dispose();
-        _image = picture.toImageSync((size.width * devicePixelRatio).ceil(), (size.height * devicePixelRatio).ceil());
+        _image = picture.toImageSync((size.width * devicePixelRatio).ceil(),
+            (size.height * devicePixelRatio).ceil());
         picture.dispose();
         _key = key;
       }
@@ -354,7 +436,9 @@ class _RenderCachedBackdrop extends RenderProxyBox {
       context.canvas.drawImageRect(
         image,
         Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
-        offset & Size(image.width / devicePixelRatio, image.height / devicePixelRatio),
+        offset &
+            Size(image.width / devicePixelRatio,
+                image.height / devicePixelRatio),
         Paint(),
       );
     }
@@ -386,7 +470,7 @@ class _BackdropPainter extends CustomPainter {
         ..shader = ui.Gradient.linear(
           rect.topCenter,
           rect.bottomCenter,
-          const [Color(0xFF101932), Color(0xFF0E162B), Color(0xFF080D1A)],
+          const [Color(0xFF0C152E), Color(0xFF0A1226), Color(0xFF050914)],
           const [0, 0.48, 1],
         ),
     );
@@ -406,11 +490,14 @@ class _BackdropPainter extends CustomPainter {
 
     final w = size.width, h = size.height;
     // Top-left Signal Blue pool behind the floating sidebar and hero card.
-    glow(Offset(w * 0.16, h * 0.14), math.max(w, h) * 0.62, NX.signalBlue.withValues(alpha: 0.17));
+    glow(Offset(w * 0.12, h * 0.10), math.max(w, h) * 0.78,
+        NX.signalBlue.withValues(alpha: 0.14));
     // Upper-right cool sapphire pool behind floating header actions.
-    glow(Offset(w * 0.86, h * 0.08), math.max(w, h) * 0.48, const Color(0xFF4F7DF2).withValues(alpha: 0.11));
+    glow(Offset(w * 0.85, h * 0.06), math.max(w, h) * 0.58,
+        const Color(0xFF6B98FF).withValues(alpha: 0.085));
     // Lower-right subtle warm Blaze horizon echo of the NoDelay duality.
-    glow(Offset(w * 0.84, h * 0.88), math.max(w, h) * 0.54, NX.blaze.withValues(alpha: 0.07));
+    glow(Offset(w * 0.86, h * 0.88), math.max(w, h) * 0.56,
+        NX.blaze.withValues(alpha: 0.06));
   }
 
   @override

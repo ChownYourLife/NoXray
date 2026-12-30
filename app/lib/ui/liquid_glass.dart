@@ -18,10 +18,12 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kTouchSlop;
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -32,31 +34,48 @@ import 'package:flutter/widgets.dart';
 /// Generated values: `python3 scripts/spring.py --tokens`.
 abstract final class GlassSprings {
   static SpringDescription _s(int ms, double bounce) =>
-      SpringDescription.withDurationAndBounce(duration: Duration(milliseconds: ms), bounce: bounce);
+      SpringDescription.withDurationAndBounce(
+          duration: Duration(milliseconds: ms), bounce: bounce);
 
   /// Layout changes, tab bar minimize, sidebars, detents.
   static final SpringDescription smooth = _s(500, 0.0);
+
   /// Morphs, menus, selection moves (small bounce).
   static final SpringDescription snappy = _s(500, 0.15);
+
   /// Playful settles, toggles, cluster expansion.
   static final SpringDescription bouncy = _s(500, 0.3);
+
   /// Touch-down flex.
   static final SpringDescription press = _s(250, 0.15);
+
   /// Finger lifts: spring back with visible overshoot.
   static final SpringDescription release = _s(450, 0.3);
+
+  // The compact GlassButton preset uses a longer release and a separate
+  // light response. Bounce is 1 minus the damping ratio.
+  static final SpringDescription compactPress = _s(262, .375);
+  static final SpringDescription compactRelease = _s(400, .625);
+  static final SpringDescription lightOn = _s(100, 0);
+  static final SpringDescription lightOff = _s(500, 0);
+
   /// Button ↔ menu/popover/sheet.
   static final SpringDescription morph = _s(450, 0.12);
+
   /// Glass appearing/disappearing.
   static final SpringDescription materialize = _s(350, 0.0);
+
   /// Near-direct finger tracking.
   static final SpringDescription drag = _s(150, 0.0);
+
   /// Selection lens gliding between items.
   static final SpringDescription selection = _s(400, 0.2);
 
   /// Under Reduce Motion every spring becomes short and non-bouncy.
   static final SpringDescription reduced = _s(180, 0.0);
 
-  static SpringDescription resolve(BuildContext context, SpringDescription spring) =>
+  static SpringDescription resolve(
+          BuildContext context, SpringDescription spring) =>
       GlassEnvironment.of(context).reduceMotion ? reduced : spring;
 }
 
@@ -68,7 +87,8 @@ class SpringCurve extends Curve {
         assert(bounce > -1 && bounce < 1),
         _omega = 2 * math.pi / duration,
         _zeta = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce),
-        settlingSeconds = _settle(2 * math.pi / duration, bounce >= 0 ? 1 - bounce : 1 / (1 + bounce));
+        settlingSeconds = _settle(2 * math.pi / duration,
+            bounce >= 0 ? 1 - bounce : 1 / (1 + bounce));
 
   final double duration;
   final double bounce;
@@ -78,7 +98,8 @@ class SpringCurve extends Curve {
   /// Time until the response stays within 0.1 % of the target.
   final double settlingSeconds;
 
-  Duration get settlingDuration => Duration(milliseconds: (settlingSeconds * 1000).round());
+  Duration get settlingDuration =>
+      Duration(milliseconds: (settlingSeconds * 1000).round());
 
   static final SpringCurve smooth = SpringCurve();
   static final SpringCurve snappy = SpringCurve(bounce: 0.15);
@@ -91,7 +112,9 @@ class SpringCurve extends Curve {
     if (t <= 0) return 0;
     if (z < 1 - 1e-9) {
       final wd = w * math.sqrt(1 - z * z);
-      return 1 - math.exp(-z * w * t) * (math.cos(wd * t) + (z * w / wd) * math.sin(wd * t));
+      return 1 -
+          math.exp(-z * w * t) *
+              (math.cos(wd * t) + (z * w / wd) * math.sin(wd * t));
     }
     if (z <= 1 + 1e-9) return 1 - math.exp(-w * t) * (1 + w * t);
     final s = math.sqrt(z * z - 1);
@@ -108,7 +131,8 @@ class SpringCurve extends Curve {
   }
 
   @override
-  double transformInternal(double t) => _step(t * settlingSeconds, _omega, _zeta);
+  double transformInternal(double t) =>
+      _step(t * settlingSeconds, _omega, _zeta);
 }
 
 /// Classic iOS rubber band: resistance grows with distance beyond a limit.
@@ -119,19 +143,21 @@ double rubberBand(double offset, double dimension, [double c = 0.55]) {
 }
 
 /// Concentric corner radius: shares the parent's corner centre.
-double concentricRadius({required double outer, required double inset, double minimum = 0}) =>
+double concentricRadius(
+        {required double outer, required double inset, double minimum = 0}) =>
     math.max(minimum, outer - inset);
 
 class _SpringValue {
   _SpringValue(TickerProvider vsync, double initial)
-      : controller = AnimationController.unbounded(vsync: vsync, value: initial);
+      : controller =
+            AnimationController.unbounded(vsync: vsync, value: initial);
 
   final AnimationController controller;
   double get value => controller.value;
   double get velocity => controller.velocity;
 
-  void to(double target, SpringDescription spring) =>
-      controller.animateWith(SpringSimulation(spring, controller.value, target, controller.velocity));
+  void to(double target, SpringDescription spring) => controller.animateWith(
+      SpringSimulation(spring, controller.value, target, controller.velocity));
 
   void snap(double v) {
     controller.stop();
@@ -153,7 +179,7 @@ enum GlassTone { auto, light, dark }
 @immutable
 class GlassStyle {
   const GlassStyle({
-    this.intensity = 0.0,
+    this.intensity = 0.5,
     this.blurSigma = 5.0,
     this.largeBlurSigma = 13.0,
     this.saturation = 1.7,
@@ -251,8 +277,21 @@ class GlassStyle {
       other.liveBackdrop == liveBackdrop;
 
   @override
-  int get hashCode => Object.hash(intensity, blurSigma, largeBlurSigma, saturation, lightTint, darkTint,
-      tintAlpha, largeTintAlpha, clearTintAlpha, accent, reduceTransparency, increaseContrast, reduceMotion, liveBackdrop);
+  int get hashCode => Object.hash(
+      intensity,
+      blurSigma,
+      largeBlurSigma,
+      saturation,
+      lightTint,
+      darkTint,
+      tintAlpha,
+      largeTintAlpha,
+      clearTintAlpha,
+      accent,
+      reduceTransparency,
+      increaseContrast,
+      reduceMotion,
+      liveBackdrop);
 }
 
 class GlassTheme extends InheritedWidget {
@@ -261,7 +300,8 @@ class GlassTheme extends InheritedWidget {
   final GlassStyle style;
 
   static GlassStyle of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<GlassTheme>()?.style ?? const GlassStyle();
+      context.dependOnInheritedWidgetOfExactType<GlassTheme>()?.style ??
+      const GlassStyle();
 
   @override
   bool updateShouldNotify(GlassTheme oldWidget) => oldWidget.style != style;
@@ -285,7 +325,8 @@ class GlassToneScope extends InheritedWidget {
 /// scrolled under it). Glass then frosts a cached copy instead of reading back the screen, which
 /// costs a pass over the whole window every frame. Null: content can move beneath, read it live.
 class GlassStillBackdrop extends InheritedWidget {
-  const GlassStillBackdrop({super.key, required this.painter, required super.child});
+  const GlassStillBackdrop(
+      {super.key, required this.painter, required super.child});
 
   final CustomPainter? painter;
 
@@ -293,7 +334,8 @@ class GlassStillBackdrop extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<GlassStillBackdrop>()?.painter;
 
   @override
-  bool updateShouldNotify(GlassStillBackdrop oldWidget) => oldWidget.painter != painter;
+  bool updateShouldNotify(GlassStillBackdrop oldWidget) =>
+      oldWidget.painter != painter;
 }
 
 /// Resolved accessibility + intensity environment.
@@ -317,16 +359,22 @@ class GlassEnvironment {
     return GlassEnvironment(
       intensity: rt ? 1.0 : style.intensity.clamp(0.0, 1.0),
       reduceTransparency: rt,
-      increaseContrast: style.increaseContrast ?? (MediaQuery.maybeHighContrastOf(context) ?? false),
-      reduceMotion: style.reduceMotion ?? (MediaQuery.maybeDisableAnimationsOf(context) ?? false),
+      increaseContrast: style.increaseContrast ??
+          (MediaQuery.maybeHighContrastOf(context) ?? false),
+      reduceMotion: style.reduceMotion ??
+          (MediaQuery.maybeDisableAnimationsOf(context) ?? false),
     );
   }
 
   static bool isDark(BuildContext context, GlassTone tone) {
-    final resolved = tone == GlassTone.auto ? (GlassToneScope.maybeOf(context) ?? GlassTone.auto) : tone;
+    final resolved = tone == GlassTone.auto
+        ? (GlassToneScope.maybeOf(context) ?? GlassTone.auto)
+        : tone;
     if (resolved == GlassTone.light) return false;
     if (resolved == GlassTone.dark) return true;
-    return (MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.light) == Brightness.dark;
+    return (MediaQuery.maybePlatformBrightnessOf(context) ??
+            Brightness.light) ==
+        Brightness.dark;
   }
 }
 
@@ -334,19 +382,109 @@ class GlassEnvironment {
 // The material
 // ─────────────────────────────────────────────────────────────────────────────
 
-List<double> _saturationMatrix(double s) {
-  const lr = 0.2126, lg = 0.7152, lb = 0.0722;
-  final sr = (1 - s) * lr, sg = (1 - s) * lg, sb = (1 - s) * lb;
-  return <double>[
-    sr + s, sg, sb, 0, 0, //
-    sr, sg + s, sb, 0, 0, //
-    sr, sg, sb + s, 0, 0, //
-    0, 0, 0, 1, 0,
-  ];
+/// Resolved Liquid Glass material for one surface — the reference `resolveMaterial`
+/// (regular/clear, dark/light, tint amount) from @moerat/liquid-glass's core/material.ts.
+@immutable
+class _GlassMaterial {
+  const _GlassMaterial({
+    required this.frost,
+    required this.bezel,
+    required this.pull,
+    required this.dispersion,
+    required this.lift,
+    required this.gain,
+    required this.curve,
+    required this.saturation,
+    required this.shine,
+    required this.sheen,
+    required this.hairline,
+    required this.hairlineCap,
+  });
+
+  final double frost;
+  final double bezel;
+  final double pull;
+  final double dispersion;
+  final double lift;
+  final double gain;
+  final double curve;
+  final double saturation;
+  final double shine;
+  final double sheen;
+  final double hairline;
+  final double hairlineCap;
 }
 
-/// A Liquid Glass surface: backdrop frost + saturation, tone-aware tint, rim highlight,
-/// interaction glow, darkened edge and an outer-only shadow (never darkens the glass itself).
+_GlassMaterial _resolveGlassMaterial({
+  required bool dark,
+  required GlassVariant variant,
+  required bool large,
+  required double intensity,
+  required double width,
+  required double height,
+}) {
+  final shorter = math.max(1.0, math.min(width, height));
+  if (variant == GlassVariant.clear) {
+    return _GlassMaterial(
+      frost: large ? 3.0 : 0.0,
+      bezel: math.min(20.0, shorter * 0.36),
+      pull: math.min(1.3, 120.0 / shorter),
+      dispersion: 0.22,
+      lift: 0.0,
+      gain: 1.0,
+      curve: 0.0,
+      saturation: 1.0,
+      shine: dark ? 0.22 : 0.165,
+      sheen: dark ? 0.0825 : 0.099,
+      hairline: 0.34,
+      hairlineCap: dark ? 0.0 : 0.3,
+    );
+  }
+  final t = intensity.clamp(0.0, 1.0) - 0.5;
+  final range = 1.0 - (dark ? 0.3 : 0.5) * t;
+  return _GlassMaterial(
+    frost: 10.0 * (1.0 + 0.8 * t),
+    bezel: math.min(20.0, shorter * 0.25),
+    pull: math.min(1.0, 120.0 / shorter),
+    dispersion: 0.0,
+    lift: dark
+        ? 30.0 / 255.0
+        : ((128.0 / 255.0) * (1.0 + 0.5 * t)).clamp(0.0, 1.0),
+    gain: (dark ? 0.83 : 0.55) * range,
+    curve: (dark ? 0.405 : 0.06) * range,
+    saturation: (dark ? 1.3 : 1.2) * (1.0 - 0.4 * t),
+    shine: dark ? 0.275 : 0.198,
+    sheen: dark ? 0.0825 : 0.099,
+    hairline: dark ? 0.46 : 0.38,
+    hairlineCap: dark ? 0.0 : 0.3,
+  );
+}
+
+class _GlassShadow {
+  const _GlassShadow(this.y, this.blur, this.alpha);
+  final double y;
+  final double blur;
+  final double alpha;
+}
+
+/// Reference shadows: controls a faint tight drop, larger glass a softer wide one, floating
+/// glass (large surfaces here) the deepest.
+_GlassShadow _shadowFor(
+    {required bool dark,
+    required bool large,
+    required double width,
+    required double height}) {
+  if (large) return _GlassShadow(8.0, 48.0, dark ? 0.18 : 0.12);
+  final shorter = math.max(1.0, math.min(width, height));
+  final panel = ((shorter - 64.0) / 96.0).clamp(0.0, 1.0);
+  final sigma = 2.2 + (12.0 - 2.2) * panel;
+  return _GlassShadow(
+      7.0 + (8.0 - 7.0) * panel, sigma * 2.0, 0.012 + (0.06 - 0.012) * panel);
+}
+
+/// A Liquid Glass surface: the reference material — continuous corners, rim lensing with
+/// clear-glass dispersion, face tone, directional rim light (shade, sheen, bevel shine),
+/// hairline and shadow — with our tint and press glow.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -367,7 +505,7 @@ class GlassSurface extends StatelessWidget {
   final OutlinedBorder shape;
   final GlassVariant variant;
 
-  /// Large surfaces (menus, sheets, sidebars): thicker, more opaque, never flip tone.
+  /// Large surfaces (menus, sheets, sidebars): floating look, deeper shadow, never flip tone.
   final bool large;
 
   /// Prominent glass color (one primary action). Labels turn white.
@@ -382,7 +520,7 @@ class GlassSurface extends StatelessWidget {
   final double glow;
   final Offset? glowCenter;
 
-  /// False: what's beneath isn't blurred. Over smooth content (gradients, glows) a blur shows no
+  /// False: what's beneath isn't read. Over smooth content (gradients, glows) a blur shows no
   /// difference, while reading back the screen for it costs a pass over the whole window.
   final bool frost;
   final Widget? child;
@@ -391,41 +529,12 @@ class GlassSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = GlassTheme.of(context);
     final env = GlassEnvironment.of(context);
-    final dark = !large && variant == GlassVariant.regular
-        ? GlassEnvironment.isDark(context, tone)
-        : (large && GlassEnvironment.isDark(context, tone));
+    final dark = GlassEnvironment.isDark(context, tone);
     final m = materialize.clamp(0.0, 1.0);
-
-    late Color base;
-    late double alpha;
-    late double sigma;
-    late Color ink;
-    if (tint != null) {
-      base = tint!;
-      alpha = 0.64 + 0.24 * env.intensity;
-      sigma = style.blurSigma;
-      ink = const Color(0xFFFFFFFF);
-    } else if (variant == GlassVariant.clear) {
-      base = style.lightTint;
-      alpha = style.clearTintAlpha + (0.88 - style.clearTintAlpha) * env.intensity;
-      sigma = 1 + 5 * env.intensity;
-      ink = const Color(0xFFFFFFFF);
-    } else {
-      base = dark ? style.darkTint : style.lightTint;
-      final a0 = large ? style.largeTintAlpha : style.tintAlpha + (dark ? 0.08 : 0);
-      alpha = a0 + (0.88 - a0) * env.intensity;
-      sigma = (large ? style.largeBlurSigma : style.blurSigma) * (1 + 0.5 * env.intensity);
-      ink = dark ? const Color(0xFFFFFFFF) : const Color(0xFF0C0C0E);
-    }
-    if (env.reduceTransparency) {
-      alpha = math.max(alpha, 0.9);
-      sigma = math.max(sigma, 15);
-    }
-    final still = GlassStillBackdrop.of(context);
-    // Without a still backdrop and without readbacks, large glass (menus, sheets, dialogs) would
-    // show sharp content through it: make it nearly opaque instead.
-    final frosted = frost && (still != null || style.liveBackdrop);
-    if (frost && !frosted && large) alpha = math.max(alpha, 0.9);
+    final intensity = env.intensity.clamp(0.0, 1.0);
+    final ink = tint != null
+        ? const Color(0xFFFFFFFF)
+        : (dark ? const Color(0xFFFFFFFF) : const Color(0xFF0C0C0E));
 
     Widget content = Padding(
       padding: padding ?? EdgeInsets.zero,
@@ -434,17 +543,22 @@ class GlassSurface extends StatelessWidget {
         child: IconTheme.merge(
           data: IconThemeData(color: ink),
           // Glass on this glass has this glass beneath it, not the still backdrop.
-          child: GlassStillBackdrop(painter: null, child: child ?? const SizedBox.shrink()),
+          child: GlassStillBackdrop(
+              painter: null, child: child ?? const SizedBox.shrink()),
         ),
       ),
     );
 
-    if (env.increaseContrast) {
-      final border = tint != null ? const Color(0x00000000) : ink;
+    if (env.increaseContrast || env.reduceTransparency) {
+      if (m <= .001) return content;
+      final border =
+          tint != null || !env.increaseContrast ? const Color(0x00000000) : ink;
+      final base =
+          tint ?? (dark ? const Color(0xFF141C2C) : const Color(0xFFF7F8FA));
       return DecoratedBox(
         decoration: ShapeDecoration(
           shape: shape.copyWith(side: BorderSide(color: border, width: 1.5)),
-          color: (tint ?? base).withValues(alpha: 0.97),
+          color: base.withValues(alpha: 0.97),
         ),
         child: content,
       );
@@ -453,35 +567,81 @@ class GlassSurface extends StatelessWidget {
     final textDirection = Directionality.maybeOf(context);
     // Glass that hasn't materialized (a switch thumb at rest) neither clips nor reads the screen.
     final visible = m > 0.001;
+    final still = GlassStillBackdrop.of(context);
+    final readsBackdrop = frost && (still != null || style.liveBackdrop);
+    final lensOn = visible &&
+        readsBackdrop &&
+        !env.reduceTransparency &&
+        GlassRefraction._program != null;
+    final frostSigma = variant == GlassVariant.clear
+        ? (large ? 3.0 : 0.0)
+        : 10.0 * (1.0 + 0.8 * (intensity - 0.5));
+    final blurOn = visible &&
+        readsBackdrop &&
+        frostSigma > 0.01 &&
+        !env.reduceTransparency;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    final shaderActive = lensOn && GlassRefraction._program != null;
+
+    // Without the shader (no readback, Android, or a GPU without shader filters) paint a
+    // translucent face and the rim strokes so glass stays visible.
+    final fallbackBase =
+        tint ?? (dark ? const Color(0xFF162034) : const Color(0xFFF7F8FA));
+    final fallbackAlpha = tint != null
+        ? 0.64 + 0.24 * intensity
+        : variant == GlassVariant.clear
+            ? (dark ? 0.22 : 0.18)
+            : large && !readsBackdrop
+                ? 0.94
+                : ((large ? 0.52 : 0.40) + 0.36 * intensity).clamp(0.0, 0.94);
+
     return CustomPaint(
-      painter: _OuterPainter(shape: shape, textDirection: textDirection, strength: m, large: large),
+      painter: _OuterPainter(
+        shape: shape,
+        textDirection: textDirection,
+        strength: m,
+        large: large,
+        dark: dark,
+      ),
       child: ClipPath(
         clipper: ShapeBorderClipper(shape: shape, textDirection: textDirection),
         clipBehavior: visible ? Clip.antiAlias : Clip.none,
         child: _GlassBackdrop(
-          frost: visible && frosted
-              ? ui.ImageFilter.compose(
-                  outer: ColorFilter.matrix(_saturationMatrix(1 + (style.saturation - 1) * m)),
-                  inner: ui.ImageFilter.blur(sigmaX: sigma * m, sigmaY: sigma * m, tileMode: ui.TileMode.clamp),
+          frost: blurOn
+              ? ui.ImageFilter.blur(
+                  sigmaX: frostSigma * m,
+                  sigmaY: frostSigma * m,
+                  tileMode: ui.TileMode.clamp,
                 )
               : null,
-          blurReach: 3 * sigma * m,
-          stillBackdrop: still,
-          backdropKey: still == null ? BackdropGroup.of(context)?.backdropKey : null,
+          blurReach: 3 * frostSigma * m,
+          stillBackdrop: visible && readsBackdrop ? still : null,
+          backdropKey:
+              still == null ? BackdropGroup.of(context)?.backdropKey : null,
           windowSize: still == null ? null : MediaQuery.sizeOf(context),
           cornerRadius: _cornerRadius(shape),
-          // Lensing fades out under Reduce Transparency, like the system's.
-          depth: env.reduceTransparency ? 0 : (large ? 20.0 : 14.0) * m,
-          devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+          morph: shape is _MorphBorder ? shape as _MorphBorder : null,
+          smoothing: _shapeSmoothing(shape),
+          lensEnabled: lensOn,
+          dark: dark,
+          variant: variant,
+          large: large,
+          intensity: intensity,
+          tint: tint,
+          tintAlpha: tint != null ? 0.64 + 0.24 * intensity : 0.0,
+          opacity: m,
+          devicePixelRatio: dpr,
           scrollPosition: Scrollable.maybeOf(context)?.position,
           child: CustomPaint(
             painter: _GlassPainter(
               shape: shape,
               textDirection: textDirection,
-              fill: base.withValues(alpha: alpha * m),
-              rim: (dark ? 0.85 : 1.0) * m,
+              fill: shaderActive
+                  ? const Color(0x00000000)
+                  : fallbackBase.withValues(alpha: fallbackAlpha * m),
+              rim: shaderActive ? 0.0 : (dark ? 0.85 : 1.0) * m,
               large: large,
-              glow: glow,
+              glow: glow * m,
               glowCenter: glowCenter,
             ),
             child: content,
@@ -536,20 +696,19 @@ class _GlassPainter extends CustomPainter {
     }
 
     if (rim > 0.001) {
-      // Sheen: light caught by the curved top of the glass.
+      // Fallback rim for glass without a shader readback: sheen, inner glow and specular ring.
       final sheenHeight = math.min(size.height * 0.5, large ? 90.0 : 28.0);
       canvas.save();
       canvas.clipPath(path);
       canvas.drawRect(
         Rect.fromLTWH(0, 0, size.width, sheenHeight),
         Paint()
-          ..shader = ui.Gradient.linear(Offset.zero, Offset(0, sheenHeight), <Color>[
+          ..shader =
+              ui.Gradient.linear(Offset.zero, Offset(0, sheenHeight), <Color>[
             const Color(0xFFFFFFFF).withValues(alpha: 0.13 * rim),
             const Color(0x00FFFFFF),
           ]),
       );
-      // Inner glow along the rim: the glass is thickest at its edge. Plain strokes stepping down
-      // inward, widest and faintest first: a blurred stroke costs an offscreen blur every frame.
       final steps = large ? _rimGlowLarge : _rimGlow;
       for (var i = steps.length - 1; i >= 0; i--) {
         canvas.drawPath(
@@ -561,12 +720,11 @@ class _GlassPainter extends CustomPainter {
         );
       }
       canvas.restore();
-      final ring = shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
+      final ring =
+          shape.getOuterPath(rect.deflate(0.5), textDirection: textDirection);
       final paint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.0
-        // Specular: bright toward the light (top), dim on the sides, a second catch at the bottom.
-        // Kept thin and soft: a hairline catch of light, not a drawn outline.
         ..shader = ui.Gradient.linear(
           rect.topLeft,
           rect.bottomRight,
@@ -574,7 +732,8 @@ class _GlassPainter extends CustomPainter {
             const Color(0xFFFFFFFF).withValues(alpha: 0.70 * rim),
             const Color(0xFFFFFFFF).withValues(alpha: 0.18 * rim),
             const Color(0xFFFFFFFF).withValues(alpha: 0.05 * rim),
-            const Color(0xFFFFFFFF).withValues(alpha: (large ? 0.20 : 0.34) * rim),
+            const Color(0xFFFFFFFF)
+                .withValues(alpha: (large ? 0.20 : 0.34) * rim),
           ],
           const <double>[0, 0.32, 0.58, 1],
         );
@@ -599,12 +758,22 @@ const _rimGlowLarge = [0.0058, 0.0096, 0.0103, 0.0082, 0.005, 0.0037];
 
 /// Corner radius of a glass shape, or null for a capsule/circle (half the short side).
 double? _cornerRadius(OutlinedBorder shape) => switch (shape) {
-      RoundedSuperellipseBorder(:final borderRadius) => borderRadius.resolve(TextDirection.ltr).topLeft.x,
-      RoundedRectangleBorder(:final borderRadius) => borderRadius.resolve(TextDirection.ltr).topLeft.x,
+      RoundedSuperellipseBorder(:final borderRadius) =>
+        borderRadius.resolve(TextDirection.ltr).topLeft.x,
+      RoundedRectangleBorder(:final borderRadius) =>
+        borderRadius.resolve(TextDirection.ltr).topLeft.x,
       _ => null,
     };
 
-/// Loads the refraction shader. Call once before runApp; without it (or off Impeller) glass is frost only.
+/// Continuous (squircle) corners for superellipse, capsule and circle shapes; circular for
+/// RoundedRectangleBorder.
+double _shapeSmoothing(OutlinedBorder shape) => switch (shape) {
+      RoundedRectangleBorder() => 0.0,
+      _ => 1.0,
+    };
+
+/// Loads the refraction shader. Call once before runApp; without it (or off Impeller) glass is
+/// frost + fallback paint only.
 abstract final class GlassRefraction {
   static ui.FragmentProgram? _program;
 
@@ -617,14 +786,15 @@ abstract final class GlassRefraction {
       return;
     }
     try {
-      _program = await ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag');
+      _program =
+          await ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag');
     } on Object {
       // Frost only.
     }
   }
 }
 
-/// The backdrop of a glass surface: frost (blur + saturation) followed by rim lensing.
+/// The backdrop of a glass surface: frost (blur) followed by the reference glass material shader.
 class _GlassBackdrop extends SingleChildRenderObjectWidget {
   const _GlassBackdrop({
     required this.frost,
@@ -633,7 +803,16 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
     required this.backdropKey,
     required this.windowSize,
     required this.cornerRadius,
-    required this.depth,
+    required this.morph,
+    required this.smoothing,
+    required this.lensEnabled,
+    required this.dark,
+    required this.variant,
+    required this.large,
+    required this.intensity,
+    required this.tint,
+    required this.tintAlpha,
+    required this.opacity,
     required this.devicePixelRatio,
     this.scrollPosition,
     super.child,
@@ -648,35 +827,65 @@ class _GlassBackdrop extends SingleChildRenderObjectWidget {
   final BackdropKey? backdropKey;
   final Size? windowSize;
   final double? cornerRadius;
-  final double depth;
+  final _MorphBorder? morph;
+  final double smoothing;
+  final bool lensEnabled;
+  final bool dark;
+  final GlassVariant variant;
+  final bool large;
+  final double intensity;
+  final Color? tint;
+  final double tintAlpha;
+  final double opacity;
   final double devicePixelRatio;
   final ScrollPosition? scrollPosition;
 
   @override
-  _RenderGlassBackdrop createRenderObject(BuildContext context) => _RenderGlassBackdrop(
+  _RenderGlassBackdrop createRenderObject(BuildContext context) =>
+      _RenderGlassBackdrop(
         frost,
         stillBackdrop,
         backdropKey,
         blurReach,
         windowSize,
         cornerRadius,
-        depth,
+        morph,
+        smoothing,
+        lensEnabled,
+        dark,
+        variant,
+        large,
+        intensity,
+        tint,
+        tintAlpha,
+        opacity,
         devicePixelRatio,
         scrollPosition,
       );
 
   @override
-  void updateRenderObject(BuildContext context, _RenderGlassBackdrop renderObject) => renderObject
-    ..frost = frost
-    ..stillBackdrop = stillBackdrop
-    ..backdropKey = backdropKey
-    ..blurReach = blurReach
-    ..windowSize = windowSize
-    ..cornerRadius = cornerRadius
-    ..lensDepth = depth
-    ..devicePixelRatio = devicePixelRatio
-    ..scrollPosition = scrollPosition
-    ..schedulePositionCheck();
+  void updateRenderObject(
+          BuildContext context, _RenderGlassBackdrop renderObject) =>
+      renderObject
+        ..frost = frost
+        ..stillBackdrop = stillBackdrop
+        ..backdropKey = backdropKey
+        ..blurReach = blurReach
+        ..windowSize = windowSize
+        ..cornerRadius = cornerRadius
+        ..morph = morph
+        ..smoothing = smoothing
+        ..lensEnabled = lensEnabled
+        ..dark = dark
+        ..variant = variant
+        ..large = large
+        ..intensity = intensity
+        ..tint = tint
+        ..tintAlpha = tintAlpha
+        ..opacity = opacity
+        ..devicePixelRatio = devicePixelRatio
+        ..scrollPosition = scrollPosition
+        ..schedulePositionCheck();
 }
 
 class _RenderGlassBackdrop extends RenderProxyBox {
@@ -687,7 +896,16 @@ class _RenderGlassBackdrop extends RenderProxyBox {
     this._blurReach,
     this._windowSize,
     this._cornerRadius,
-    this._lensDepth,
+    this._morph,
+    this._smoothing,
+    this._lensEnabled,
+    this._dark,
+    this._variant,
+    this._large,
+    this._intensity,
+    this._tint,
+    this._tintAlpha,
+    this._opacity,
     this._devicePixelRatio,
     this._scrollPosition,
   );
@@ -726,7 +944,6 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   }
 
   double _blurReach = 0;
-  double get blurReach => _blurReach;
   set blurReach(double value) {
     if (_blurReach == value) return;
     _blurReach = value;
@@ -734,31 +951,92 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   }
 
   Size? _windowSize;
-  Size? get windowSize => _windowSize;
   set windowSize(Size? value) {
     if (_windowSize == value) return;
     _windowSize = value;
     markNeedsPaint();
   }
 
+  _MorphBorder? _morph;
+  set morph(_MorphBorder? value) {
+    if (_morph == value) return;
+    _morph = value;
+    markNeedsPaint();
+  }
+
   double? _cornerRadius;
-  double? get cornerRadius => _cornerRadius;
   set cornerRadius(double? value) {
     if (_cornerRadius == value) return;
     _cornerRadius = value;
     markNeedsPaint();
   }
 
-  double _lensDepth = 0;
-  double get lensDepth => _lensDepth;
-  set lensDepth(double value) {
-    if (_lensDepth == value) return;
-    _lensDepth = value;
+  double _smoothing = 1;
+  set smoothing(double value) {
+    if (_smoothing == value) return;
+    _smoothing = value;
+    markNeedsPaint();
+  }
+
+  bool _lensEnabled = false;
+  set lensEnabled(bool value) {
+    if (_lensEnabled == value) return;
+    final was = _readsScreen;
+    _lensEnabled = value;
+    if (_readsScreen != was) markNeedsCompositingBitsUpdate();
+    markNeedsPaint();
+  }
+
+  bool _dark = true;
+  set dark(bool value) {
+    if (_dark == value) return;
+    _dark = value;
+    markNeedsPaint();
+  }
+
+  GlassVariant _variant = GlassVariant.regular;
+  set variant(GlassVariant value) {
+    if (_variant == value) return;
+    _variant = value;
+    markNeedsPaint();
+  }
+
+  bool _large = false;
+  set large(bool value) {
+    if (_large == value) return;
+    _large = value;
+    markNeedsPaint();
+  }
+
+  double _intensity = 0.5;
+  set intensity(double value) {
+    if (_intensity == value) return;
+    _intensity = value;
+    markNeedsPaint();
+  }
+
+  Color? _tint;
+  set tint(Color? value) {
+    if (_tint == value) return;
+    _tint = value;
+    markNeedsPaint();
+  }
+
+  double _tintAlpha = 0;
+  set tintAlpha(double value) {
+    if (_tintAlpha == value) return;
+    _tintAlpha = value;
+    markNeedsPaint();
+  }
+
+  double _opacity = 1;
+  set opacity(double value) {
+    if (_opacity == value) return;
+    _opacity = value;
     markNeedsPaint();
   }
 
   double _devicePixelRatio = 1;
-  double get devicePixelRatio => _devicePixelRatio;
   set devicePixelRatio(double value) {
     if (_devicePixelRatio == value) return;
     _devicePixelRatio = value;
@@ -770,11 +1048,12 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   bool _positionCheckScheduled = false;
 
   /// Live glass reads back what's painted beneath it, which costs a pass over the whole window.
-  bool get _readsScreen => _frost != null && _still == null;
+  bool get _readsScreen => (_frost != null || _lensEnabled) && _still == null;
 
   /// Whether this backdrop's visual output depends on its global screen position.
   bool get _positionSensitive =>
-      _frost != null && (_still != null || (GlassRefraction._program != null && lensDepth >= 0.5));
+      (_frost != null || _lensEnabled) &&
+      (_still != null || (_lensEnabled && GlassRefraction._program != null));
 
   @override
   bool get alwaysNeedsCompositing => _readsScreen;
@@ -800,92 +1079,153 @@ class _RenderGlassBackdrop extends RenderProxyBox {
     }
   }
 
-  /// The lens, or null when there's no shader (frost only).
-  ui.ImageFilter? _lens() {
+  /// The material shader, or null when there's no shader (fallback paint only).
+  ui.ImageFilter? _lens({bool local = false}) {
     final program = GlassRefraction._program;
-    if (program == null || lensDepth < 0.5 || !hasSize) return null;
+    if (program == null || !_lensEnabled || !hasSize) return null;
     final shader = _shader ??= program.fragmentShader();
-    // The shader works in window pixels; it also handles an input cropped to the glass's bounds.
-    final origin = localToGlobal(Offset.zero) * devicePixelRatio;
-    final w = size.width * devicePixelRatio, h = size.height * devicePixelRatio;
-    final radius = (cornerRadius ?? size.shortestSide / 2) * devicePixelRatio;
-    final band = math.min(22.0, size.shortestSide / 2.5) * devicePixelRatio;
+    final material = _resolveGlassMaterial(
+      dark: _dark,
+      variant: _variant,
+      large: _large,
+      intensity: _intensity,
+      width: size.width,
+      height: size.height,
+    );
+    final dpr = _devicePixelRatio;
+    final w = size.width * dpr;
+    final h = size.height * dpr;
+    final origin = local ? Offset.zero : localToGlobal(Offset.zero) * dpr;
+    final radius = _cornerRadius ?? size.shortestSide / 2;
+    final tint = _tint;
     shader
       ..setFloat(2, origin.dx)
       ..setFloat(3, origin.dy)
       ..setFloat(4, w)
       ..setFloat(5, h)
       ..setFloat(6, radius)
-      ..setFloat(7, band)
-      ..setFloat(8, lensDepth * devicePixelRatio);
+      ..setFloat(7, dpr)
+      ..setFloat(8, _smoothing)
+      ..setFloat(9, material.bezel)
+      ..setFloat(10, material.pull)
+      ..setFloat(11, material.dispersion)
+      ..setFloat(12, material.lift)
+      ..setFloat(13, material.gain)
+      ..setFloat(14, material.curve)
+      ..setFloat(15, material.saturation)
+      ..setFloat(16, material.shine)
+      ..setFloat(17, material.sheen)
+      ..setFloat(18, tint?.r ?? 0.0)
+      ..setFloat(19, tint?.g ?? 0.0)
+      ..setFloat(20, tint?.b ?? 0.0)
+      ..setFloat(21, tint != null ? _tintAlpha : 0.0)
+      ..setFloat(22, _opacity);
+    // Four vec4s follow the single-surface material uniforms. A zero
+    // radius disables that slot, including when the spring has settled.
+    final morph = _morph;
+    for (var i = 0; i < 4; i++) {
+      final index = 23 + i * 4;
+      if (morph == null || i >= morph.circles.length) {
+        shader.setFloat(index + 2, 0);
+        continue;
+      }
+      final circle = morph.circles[i];
+      shader
+        ..setFloat(
+            index, morph.shift.dx + (morph.horizontal ? circle.position : 0))
+        ..setFloat(index + 1,
+            morph.shift.dy + (morph.horizontal ? 0 : circle.position))
+        ..setFloat(index + 2, circle.radius)
+        ..setFloat(index + 3, circle.merge);
+    }
     return ui.ImageFilter.shader(shader);
   }
 
   final _lensLayer = LayerHandle<BackdropFilterLayer>();
 
-  // Frost and lens are two backdrop passes: a blur pads its output, which would shift the lens's
-  // coordinates; on its own the lens gets exactly the glass's bounds.
+  // Frost and material are two backdrop passes: a blur pads its output, which would shift the
+  // shader's coordinates; on its own the material gets exactly the glass's bounds.
   @override
   void paint(PaintingContext context, Offset offset) {
     _paintedAt = localToGlobal(Offset.zero);
     final frost = _frost;
-    if (frost == null || _still != null) {
+    if (_still != null) {
       layer = null;
       _lensLayer.layer = null;
-      if (frost != null) _paintStill(context.canvas, offset, frost);
+      _paintStill(context.canvas, offset, frost);
       return super.paint(context, offset);
     }
-    final frostLayer = (layer as BackdropFilterLayer?) ?? BackdropFilterLayer();
-    frostLayer
-      ..filter = frost
-      ..backdropKey = _backdropKey;
-    layer = frostLayer;
     final lens = _lens();
-    context.pushLayer(frostLayer, (context, offset) {
-      if (lens == null) {
-        _lensLayer.layer = null;
-        return super.paint(context, offset);
-      }
+    if (frost == null && lens == null) {
+      layer = null;
+      _lensLayer.layer = null;
+      return super.paint(context, offset);
+    }
+    if (frost != null) {
+      final frostLayer =
+          (layer as BackdropFilterLayer?) ?? BackdropFilterLayer();
+      frostLayer
+        ..filter = frost
+        ..backdropKey = _backdropKey;
+      layer = frostLayer;
+      context.pushLayer(frostLayer, (context, offset) {
+        if (lens == null) {
+          _lensLayer.layer = null;
+          return super.paint(context, offset);
+        }
+        final lensLayer = _lensLayer.layer ?? BackdropFilterLayer();
+        lensLayer.filter = lens;
+        _lensLayer.layer = lensLayer;
+        context.pushLayer(lensLayer, super.paint, offset);
+      }, offset);
+    } else {
+      layer = null;
       final lensLayer = _lensLayer.layer ?? BackdropFilterLayer();
-      lensLayer.filter = lens;
+      lensLayer.filter = lens!;
       _lensLayer.layer = lensLayer;
       context.pushLayer(lensLayer, super.paint, offset);
-    }, offset);
+    }
   }
 
   ui.Image? _stillImage;
   Object? _stillKey;
 
-  /// Still glass: the frosted backdrop is rendered once into an image and redrawn from it.
-  // shortcut: no rim lensing on still glass; over a smooth window background it doesn't show.
-  // Run the lens shader over the cached image if the backdrop ever gets detail.
-  void _paintStill(Canvas canvas, Offset offset, ui.ImageFilter frost) {
+  /// Still glass: the frosted backdrop is rendered once into an image and redrawn from it,
+  /// with the material shader applied to the cached image.
+  void _paintStill(Canvas canvas, Offset offset, ui.ImageFilter? frost) {
     if (size.isEmpty) return;
     final origin = _paintedAt!;
-    final window = windowSize ?? size;
-    final key = (frost, _still, origin, size, window, devicePixelRatio, blurReach);
+    final window = _windowSize ?? size;
+    final key =
+        (frost, _still, origin, size, window, _devicePixelRatio, _blurReach);
     if (_stillImage == null || key != _stillKey) {
       final recorder = ui.PictureRecorder();
       final still = Canvas(recorder)
-        ..scale(devicePixelRatio)
+        ..scale(_devicePixelRatio)
         ..translate(-origin.dx, -origin.dy)
         // Reaches as far as the blur samples, and clamps at the window's edges like a live backdrop.
-        ..saveLayer((origin & size).inflate(blurReach).intersect(Offset.zero & window), Paint()..imageFilter = frost);
+        ..saveLayer(
+            (origin & size).inflate(_blurReach).intersect(Offset.zero & window),
+            Paint()..imageFilter = frost);
       _still!.paint(still, window);
       still.restore();
       final picture = recorder.endRecording();
       _stillImage?.dispose();
-      _stillImage =
-          picture.toImageSync((size.width * devicePixelRatio).ceil(), (size.height * devicePixelRatio).ceil());
+      _stillImage = picture.toImageSync((size.width * _devicePixelRatio).ceil(),
+          (size.height * _devicePixelRatio).ceil());
       picture.dispose();
       _stillKey = key;
     }
     final image = _stillImage!;
+    final lens = _lens(local: true);
+    final paint = lens != null ? (Paint()..imageFilter = lens) : Paint();
     canvas.drawImageRect(
       image,
       Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
-      offset & Size(image.width / devicePixelRatio, image.height / devicePixelRatio),
-      Paint(),
+      offset &
+          Size(image.width / _devicePixelRatio,
+              image.height / _devicePixelRatio),
+      paint,
     );
   }
 
@@ -920,14 +1260,21 @@ class _RenderGlassBackdrop extends RenderProxyBox {
   }
 }
 
-/// Shadow + darkened edge painted only *outside* the shape, so translucent glass stays clean.
+/// Shadow + hairline painted only *outside* the shape, so translucent glass stays clean.
 class _OuterPainter extends CustomPainter {
-  _OuterPainter({required this.shape, required this.textDirection, required this.strength, required this.large});
+  _OuterPainter({
+    required this.shape,
+    required this.textDirection,
+    required this.strength,
+    required this.large,
+    required this.dark,
+  });
 
   final OutlinedBorder shape;
   final TextDirection? textDirection;
   final double strength;
   final bool large;
+  final bool dark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -937,39 +1284,69 @@ class _OuterPainter extends CustomPainter {
     // Even-odd fill cuts the shape out without a path boolean, which is slow to compute every paint.
     final outside = Path()
       ..fillType = PathFillType.evenOdd
-      ..addRect(rect.inflate(80))
+      ..addRect(rect.inflate(100))
       ..addPath(path, Offset.zero);
     canvas.save();
     canvas.clipPath(outside);
-    // Large glass (sidebars) sits a few points from the window edge: a long, low shadow would pool
-    // in that gap as a dark band, so it stays tight and faint.
-    final dy = large ? 2.0 : 6.0;
-    final sigma = large ? 8.0 : 10.0;
+    final shadow = _shadowFor(
+        dark: dark, large: large, width: size.width, height: size.height);
     canvas.drawPath(
-      path.shift(Offset(0, dy)),
+      path.shift(Offset(0, shadow.y)),
       Paint()
-        ..color = const Color(0xFF000000).withValues(alpha: (large ? 0.08 : 0.13) * strength)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, sigma),
+        ..color =
+            const Color(0xFF000000).withValues(alpha: shadow.alpha * strength)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, shadow.blur / 2),
     );
-    canvas.drawPath(
-      shape.getOuterPath(rect.inflate(0.375), textDirection: textDirection),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.75
-        ..color = const Color(0xFF000000).withValues(alpha: 0.09 * strength),
+    // Hairline just outside the edge, darkest on the flanks (left/right) and clear at top and
+    // bottom, like the reference `hairline`.
+    final material = _resolveGlassMaterial(
+      dark: dark,
+      variant: GlassVariant.regular,
+      large: large,
+      intensity: 0.5,
+      width: size.width,
+      height: size.height,
     );
+    final luma = dark ? 0.1 : 0.9;
+    final denom = math.max(luma, 0.35);
+    final side = math.min(material.hairline / denom, 0.9);
+    final cap = math.min(material.hairline * material.hairlineCap / denom, 0.9);
+    if (side > 0.001) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.7
+          ..shader = ui.Gradient.sweep(
+            rect.center,
+            <Color>[
+              const Color(0xFF000000).withValues(alpha: side * strength),
+              const Color(0xFF000000).withValues(alpha: cap * strength),
+              const Color(0xFF000000).withValues(alpha: side * strength),
+              const Color(0xFF000000).withValues(alpha: cap * strength),
+              const Color(0xFF000000).withValues(alpha: side * strength),
+            ],
+            const <double>[0.0, 0.25, 0.5, 0.75, 1.0],
+          ),
+      );
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_OuterPainter old) => old.strength != strength || old.shape != shape || old.large != large;
+  bool shouldRepaint(_OuterPainter old) =>
+      old.strength != strength ||
+      old.shape != shape ||
+      old.large != large ||
+      old.dark != dark;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Touch response
 // ─────────────────────────────────────────────────────────────────────────────
 
-typedef GlassInteractiveBuilder = Widget Function(BuildContext context, double glow, Offset? glowCenter);
+typedef GlassInteractiveBuilder = Widget Function(
+    BuildContext context, double glow, Offset? glowCenter);
 
 /// Instant flex (scale-up), glow from the finger, gel stretch toward a drag, bouncy release.
 /// Keyboard/switch-control activation via [FocusableActionDetector].
@@ -979,6 +1356,7 @@ class GlassInteractive extends StatefulWidget {
     required this.builder,
     this.onTap,
     this.enabled = true,
+    this.compact = false,
     this.stretch = true,
     this.scale,
     this.semanticLabel,
@@ -987,6 +1365,7 @@ class GlassInteractive extends StatefulWidget {
   final GlassInteractiveBuilder builder;
   final VoidCallback? onTap;
   final bool enabled;
+  final bool compact;
   final bool stretch;
 
   /// Growth on press (0.06 = 6 %). Defaults to ~6 logical px, clamped to 3–8 %.
@@ -997,7 +1376,8 @@ class GlassInteractive extends StatefulWidget {
   State<GlassInteractive> createState() => _GlassInteractiveState();
 }
 
-class _GlassInteractiveState extends State<GlassInteractive> with TickerProviderStateMixin {
+class _GlassInteractiveState extends State<GlassInteractive>
+    with TickerProviderStateMixin {
   late final _SpringValue _press = _SpringValue(this, 0);
   late final _SpringValue _glow = _SpringValue(this, 0);
   late final _SpringValue _tx = _SpringValue(this, 0);
@@ -1018,32 +1398,59 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
     super.dispose();
   }
 
-  SpringDescription _spring(SpringDescription s) => GlassSprings.resolve(context, s);
+  SpringDescription _spring(SpringDescription s) =>
+      GlassSprings.resolve(context, s);
 
   void _onDown(PointerDownEvent e) {
     if (!widget.enabled) return;
     final box = context.findRenderObject() as RenderBox?;
     _size = box?.size ?? Size.zero;
     final big = math.max(_size.width, _size.height);
-    _growth = widget.scale ?? (big > 0 ? (6 / big).clamp(0.03, 0.08) : 0.06);
+    _growth = widget.scale ??
+        (widget.compact && big > 0
+            ? 16 / big
+            : (big > 0 ? (6 / big).clamp(0.03, 0.08) : 0.06));
     _down = e.localPosition;
     setState(() => _glowCenter = e.localPosition);
     final reduce = GlassEnvironment.of(context).reduceMotion;
-    _press.to(reduce ? 0 : 1, _spring(GlassSprings.press));
-    _glow.to(1, _spring(GlassSprings.press));
+    _press.to(
+        reduce ? 0 : 1,
+        _spring(
+            widget.compact ? GlassSprings.compactPress : GlassSprings.press));
+    _glow.to(
+        1, _spring(widget.compact ? GlassSprings.lightOn : GlassSprings.press));
   }
 
   void _onMove(PointerMoveEvent e) {
     if (_down == null) return;
     // A finger that moves past the touch slop is scrolling the page, not pressing this control:
     // let go, so labels don't squash and stretch under every scroll.
-    if (e.kind == PointerDeviceKind.touch && (e.localPosition - _down!).distance > kTouchSlop) {
+    if (e.kind == PointerDeviceKind.touch &&
+        (e.localPosition - _down!).distance > kTouchSlop) {
       _onUp();
       return;
     }
     setState(() => _glowCenter = e.localPosition);
     if (!widget.stretch || GlassEnvironment.of(context).reduceMotion) return;
     final d = e.localPosition - _down!;
+    if (widget.compact) {
+      double pull(double travel, double start, double length) {
+        final inside =
+            (start + travel).clamp(0.0, length) - start.clamp(0.0, length);
+        return travel.sign *
+            math.min(32 / math.max(1, length),
+                (travel.abs() - .75 * inside.abs()) / 2000);
+      }
+
+      final x = pull(d.dx, _down!.dx, _size.width);
+      final y = pull(d.dy, _down!.dy, _size.height);
+      final strain = x.abs() - y.abs();
+      _tx.to(x * _size.width, GlassSprings.compactPress);
+      _ty.to(y * _size.height, GlassSprings.compactPress);
+      _sx.to(1 + strain, GlassSprings.compactPress);
+      _sy.to(1 - strain, GlassSprings.compactPress);
+      return;
+    }
     final big = math.max(_size.width, _size.height);
     final amount = big > 0 ? (d.distance / big).clamp(0.0, 1.0) * 0.08 : 0.0;
     final horizontal = d.dx.abs() >= d.dy.abs();
@@ -1057,9 +1464,10 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
   void _onUp([PointerEvent? _]) {
     if (_down == null) return;
     _down = null;
-    final spring = _spring(GlassSprings.release);
+    final spring = _spring(
+        widget.compact ? GlassSprings.compactRelease : GlassSprings.release);
     _press.to(0, spring);
-    _glow.to(0, spring);
+    _glow.to(0, widget.compact ? _spring(GlassSprings.lightOff) : spring);
     _tx.to(0, spring);
     _ty.to(0, spring);
     _sx.to(1, spring);
@@ -1068,26 +1476,39 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
 
   @override
   Widget build(BuildContext context) {
-    final animation = Listenable.merge(
-        [_press.controller, _glow.controller, _tx.controller, _ty.controller, _sx.controller, _sy.controller]);
+    final animation = Listenable.merge([
+      _press.controller,
+      _glow.controller,
+      _tx.controller,
+      _ty.controller,
+      _sx.controller,
+      _sy.controller
+    ]);
     final interactive = Listener(
       onPointerDown: _onDown,
       onPointerMove: _onMove,
       onPointerUp: _onUp,
       onPointerCancel: _onUp,
       child: GestureDetector(
-        behavior: widget.onTap != null ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+        behavior: widget.onTap != null
+            ? HitTestBehavior.opaque
+            : HitTestBehavior.deferToChild,
         onTap: widget.enabled ? widget.onTap : null,
         child: AnimatedBuilder(
           animation: animation,
           builder: (context, _) {
             final s = 1 + _press.value * _growth;
+            final sx = widget.compact ? s + _sx.value - 1 : s * _sx.value;
+            final sy = widget.compact ? s + _sy.value - 1 : s * _sy.value;
             return Transform.translate(
-              offset: Offset(_tx.value, _ty.value),
+              offset: widget.compact
+                  ? Offset(_tx.value * sx, _ty.value * sy)
+                  : Offset(_tx.value, _ty.value),
               child: Transform.scale(
-                scaleX: s * _sx.value,
-                scaleY: s * _sy.value,
-                child: widget.builder(context, _glow.value.clamp(0.0, 1.0), _glowCenter),
+                scaleX: sx,
+                scaleY: sy,
+                child: widget.builder(
+                    context, _glow.value.clamp(0.0, 1.0), _glowCenter),
               ),
             );
           },
@@ -1102,7 +1523,9 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
       label: widget.semanticLabel,
       child: FocusableActionDetector(
         enabled: widget.enabled,
-        mouseCursor: widget.enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        mouseCursor: widget.enabled
+            ? SystemMouseCursors.click
+            : SystemMouseCursors.basic,
         onShowFocusHighlight: (f) {
           if (_focused != f) setState(() => _focused = f);
         },
@@ -1111,18 +1534,19 @@ class _GlassInteractiveState extends State<GlassInteractive> with TickerProvider
             widget.onTap?.call();
             return null;
           }),
-          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+          ButtonActivateIntent:
+              CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
             widget.onTap?.call();
             return null;
           }),
         },
         child: Container(
-          decoration: _focused
+          foregroundDecoration: _focused
               ? ShapeDecoration(
-                  shape: StadiumBorder(side: BorderSide(color: focusColor, width: 2)),
+                  shape: StadiumBorder(
+                      side: BorderSide(color: focusColor, width: 2)),
                 )
               : null,
-          padding: _focused ? const EdgeInsets.all(2) : EdgeInsets.zero,
           child: interactive,
         ),
       ),
@@ -1206,10 +1630,18 @@ class GlassButton extends StatelessWidget {
 
 /// Several related actions on one shared glass background (a toolbar group).
 class GlassGroup extends StatelessWidget {
-  const GlassGroup({super.key, required this.children, this.tone = GlassTone.auto});
+  const GlassGroup({
+    super.key,
+    required this.children,
+    this.tone = GlassTone.auto,
+    this.variant = GlassVariant.regular,
+    this.padding = const EdgeInsets.all(3),
+  });
 
   final List<Widget> children;
   final GlassTone tone;
+  final GlassVariant variant;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) => GlassInteractive(
@@ -1217,17 +1649,421 @@ class GlassGroup extends StatelessWidget {
         scale: 0.025,
         builder: (context, glow, center) => GlassSurface(
           tone: tone,
+          variant: variant,
           glow: glow * 0.6,
           glowCenter: center,
-          padding: const EdgeInsets.all(3),
+          padding: padding,
           child: Row(mainAxisSize: MainAxisSize.min, children: children),
         ),
       );
 }
 
+/// Stable-footprint morphing glass group modeled on `@moerat/liquid-glass`'s `GlassMorph`:
+/// keeps the layout footprint stable while pieces spring apart or gather back into the first piece
+/// inside one shared glass capsule.
+class GlassMorph extends StatefulWidget {
+  const GlassMorph({
+    super.key,
+    required this.expanded,
+    required this.children,
+    this.gap = 16.0,
+    this.orientation = Axis.horizontal,
+    this.variant = GlassVariant.regular,
+    this.tone = GlassTone.auto,
+    this.padding = EdgeInsets.zero,
+    this.tint,
+    this.floating = false,
+    this.spacing = 12,
+    this.diameter,
+  }) : assert(diameter == null || diameter > 0);
+
+  /// Split the first piece into the group (`true`), or gather the group back into the first piece (`false`).
+  final bool expanded;
+  final List<Widget> children;
+
+  /// Distance between expanded pieces in logical pixels.
+  final double gap;
+  final Axis orientation;
+  final GlassVariant variant;
+  final GlassTone tone;
+  final EdgeInsetsGeometry padding;
+  final Color? tint;
+  final bool floating;
+
+  /// Set for a row of equally sized circular controls with a shared lens.
+  final double? diameter;
+
+  /// Gap at which circular controls start merging.
+  final double spacing;
+
+  @override
+  State<GlassMorph> createState() => _GlassMorphState();
+}
+
+class _GlassMorphState extends State<GlassMorph>
+    with SingleTickerProviderStateMixin {
+  late final _spring = _SpringValue(this, widget.expanded ? 1 : 0);
+  bool _reduce = false;
+  double get _target => widget.expanded ? 1 : 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduce = GlassEnvironment.of(context).reduceMotion;
+    if (_reduce && _spring.controller.isAnimating) _spring.snap(_target);
+  }
+
+  @override
+  void didUpdateWidget(GlassMorph old) {
+    super.didUpdateWidget(old);
+    if (old.expanded == widget.expanded) return;
+    if (_reduce) {
+      _spring.snap(_target);
+      return;
+    }
+    // Retarget the running spring with its current position and velocity.
+    final omega = 2 * math.pi / (widget.expanded ? .46 : .42);
+    final spring = SpringDescription.withDampingRatio(
+      mass: 1,
+      stiffness: omega * omega,
+      ratio: widget.expanded ? .91 : .94,
+    );
+    _spring.controller.animateWith(SpringSimulation(
+      spring,
+      _spring.value,
+      _target,
+      _spring.velocity,
+      snapToEnd: true,
+      tolerance: const Tolerance(distance: .0001, velocity: .001),
+    ));
+  }
+
+  @override
+  void dispose() {
+    _spring.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.children.isEmpty) return const SizedBox.shrink();
+    final padding = widget.padding.resolve(Directionality.of(context));
+    return Padding(
+      padding: padding,
+      child: AnimatedBuilder(
+        animation: _spring.controller,
+        builder: (context, _) {
+          final progress = _spring.value;
+          final folded = 1 - progress.clamp(0.0, 1.0);
+          final scale = 1 - folded * folded;
+          final fade = ((progress - .25) * 2).clamp(0.0, 1.0);
+          final opacity = fade * fade * (3 - 2 * fade);
+          final horizontal = widget.orientation == Axis.horizontal;
+          final rtl = Directionality.of(context) == TextDirection.rtl;
+          final count = widget.children.length;
+          final diameter = widget.diameter;
+          final centerShift = Offset((padding.right - padding.left) / 2,
+              (padding.bottom - padding.top) / 2);
+          final double extent = diameter == null
+              ? 0
+              : count * diameter + (count - 1) * widget.gap;
+          // As the circles meet, draw a single refracting outline under all
+          // labels. Outside the merge range each button can flex independently.
+          final merged = diameter != null &&
+              count > 1 &&
+              count <= 4 &&
+              progress > 0 &&
+              scale > .001 &&
+              (diameter + widget.gap) * progress - diameter * (1 + scale) / 2 <
+                  widget.spacing * scale;
+          final shift = centerShift * (1 - progress);
+          return Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                if (merged)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                        child: GlassSurface(
+                      shape: _MorphBorder(
+                        horizontal: horizontal,
+                        circles: [
+                          for (var i = 0; i < count; i++)
+                            _MorphCircle(
+                              ((diameter - extent) / 2 +
+                                      i * (diameter + widget.gap)) *
+                                  progress *
+                                  (horizontal && rtl ? -1 : 1),
+                              diameter / 2 * (i == 0 ? 1 : scale),
+                            ),
+                        ],
+                        spacing: widget.spacing * scale,
+                        shift: shift,
+                      ),
+                      variant: widget.variant,
+                      large: widget.floating,
+                      tint: widget.tint,
+                      tone: widget.tone,
+                    )),
+                  ),
+                _MorphWrap(
+                  progress: progress,
+                  shift: shift,
+                  direction: widget.orientation,
+                  gap: widget.gap,
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      _piece(
+                          i, i == 0 ? 1 : scale, i == 0 ? 1 : opacity, merged),
+                  ],
+                ),
+              ]);
+        },
+      ),
+    );
+  }
+
+  Widget _piece(int i, double scale, double opacity, bool merged) {
+    final hidden = i > 0 && !widget.expanded;
+    final child = widget.children[i];
+    final diameter = widget.diameter;
+    final content = Opacity(
+        opacity: opacity,
+        child: diameter == null
+            ? child
+            : SizedBox.square(
+                dimension: diameter,
+                child: child,
+              ));
+    return ExcludeFocus(
+      excluding: hidden,
+      child: ExcludeSemantics(
+        excluding: hidden,
+        child: IgnorePointer(
+          ignoring: hidden,
+          child: Transform.scale(
+            scale: scale,
+            child: child is GlassButton
+                ? content
+                : GlassInteractive(
+                    enabled: !merged,
+                    compact: diameter != null,
+                    builder: (context, glow, center) => GlassSurface(
+                      variant: widget.variant,
+                      large: widget.floating,
+                      tint: widget.tint,
+                      tone: widget.tone,
+                      glow: glow,
+                      glowCenter: center,
+                      materialize: merged ? 0 : 1,
+                      child: content,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Use the actual resting offsets of each run. Layout, hit testing and
+/// semantics agree even on the first frame after a resize or direction change.
+class _MorphWrap extends Wrap {
+  const _MorphWrap({
+    required this.progress,
+    required this.shift,
+    required super.direction,
+    required double gap,
+    required super.children,
+  }) : super(
+            spacing: gap,
+            runSpacing: gap,
+            alignment: WrapAlignment.center,
+            runAlignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center);
+
+  final double progress;
+  final Offset shift;
+
+  @override
+  _RenderMorphWrap createRenderObject(BuildContext context) {
+    final render = _RenderMorphWrap();
+    updateRenderObject(context, render);
+    return render;
+  }
+
+  @override
+  void updateRenderObject(
+      BuildContext context, covariant _RenderMorphWrap renderObject) {
+    super.updateRenderObject(context, renderObject);
+    renderObject.pose = (progress, shift);
+  }
+}
+
+class _RenderMorphWrap extends RenderWrap {
+  (double, Offset) _pose = (1, Offset.zero);
+
+  set pose((double, Offset) value) {
+    if (_pose == value) return;
+    _pose = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final (progress, shift) = _pose;
+    if (progress == 1) return;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      final data = child.parentData! as WrapParentData;
+      final folded = size.center(Offset.zero) - child.size.center(Offset.zero);
+      data.offset = Offset.lerp(folded, data.offset, progress)! + shift;
+    }
+  }
+}
+
+class _MorphCircle {
+  _MorphCircle(this.position, this.radius);
+  final double position;
+  final double radius;
+  double merge = 0;
+}
+
+/// The same tapered polynomial smooth minimum as GlassGroup. Each axial
+/// cross-section is symmetric, so a single contour also works without Impeller.
+class _MorphBorder extends OutlinedBorder {
+  _MorphBorder(
+      {required this.circles,
+      required this.horizontal,
+      required this.spacing,
+      required this.shift,
+      super.side}) {
+    for (var i = 1; i < circles.length; ++i) {
+      final b = circles[i];
+      for (var j = 0; j < i; ++j) {
+        final a = circles[j];
+        final gap = (a.position - b.position).abs() - a.radius - b.radius;
+        b.merge = math.max(b.merge, _mergeRadius(gap));
+      }
+    }
+  }
+
+  final List<_MorphCircle> circles;
+  final bool horizontal;
+  final double spacing;
+  final Offset shift;
+  final _paths = <Rect, Path>{};
+
+  double _mergeRadius(double gap) {
+    final start = spacing.clamp(0.0, 4 * 7.33);
+    final maxRadius = start * 24 / 7.33;
+    if (gap <= 0) return maxRadius;
+    if (gap >= start) return 0;
+    final pinch = start * .8;
+    if (gap < pinch) {
+      final t = 1 - gap / pinch;
+      return 2 * gap + maxRadius * t * t;
+    }
+    final t = (start - gap) / (start - pinch);
+    return 2 * pinch * t * t * (3 - 2 * t);
+  }
+
+  double _distance(double x, double y) {
+    var d = double.infinity;
+    for (final circle in circles) {
+      final dx = x - circle.position;
+      final next = math.sqrt(dx * dx + y * y) - circle.radius;
+      final k = circle.merge;
+      if (k <= .001) {
+        d = math.min(d, next);
+      } else {
+        final h = math.max(k - (d - next).abs(), 0.0) / k;
+        d = math.min(d, next) - k * h * h / 4;
+      }
+    }
+    return d;
+  }
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
+      _paths.putIfAbsent(rect, () {
+        final path = Path();
+        final center = rect.center + shift;
+        final inset = circles.first.radius - rect.shortestSide / 2;
+        final half = (horizontal ? rect.width : rect.height) / 2;
+        final points = <Offset>[];
+        void finish() {
+          if (points.isEmpty) return;
+          path.addPolygon([
+            for (final p in points)
+              center + (horizontal ? p : Offset(p.dy, p.dx)),
+            for (final p in points.reversed)
+              center + (horizontal ? Offset(p.dx, -p.dy) : Offset(-p.dy, p.dx)),
+          ], true);
+          points.clear();
+        }
+
+        for (var x = -half; x <= half; x += .5) {
+          if (_distance(x, 0) > -inset) {
+            finish();
+            continue;
+          }
+          var lo = 0.0;
+          var hi = rect.shortestSide;
+          // Resolve the contour to better than a tenth of a logical pixel.
+          for (var i = 0; i < 10; ++i) {
+            final mid = (lo + hi) / 2;
+            if (_distance(x, mid) > -inset) {
+              hi = mid;
+            } else {
+              lo = mid;
+            }
+          }
+          points.add(Offset(x, lo));
+        }
+        finish();
+        return path;
+      });
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
+      getOuterPath(rect.deflate(side.width));
+
+  @override
+  _MorphBorder copyWith({BorderSide? side}) => _MorphBorder(
+        circles: circles,
+        horizontal: horizontal,
+        spacing: spacing,
+        shift: shift,
+        side: side ?? this.side,
+      );
+
+  @override
+  ShapeBorder scale(double t) => _MorphBorder(
+        circles: [
+          for (final c in circles) _MorphCircle(c.position * t, c.radius * t)
+        ],
+        horizontal: horizontal,
+        spacing: spacing * t,
+        shift: shift * t,
+        side: side.scale(t),
+      );
+
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
+    if (side.style != BorderStyle.none) {
+      canvas.drawPath(getOuterPath(rect), side.toPaint());
+    }
+  }
+}
+
 /// An item inside a [GlassGroup]: 44 pt target, subtle ink highlight while pressed.
 class GlassGroupItem extends StatefulWidget {
-  const GlassGroupItem({super.key, required this.child, required this.onPressed, required this.semanticLabel});
+  const GlassGroupItem(
+      {super.key,
+      required this.child,
+      required this.onPressed,
+      required this.semanticLabel});
 
   final Widget child;
   final VoidCallback? onPressed;
@@ -1274,7 +2110,12 @@ class _GlassGroupItemState extends State<GlassGroupItem> {
 
 /// A switch whose thumb lifts into a glass lens while pressed (iOS 26 behaviour).
 class GlassSwitch extends StatefulWidget {
-  const GlassSwitch({super.key, required this.value, required this.onChanged, this.activeColor, this.semanticLabel});
+  const GlassSwitch(
+      {super.key,
+      required this.value,
+      required this.onChanged,
+      this.activeColor,
+      this.semanticLabel});
 
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -1297,9 +2138,13 @@ class _GlassSwitchState extends State<GlassSwitch> {
   Widget build(BuildContext context) {
     final reduce = GlassEnvironment.of(context).reduceMotion;
     final move = reduce ? Curves.easeOut : SpringCurve.bouncy;
-    final moveDuration = reduce ? const Duration(milliseconds: 180) : SpringCurve.bouncy.settlingDuration;
+    final moveDuration = reduce
+        ? const Duration(milliseconds: 180)
+        : SpringCurve.bouncy.settlingDuration;
     final lift = reduce ? Curves.easeOut : SpringCurve.press;
-    final liftDuration = reduce ? const Duration(milliseconds: 180) : SpringCurve.press.settlingDuration;
+    final liftDuration = reduce
+        ? const Duration(milliseconds: 180)
+        : SpringCurve.press.settlingDuration;
     const w = 52.0, h = 28.0;
     final thumbW = _pressed ? 38.0 : 30.0, thumbH = _pressed ? 34.0 : 24.0;
     final start = widget.value ? w - thumbW - 2 : 2.0;
@@ -1314,7 +2159,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
       onTap: enabled ? _toggle : null,
       child: FocusableActionDetector(
         enabled: enabled,
-        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        mouseCursor:
+            enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
         onShowFocusHighlight: (f) {
           if (_focused != f) setState(() => _focused = f);
         },
@@ -1323,7 +2169,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
             if (enabled) _toggle();
             return null;
           }),
-          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
+          ButtonActivateIntent:
+              CallbackAction<ButtonActivateIntent>(onInvoke: (_) {
             if (enabled) _toggle();
             return null;
           }),
@@ -1353,7 +2200,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: ShapeDecoration(
-                          shape: StadiumBorder(side: BorderSide(color: focusColor, width: 2)),
+                          shape: StadiumBorder(
+                              side: BorderSide(color: focusColor, width: 2)),
                         ),
                       ),
                     ),
@@ -1361,7 +2209,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 220),
                   decoration: ShapeDecoration(
-                    shape: const StadiumBorder(side: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
+                    shape: const StadiumBorder(
+                        side: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
                     color: widget.value ? active : const Color(0x26FFFFFF),
                   ),
                 ),
@@ -1373,7 +2222,9 @@ class _GlassSwitchState extends State<GlassSwitch> {
                   width: thumbW,
                   height: thumbH,
                   child: Stack(fit: StackFit.expand, children: [
-                    GlassSurface(variant: GlassVariant.clear, materialize: _pressed ? 1 : 0),
+                    GlassSurface(
+                        variant: GlassVariant.clear,
+                        materialize: _pressed ? 1 : 0),
                     AnimatedOpacity(
                       opacity: _pressed ? 0 : 1,
                       duration: const Duration(milliseconds: 140),
@@ -1381,7 +2232,12 @@ class _GlassSwitchState extends State<GlassSwitch> {
                         decoration: ShapeDecoration(
                           shape: StadiumBorder(),
                           color: Color(0xFFFFFFFF),
-                          shadows: [BoxShadow(color: Color(0x2E000000), blurRadius: 6, offset: Offset(0, 2))],
+                          shadows: [
+                            BoxShadow(
+                                color: Color(0x2E000000),
+                                blurRadius: 6,
+                                offset: Offset(0, 2))
+                          ],
                         ),
                       ),
                     ),
@@ -1407,16 +2263,267 @@ class GlassTabItem {
   final String label;
 }
 
+/// A vertical tab island for desktop navigation. The parent surface owns the backdrop, so this
+/// rail paints only its moving lens and keeps scrolling content out of the animation path.
+@immutable
+class GlassTabRailItem {
+  const GlassTabRailItem({
+    required this.icon,
+    required this.label,
+    this.trailing,
+    this.shortcut,
+  });
+
+  final Widget icon;
+  final String label;
+  final Widget? trailing;
+  final String? shortcut;
+}
+
+class GlassTabRail extends StatefulWidget {
+  const GlassTabRail({
+    super.key,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+    this.selectedColor,
+  });
+
+  final List<GlassTabRailItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final Color? selectedColor;
+
+  @override
+  State<GlassTabRail> createState() => _GlassTabRailState();
+}
+
+class _GlassTabRailState extends State<GlassTabRail>
+    with TickerProviderStateMixin {
+  static const rowHeight = 41.0;
+
+  late final AnimationController _position = AnimationController.unbounded(
+      vsync: this, value: widget.selectedIndex.toDouble());
+  late final AnimationController _lift =
+      AnimationController.unbounded(vsync: this, value: 0);
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(GlassTabRail old) {
+    super.didUpdateWidget(old);
+    if (old.selectedIndex != widget.selectedIndex && !_dragging) {
+      _to(widget.selectedIndex.toDouble(), GlassSprings.selection);
+    }
+  }
+
+  void _to(double target, SpringDescription spring) {
+    if (GlassEnvironment.of(context).reduceMotion) {
+      _position.stop();
+      _position.value = target;
+      return;
+    }
+    _position.animateWith(
+        SpringSimulation(spring, _position.value, target, _position.velocity));
+  }
+
+  void _pressAt(double dy) {
+    if (widget.items.isEmpty) return;
+    final index = (dy / rowHeight).floor().clamp(0, widget.items.length - 1);
+    _to(index.toDouble(), GlassSprings.drag);
+    if (GlassEnvironment.of(context).reduceMotion) return;
+    _lift.animateWith(
+        SpringSimulation(GlassSprings.press, _lift.value, 1, _lift.velocity));
+  }
+
+  void _release() {
+    _dragging = false;
+    final reduce = GlassEnvironment.of(context).reduceMotion;
+    if (reduce) {
+      _lift.stop();
+      _lift.value = 0;
+      return;
+    }
+    _lift.animateWith(
+        SpringSimulation(GlassSprings.release, _lift.value, 0, _lift.velocity));
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent || widget.items.isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    final current = widget.selectedIndex.clamp(0, widget.items.length - 1);
+    final next = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown =>
+        math.min(current + 1, widget.items.length - 1),
+      LogicalKeyboardKey.arrowUp => math.max(current - 1, 0),
+      LogicalKeyboardKey.home => 0,
+      LogicalKeyboardKey.end => widget.items.length - 1,
+      LogicalKeyboardKey.enter || LogicalKeyboardKey.space => current,
+      _ => -1,
+    };
+    if (next < 0) return KeyEventResult.ignored;
+    widget.onSelected(next);
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    _position.dispose();
+    _lift.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selectedColor ?? GlassTheme.of(context).accent;
+    final reduce = GlassEnvironment.of(context).reduceMotion;
+    final height = widget.items.length * rowHeight;
+    return Focus(
+      onKeyEvent: _key,
+      child: Listener(
+        onPointerDown: (event) => _pressAt(event.localPosition.dy),
+        onPointerUp: (_) => _release(),
+        onPointerCancel: (_) => _release(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onVerticalDragStart: (_) => _dragging = true,
+          onVerticalDragUpdate: (details) {
+            if (widget.items.length < 2) return;
+            final raw = _position.value + details.primaryDelta! / rowHeight;
+            _position.value = raw.clamp(-0.45, widget.items.length - 0.55);
+          },
+          onVerticalDragEnd: (_) {
+            final index =
+                _position.value.round().clamp(0, widget.items.length - 1);
+            _to(index.toDouble(), GlassSprings.bouncy);
+            _release();
+            if (index != widget.selectedIndex) widget.onSelected(index);
+          },
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedBuilder(
+                  animation: Listenable.merge([_position, _lift]),
+                  builder: (context, _) {
+                    final speed = (_position.velocity * rowHeight).abs();
+                    final stretch =
+                        reduce ? 1.0 : 1 + math.min(speed / 3000, 0.18);
+                    final lift = 1 + 0.08 * _lift.value;
+                    final ink =
+                        IconTheme.of(context).color ?? const Color(0xFFFFFFFF);
+                    return PositionedDirectional(
+                      start: 0,
+                      end: 0,
+                      top: _position.value * rowHeight + 1.5,
+                      height: rowHeight - 3,
+                      child: IgnorePointer(
+                        child: Transform.scale(
+                          scaleX: lift * (1 - (stretch - 1) * 0.5),
+                          scaleY: lift * stretch,
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                side: BorderSide(
+                                    color: ink.withValues(alpha: 0.24),
+                                    width: 0.8),
+                              ),
+                              gradient: LinearGradient(
+                                begin: AlignmentDirectional.topCenter,
+                                end: AlignmentDirectional.bottomCenter,
+                                colors: [
+                                  ink.withValues(alpha: 0.17),
+                                  selected.withValues(alpha: 0.08),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                for (var i = 0; i < widget.items.length; i++)
+                  _railItem(context, widget.items[i], i, selected),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _railItem(BuildContext context, GlassTabRailItem item, int index,
+      Color selectedColor) {
+    final active = index == widget.selectedIndex;
+    final child = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          IconTheme.merge(
+            data: IconThemeData(
+                color: active ? selectedColor : const Color(0xFFA7B1C6),
+                size: 18),
+            child: item.icon,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Text(
+              item.label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color:
+                    active ? const Color(0xFFC5D5FA) : const Color(0xFFA7B1C6),
+              ),
+            ),
+          ),
+          if (item.trailing != null) item.trailing!,
+        ],
+      ),
+    );
+    final row = Semantics(
+      selected: active,
+      button: true,
+      label: item.label,
+      child: ExcludeFocus(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onSelected(index),
+          child: SizedBox(height: rowHeight, child: child),
+        ),
+      ),
+    );
+    return PositionedDirectional(
+      start: 0,
+      end: 0,
+      top: index * rowHeight,
+      height: rowHeight,
+      child: item.shortcut == null
+          ? row
+          : Semantics(hint: item.shortcut, child: row),
+    );
+  }
+}
+
 /// Feed scroll notifications; becomes true while scrolling down, false on scroll up / near the top.
 class GlassScrollMinimizer extends ValueNotifier<bool> {
-  GlassScrollMinimizer({this.down = 32, this.up = 12, this.top = 10}) : super(false);
+  GlassScrollMinimizer({this.down = 32, this.up = 12, this.top = 10})
+      : super(false);
 
   final double down, up, top;
   double _travel = 0;
 
   /// Use as `NotificationListener<ScrollNotification>(onNotification: minimizer.handle, …)`.
   bool handle(ScrollNotification n) {
-    if (n.depth != 0 || n.metrics.axis != Axis.vertical || n is! ScrollUpdateNotification) return false;
+    if (n.depth != 0 ||
+        n.metrics.axis != Axis.vertical ||
+        n is! ScrollUpdateNotification) {
+      return false;
+    }
     final dy = n.scrollDelta ?? 0;
     if (n.metrics.pixels < top) {
       _travel = 0;
@@ -1464,19 +2571,26 @@ class GlassTabBar extends StatefulWidget {
   State<GlassTabBar> createState() => _GlassTabBarState();
 }
 
-class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin {
+class _GlassTabBarState extends State<GlassTabBar>
+    with TickerProviderStateMixin {
   // Lens position in *slot units* (0 … n-1), so layout changes never need a snap during build.
-  late final _SpringValue _x = _SpringValue(this, widget.selectedIndex.toDouble());
+  late final _SpringValue _x =
+      _SpringValue(this, widget.selectedIndex.toDouble());
   late final _SpringValue _lift = _SpringValue(this, 0);
   bool _dragging = false;
 
-  static const double _gap = 10, _barH = 62, _miniH = 52, _accH = 52, _inset = 4;
+  static const double _gap = 10,
+      _barH = 62,
+      _miniH = 52,
+      _accH = 52,
+      _inset = 4;
 
   @override
   void didUpdateWidget(GlassTabBar old) {
     super.didUpdateWidget(old);
     if (old.selectedIndex != widget.selectedIndex && !_dragging) {
-      _x.to(widget.selectedIndex.toDouble(), GlassSprings.resolve(context, GlassSprings.selection));
+      _x.to(widget.selectedIndex.toDouble(),
+          GlassSprings.resolve(context, GlassSprings.selection));
     }
   }
 
@@ -1501,8 +2615,11 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
       onHorizontalDragUpdate: (d) {
         if (slot <= 0) return;
         // Slots follow the reading direction: in RTL the first tab is on the right.
-        final dx = Directionality.of(context) == TextDirection.rtl ? -d.delta.dx : d.delta.dx;
-        _x.to((_x.value + dx / slot).clamp(0.0, n - 1.0), GlassSprings.resolve(context, GlassSprings.drag));
+        final dx = Directionality.of(context) == TextDirection.rtl
+            ? -d.delta.dx
+            : d.delta.dx;
+        _x.to((_x.value + dx / slot).clamp(0.0, n - 1.0),
+            GlassSprings.resolve(context, GlassSprings.drag));
       },
       onHorizontalDragEnd: (_) {
         _dragging = false;
@@ -1521,7 +2638,8 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
               final speed = (_x.velocity * slot).abs(); // px/s
               final stretch = reduce ? 1.0 : 1 + math.min(speed / 3000, 0.25);
               final lift = 1 + 0.14 * _lift.value;
-              final ink = IconTheme.of(context).color ?? const Color(0xFF000000);
+              final ink =
+                  IconTheme.of(context).color ?? const Color(0xFF000000);
               // Reaches into the bar's inset on both sides so long labels ("Subscriptions") have room;
               // on the end tabs it just touches the bar's rounded edge from inside.
               return PositionedDirectional(
@@ -1537,7 +2655,9 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
                       decoration: ShapeDecoration(
                         shape: StadiumBorder(
                           side: BorderSide(
-                            color: ink.withValues(alpha: 0.22 * (1 - _lift.value.clamp(0.0, 1.0))),
+                            color: ink.withValues(
+                                alpha:
+                                    0.22 * (1 - _lift.value.clamp(0.0, 1.0))),
                             width: 0.8,
                           ),
                         ),
@@ -1545,8 +2665,12 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            ink.withValues(alpha: 0.16 * (1 - _lift.value.clamp(0.0, 1.0))),
-                            ink.withValues(alpha: 0.06 * (1 - _lift.value.clamp(0.0, 1.0))),
+                            ink.withValues(
+                                alpha:
+                                    0.16 * (1 - _lift.value.clamp(0.0, 1.0))),
+                            ink.withValues(
+                                alpha:
+                                    0.06 * (1 - _lift.value.clamp(0.0, 1.0))),
                           ],
                         ),
                       ),
@@ -1572,18 +2696,23 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
                     behavior: HitTestBehavior.opaque,
                     onTap: () => widget.onSelected(i),
                     child: IconTheme.merge(
-                      data: IconThemeData(color: i == widget.selectedIndex ? selected : null, size: 24),
+                      data: IconThemeData(
+                          color: i == widget.selectedIndex ? selected : null,
+                          size: 24),
                       child: DefaultTextStyle.merge(
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
                           color: i == widget.selectedIndex ? selected : null,
                         ),
-                        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                          widget.items[i].icon,
-                          const SizedBox(height: 3),
-                          Text(widget.items[i].label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        ]),
+                        child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              widget.items[i].icon,
+                              const SizedBox(height: 3),
+                              Text(widget.items[i].label,
+                                  maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ]),
                       ),
                     ),
                   ),
@@ -1603,8 +2732,12 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
       label: item.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => widget.onSelected(widget.selectedIndex), // parent should expand (minimized = false)
-        child: Center(child: IconTheme.merge(data: IconThemeData(color: selected, size: 24), child: item.icon)),
+        onTap: () => widget.onSelected(
+            widget.selectedIndex), // parent should expand (minimized = false)
+        child: Center(
+            child: IconTheme.merge(
+                data: IconThemeData(color: selected, size: 24),
+                child: item.icon)),
       ),
     );
   }
@@ -1613,7 +2746,9 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
   Widget build(BuildContext context) {
     final reduce = GlassEnvironment.of(context).reduceMotion;
     final Curve curve = reduce ? Curves.easeOut : SpringCurve.smooth;
-    final duration = reduce ? const Duration(milliseconds: 180) : SpringCurve.smooth.settlingDuration;
+    final duration = reduce
+        ? const Duration(milliseconds: 180)
+        : SpringCurve.smooth.settlingDuration;
     final hasAcc = widget.accessory != null, hasTrail = widget.trailing != null;
     final m = widget.minimized;
 
@@ -1658,11 +2793,15 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
                 child: m
-                    ? KeyedSubtree(key: const ValueKey('mini'), child: _minimizedTab(context))
+                    ? KeyedSubtree(
+                        key: const ValueKey('mini'),
+                        child: _minimizedTab(context))
                     : KeyedSubtree(
                         key: const ValueKey('full'),
                         // measure the *animated* width so the lens and tabs always agree
-                        child: LayoutBuilder(builder: (context, c) => _tabs(context, c.maxWidth)),
+                        child: LayoutBuilder(
+                            builder: (context, c) =>
+                                _tabs(context, c.maxWidth)),
                       ),
               ),
             ),
@@ -1690,7 +2829,12 @@ class _GlassTabBarState extends State<GlassTabBar> with TickerProviderStateMixin
 /// Place in a Stack above scrolling content, under floating bars.
 /// Soft: progressive blur + fade (stacked bands). Hard: uniform frosted band with a hairline.
 class GlassScrollEdge extends StatelessWidget {
-  const GlassScrollEdge({super.key, this.top = true, this.height = 96, this.hard = false, this.color});
+  const GlassScrollEdge(
+      {super.key,
+      this.top = true,
+      this.height = 96,
+      this.hard = false,
+      this.color});
 
   final bool top;
   final double height;
@@ -1702,7 +2846,8 @@ class GlassScrollEdge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = GlassEnvironment.isDark(context, GlassTone.auto);
-    final base = color ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
+    final base =
+        color ?? (dark ? const Color(0xFF000000) : const Color(0xFFFFFFFF));
     final align = top ? Alignment.topCenter : Alignment.bottomCenter;
     final blur = GlassTheme.of(context).liveBackdrop;
 
@@ -1730,8 +2875,12 @@ class GlassScrollEdge extends StatelessWidget {
               decoration: BoxDecoration(
                 color: base.withValues(alpha: 0.82),
                 border: Border(
-                  bottom: top ? const BorderSide(color: Color(0x1F000000), width: 0.5) : BorderSide.none,
-                  top: top ? BorderSide.none : const BorderSide(color: Color(0x1F000000), width: 0.5),
+                  bottom: top
+                      ? const BorderSide(color: Color(0x1F000000), width: 0.5)
+                      : BorderSide.none,
+                  top: top
+                      ? BorderSide.none
+                      : const BorderSide(color: Color(0x1F000000), width: 0.5),
                 ),
               ),
             ),
@@ -1741,25 +2890,31 @@ class GlassScrollEdge extends StatelessWidget {
             // bands it replaces (sigmas add in quadrature: 1.5, 2.5, 3.5, 4.5).
             if (blur)
               BackdropGroup(
-              child: Column(children: [
-                for (final sigma in top ? const [6.4, 4.56, 2.92, 1.5] : const [1.5, 2.92, 4.56, 6.4])
-                  Expanded(
-                    child: ClipRect(
-                      child: BackdropFilter.grouped(
-                        filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                        child: const SizedBox.expand(),
+                child: Column(children: [
+                  for (final sigma in top
+                      ? const [6.4, 4.56, 2.92, 1.5]
+                      : const [1.5, 2.92, 4.56, 6.4])
+                    Expanded(
+                      child: ClipRect(
+                        child: BackdropFilter.grouped(
+                          filter:
+                              ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                          child: const SizedBox.expand(),
+                        ),
                       ),
                     ),
-                  ),
-              ]),
-            ),
+                ]),
+              ),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: top ? Alignment.topCenter : Alignment.bottomCenter,
                   end: top ? Alignment.bottomCenter : Alignment.topCenter,
                   // Without the blur, a denser fade keeps text under the edge from reading as sharp.
-                  colors: [base.withValues(alpha: blur ? 0.55 : 0.85), base.withValues(alpha: 0)],
+                  colors: [
+                    base.withValues(alpha: blur ? 0.55 : 0.85),
+                    base.withValues(alpha: 0)
+                  ],
                 ),
               ),
             ),

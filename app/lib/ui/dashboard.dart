@@ -15,6 +15,7 @@ import '../state/app_state.dart';
 import 'chains.dart';
 import 'fox.dart';
 import 'import_menu.dart';
+import 'liquid_glass.dart';
 import 'shell.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -24,32 +25,47 @@ class DashboardPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.status, AppAspect.banner});
+    final state = AppScope.watch(
+        context, const {AppAspect.servers, AppAspect.status, AppAspect.banner});
     return ValueListenableBuilder(
       valueListenable: dashboardDetails,
       builder: (context, details, _) => PageBody(children: [
-        PageHeader(title: tr('Dashboard'), actions: [
-          Builder(
-            builder: (context) => OutlinedButton.icon(
-              onPressed: () {
-                final box = context.findRenderObject()! as RenderBox;
-                showImportMenu(context, box.localToGlobal(Offset.zero) & box.size);
-              },
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: Text(tr('Import')),
+        if (NX.glass)
+          PageHeader(
+            title: tr('Dashboard'),
+            tools: _DashboardTools(
+                onTest: state.store.nodes.isEmpty ? null : state.testAll),
+          )
+        else
+          PageHeader(title: tr('Dashboard'), actions: [
+            Builder(
+              builder: (context) => OutlinedButton.icon(
+                onPressed: () {
+                  final box = context.findRenderObject()! as RenderBox;
+                  showImportMenu(
+                      context, box.localToGlobal(Offset.zero) & box.size);
+                },
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: Text(tr('Import')),
+              ),
             ),
-          ),
-          OutlinedButton.icon(
-            onPressed: state.store.nodes.isEmpty ? null : state.testAll,
-            icon: const Icon(Icons.speed_rounded, size: 16),
-            label: Text(tr('Test all')),
-          ),
-        ]),
+            OutlinedButton.icon(
+              onPressed: state.store.nodes.isEmpty ? null : state.testAll,
+              icon: const Icon(Icons.speed_rounded, size: 16),
+              label: Text(tr('Test all')),
+            ),
+          ]),
         const _Hero(),
         const SizedBox(height: 12),
         _StatusStrip(open: details),
-        if (state.accountAlerts.isNotEmpty) ...[const SizedBox(height: 16), const _AccountAlertsCard()],
-        if (state.warnings.isNotEmpty) ...[const SizedBox(height: 16), const _WarningsCard()],
+        if (state.accountAlerts.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const _AccountAlertsCard()
+        ],
+        if (state.warnings.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const _WarningsCard()
+        ],
         const SizedBox(height: 18),
         _TrafficCard(traffic: state.traffic),
         if (details) ...[
@@ -60,6 +76,77 @@ class DashboardPage extends StatelessWidget {
         ],
       ]),
     );
+  }
+}
+
+class _DashboardTools extends StatefulWidget {
+  const _DashboardTools({required this.onTest});
+  final VoidCallback? onTest;
+
+  @override
+  State<_DashboardTools> createState() => _DashboardToolsState();
+}
+
+class _DashboardToolsState extends State<_DashboardTools> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final go = ShellNav.maybeOf(context);
+    final reduce = GlassEnvironment.of(context).reduceMotion;
+    Widget tool(String label, Widget icon, VoidCallback? action) =>
+        IgnorePointer(
+          ignoring: action == null,
+          child: IconButton(
+            tooltip: label,
+            icon: icon,
+            onPressed: action,
+            style: IconButton.styleFrom(
+              foregroundColor: NX.frost,
+              disabledForegroundColor: NX.tertiaryText,
+              backgroundColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              padding: EdgeInsets.zero,
+              shape: const CircleBorder(),
+              iconSize: 24,
+            ),
+          ),
+        );
+    final morph = GlassMorph(
+      expanded: _expanded,
+      diameter: 50,
+      tone: GlassTone.dark,
+      children: [
+        Semantics(
+          expanded: _expanded,
+          child: tool(
+            _expanded ? tr('Collapse tools') : tr('Expand tools'),
+            AnimatedRotation(
+              turns: _expanded ? .125 : 0,
+              duration:
+                  reduce ? Duration.zero : const Duration(milliseconds: 240),
+              curve: Curves.easeOut,
+              child: const Icon(Icons.add_rounded, size: 24),
+            ),
+            () => setState(() => _expanded = !_expanded),
+          ),
+        ),
+        Builder(
+            builder: (buttonContext) =>
+                tool(tr('Import'), const Icon(Icons.content_paste_rounded), () {
+                  final box = buttonContext.findRenderObject()! as RenderBox;
+                  showImportMenu(
+                      buttonContext, box.localToGlobal(Offset.zero) & box.size);
+                })),
+        tool(tr('Test all'), const Icon(Icons.speed_rounded), widget.onTest),
+        tool(tr('Servers'), Icon(Section.servers.icon),
+            go == null ? null : () => go(Section.servers)),
+      ],
+    );
+    // macOS backdrop shaders can split a cached filter input at each morph piece.
+    return Platform.isMacOS
+        ? GlassStillBackdrop(painter: null, child: morph)
+        : morph;
   }
 }
 
@@ -75,14 +162,19 @@ class _StatusStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.routing, AppAspect.settings});
+    final state = AppScope.watch(context,
+        const {AppAspect.status, AppAspect.routing, AppAspect.settings});
     final routing = state.store.routing;
     final go = ShellNav.maybeOf(context);
     void toggle() => dashboardDetails.value = !open;
-    Widget part(IconData icon, String text, Color color, Section dest) => OutlinedButton.icon(
+    Widget part(IconData icon, String text, Color color, Section dest) =>
+        OutlinedButton.icon(
           onPressed: go == null ? toggle : () => go(dest),
           icon: Icon(icon, size: 16, color: color),
-          label: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color)),
+          label: Text(text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color)),
         );
     final apps = switch (state.captureMode) {
       CaptureMode.systemProxy => tr('Apps that use the system proxy'),
@@ -91,7 +183,8 @@ class _StatusStrip extends StatelessWidget {
     };
     final route = [
       tr(routing.mode.title),
-      if (routing.mode == RoutingMode.rule && routing.bypassIran) tr('Bypass Iran'),
+      if (routing.mode == RoutingMode.rule && routing.bypassIran)
+        tr('Bypass Iran'),
       if (routing.mode == RoutingMode.rule && routing.blockAds) tr('Block ads'),
     ].join(' · ');
     final (guard, guardColor) = state.killSwitchEngaged
@@ -99,19 +192,69 @@ class _StatusStrip extends StatelessWidget {
         : state.killSwitchOn
             ? (tr('Kill switch on'), NX.blueText)
             : (tr('Kill switch off'), NX.secondaryText);
-    return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+    final items = <Widget>[
       if (state.supportsSystemProxy)
-        part(Icons.apps_rounded, apps, state.tunRunning ? NX.blueText : NX.secondaryText, Section.settings)
+        part(Icons.apps_rounded, apps,
+            state.tunRunning ? NX.blueText : NX.secondaryText, Section.settings)
       else if (state.usesVpn)
-        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title), NX.secondaryText, Section.routing),
+        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title),
+            NX.secondaryText, Section.routing),
       part(Icons.alt_route_rounded, route, NX.secondaryText, Section.routing),
-      if (state.supportsKillSwitch) part(Icons.shield_outlined, guard, guardColor, Section.settings),
+      if (state.supportsKillSwitch)
+        part(Icons.shield_outlined, guard, guardColor, Section.settings),
       TextButton.icon(
         onPressed: toggle,
-        icon: Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
-        label: Text(open ? tr('Hide leak test & history') : tr('Leak test & history')),
+        icon: Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 18),
+        label: Text(
+            open ? tr('Hide leak test & history') : tr('Leak test & history')),
       ),
-    ]);
+    ];
+    if (NX.glass) {
+      final theme = Theme.of(context);
+      final flat = OutlinedButton.styleFrom(
+        side: BorderSide.none,
+        backgroundColor: Colors.transparent,
+        foregroundColor: NX.text,
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+      );
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Theme(
+          data: theme.copyWith(
+            outlinedButtonTheme: OutlinedButtonThemeData(
+                style: flat.merge(theme.outlinedButtonTheme.style)),
+            textButtonTheme: TextButtonThemeData(
+              style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 12))
+                  .merge(theme.textButtonTheme.style),
+            ),
+          ),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final item in items)
+                GlassInteractive(
+                  builder: (context, glow, center) => GlassSurface(
+                    variant: GlassVariant.clear,
+                    glow: glow,
+                    glowCenter: center,
+                    child: item,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: items);
   }
 }
 
@@ -120,9 +263,11 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection, AppAspect.servers});
+    final state = AppScope.watch(context,
+        const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final width = MediaQuery.sizeOf(context).width;
-    final hasServers = state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty;
+    final hasServers =
+        state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty;
     final button = Builder(
       builder: (buttonContext) => FoxConnectButton(
         status: state.status,
@@ -135,7 +280,8 @@ class _Hero extends StatelessWidget {
             : () {
                 final box = buttonContext.findRenderObject() as RenderBox?;
                 if (box == null || !box.hasSize) return;
-                showImportMenu(buttonContext, box.localToGlobal(Offset.zero) & box.size);
+                showImportMenu(
+                    buttonContext, box.localToGlobal(Offset.zero) & box.size);
               },
       ),
     );
@@ -151,7 +297,11 @@ class _Hero extends StatelessWidget {
     }
     return NxCard(
       padding: const EdgeInsets.all(22),
-      child: Row(children: [button, const SizedBox(width: 26), const Expanded(child: _StatusBlock())]),
+      child: Row(children: [
+        button,
+        const SizedBox(width: 26),
+        const Expanded(child: _StatusBlock())
+      ]),
     );
   }
 }
@@ -162,117 +312,154 @@ class _StatusBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection, AppAspect.servers});
+    final state = AppScope.watch(context,
+        const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final (statusTitle, color) = statusLook(state);
     final stage = state.connectStage;
-    final subtitle = state.status == ConnStatus.connecting && stage != null ? tr(stage.title) : statusTitle;
+    final subtitle = state.status == ConnStatus.connecting && stage != null
+        ? tr(stage.title)
+        : statusTitle;
     final target = state.activeTarget;
-    final align = centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final align =
+        centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
     final textAlign = centered ? TextAlign.center : TextAlign.start;
     final failedStage = state.failedStage;
     final go = ShellNav.maybeOf(context);
-    final selectedChain = target != null && target.isChain ? state.store.chain(target.id) : null;
-    final incompleteChain = state.activeTargetIncomplete && selectedChain != null;
-    final hasFailure = (state.status == ConnStatus.failed && state.failureMessage != null) ||
-        (state.isConnected && state.trafficProblem != null);
+    final selectedChain =
+        target != null && target.isChain ? state.store.chain(target.id) : null;
+    final incompleteChain =
+        state.activeTargetIncomplete && selectedChain != null;
+    final hasFailure =
+        (state.status == ConnStatus.failed && state.failureMessage != null) ||
+            (state.isConnected && state.trafficProblem != null);
 
     // Failover summary for Auto or failover groups wired directly to AppState failover tracking.
-    final isFailoverTarget = target != null && (target.isAuto || (selectedChain?.isGroup ?? false));
+    final isFailoverTarget =
+        target != null && (target.isAuto || (selectedChain?.isGroup ?? false));
     final consideredCount = isFailoverTarget
-        ? (target.isAuto ? state.autoConsideredCount : state.balancerEligibleCount(target))
+        ? (target.isAuto
+            ? state.autoConsideredCount
+            : state.balancerEligibleCount(target))
         : null;
     final totalEligibleCount = isFailoverTarget
-        ? (target.isAuto ? state.autoEligibleCount : state.balancerTotalEligibleCount(target))
+        ? (target.isAuto
+            ? state.autoEligibleCount
+            : state.balancerTotalEligibleCount(target))
         : null;
-    final currentChoice = isFailoverTarget ? state.activeBalancerNode?.displayName : null;
+    final currentChoice =
+        isFailoverTarget ? state.activeBalancerNode?.displayName : null;
     final switchReason = isFailoverTarget ? state.balancerSwitchReason : null;
     final switchedAt = isFailoverTarget ? state.balancerSwitchedAt : null;
 
-    return Column(crossAxisAlignment: align, mainAxisSize: MainAxisSize.min, children: [
-      Text(state.nameOf(target), textAlign: textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: NX.display(24)),
-      if (isFailoverTarget) ...[
-        const SizedBox(height: 4),
-        FailoverStatusSummary(
-          centered: centered,
-          consideredCount: consideredCount ?? 0,
-          totalEligibleCount: totalEligibleCount ?? 0,
-          capLimit: target.isAuto ? state.autoCapLimit : null,
-          currentChoice: currentChoice,
-          switchReason: switchReason,
-          switchedAt: switchedAt,
-        ),
-      ],
-      const SizedBox(height: 6),
-      Text.rich(
-        TextSpan(children: [
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(padding: const EdgeInsetsDirectional.only(end: 7), child: StatusDot(color)),
-          ),
-          TextSpan(text: subtitle, style: TextStyle(fontWeight: FontWeight.w600, color: color)),
-          if (state.isConnected && stage == ConnectStage.checkingTraffic)
-            TextSpan(text: ' · ${tr(stage!.title)}', style: const TextStyle(color: NX.secondaryText)),
-        ]),
-        textAlign: textAlign,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 13, color: NX.secondaryText),
-      ),
-      if (incompleteChain) ...[
-        const SizedBox(height: 8),
-        IncompleteChainNotice(
-          chain: selectedChain,
-          missingCount: state.missingHopsOf(selectedChain).length,
-          centered: centered,
-          onChooseReplacement: () => showChainEditor(context, selectedChain.copy()),
-        ),
-      ],
-      if (state.status == ConnStatus.failed && state.failureMessage != null) ...[
-        const SizedBox(height: 8),
-        SelectableText(
-          failedStage == null ? state.failureMessage! : '${tr(failedStage.title)} ${state.failureMessage!}',
-          textAlign: textAlign,
-          maxLines: 4,
-          style: const TextStyle(fontSize: 13, color: NX.alert),
-        ),
-      ],
-      if (state.isConnected && state.trafficProblem != null) ...[
-        const SizedBox(height: 8),
-        SelectableText(state.trafficProblem!, textAlign: textAlign, maxLines: 4, style: const TextStyle(fontSize: 13, color: NX.alert)),
-      ],
-      if (hasFailure) ...[
-        const SizedBox(height: 10),
-        FailureRecoveryActions(
-          centered: centered,
-          onRetry: state.isTransitioning
-              ? null
-              : () {
-                  if (state.isConnected) {
-                    state.restartIfConnected();
-                  } else {
-                    state.connect();
-                  }
-                },
-          onSwitchServer: go == null ? null : () => go(Section.servers),
-          onOpenLogs: go == null ? null : () => go(Section.logs),
-          onChooseReplacement: incompleteChain ? () => showChainEditor(context, selectedChain.copy()) : null,
-        ),
-      ],
-      const SizedBox(height: 10),
-      Wrap(
-        alignment: centered ? WrapAlignment.center : WrapAlignment.start,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 6,
+    return Column(
+        crossAxisAlignment: align,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (state.isConnected && state.connectedSince != null)
-            _Elapsed(since: state.connectedSince!)
-          else if (target == null)
-            Text(tr('Add a server to get started'), style: const TextStyle(fontSize: 13, color: NX.secondaryText)),
-          if (target != null) _HeroLatency(target: target),
-        ],
-      ),
-    ]);
+          Text(state.nameOf(target),
+              textAlign: textAlign,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: NX.display(24)),
+          if (isFailoverTarget) ...[
+            const SizedBox(height: 4),
+            FailoverStatusSummary(
+              centered: centered,
+              consideredCount: consideredCount ?? 0,
+              totalEligibleCount: totalEligibleCount ?? 0,
+              capLimit: target.isAuto ? state.autoCapLimit : null,
+              currentChoice: currentChoice,
+              switchReason: switchReason,
+              switchedAt: switchedAt,
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text.rich(
+            TextSpan(children: [
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 7),
+                    child: StatusDot(color)),
+              ),
+              TextSpan(
+                  text: subtitle,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: color)),
+              if (state.isConnected && stage == ConnectStage.checkingTraffic)
+                TextSpan(
+                    text: ' · ${tr(stage!.title)}',
+                    style: const TextStyle(color: NX.secondaryText)),
+            ]),
+            textAlign: textAlign,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: NX.secondaryText),
+          ),
+          if (incompleteChain) ...[
+            const SizedBox(height: 8),
+            IncompleteChainNotice(
+              chain: selectedChain,
+              missingCount: state.missingHopsOf(selectedChain).length,
+              centered: centered,
+              onChooseReplacement: () =>
+                  showChainEditor(context, selectedChain.copy()),
+            ),
+          ],
+          if (state.status == ConnStatus.failed &&
+              state.failureMessage != null) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              failedStage == null
+                  ? state.failureMessage!
+                  : '${tr(failedStage.title)} ${state.failureMessage!}',
+              textAlign: textAlign,
+              maxLines: 4,
+              style: const TextStyle(fontSize: 13, color: NX.alert),
+            ),
+          ],
+          if (state.isConnected && state.trafficProblem != null) ...[
+            const SizedBox(height: 8),
+            SelectableText(state.trafficProblem!,
+                textAlign: textAlign,
+                maxLines: 4,
+                style: const TextStyle(fontSize: 13, color: NX.alert)),
+          ],
+          if (hasFailure) ...[
+            const SizedBox(height: 10),
+            FailureRecoveryActions(
+              centered: centered,
+              onRetry: state.isTransitioning
+                  ? null
+                  : () {
+                      if (state.isConnected) {
+                        state.restartIfConnected();
+                      } else {
+                        state.connect();
+                      }
+                    },
+              onSwitchServer: go == null ? null : () => go(Section.servers),
+              onOpenLogs: go == null ? null : () => go(Section.logs),
+              onChooseReplacement: incompleteChain
+                  ? () => showChainEditor(context, selectedChain.copy())
+                  : null,
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            alignment: centered ? WrapAlignment.center : WrapAlignment.start,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 6,
+            children: [
+              if (state.isConnected && state.connectedSince != null)
+                _Elapsed(since: state.connectedSince!)
+              else if (target == null)
+                Text(tr('Add a server to get started'),
+                    style:
+                        const TextStyle(fontSize: 13, color: NX.secondaryText)),
+              if (target != null) _HeroLatency(target: target),
+            ],
+          ),
+        ]);
   }
 }
 
@@ -353,9 +540,11 @@ class FailoverStatusSummary extends StatelessWidget {
     final textAlign = centered ? TextAlign.center : TextAlign.start;
     final capped = capLimit != null && totalEligibleCount > capLimit!;
     final parts = <String>[
-      if (currentChoice != null && currentChoice!.isNotEmpty) tr('Using {0}', [currentChoice!]),
+      if (currentChoice != null && currentChoice!.isNotEmpty)
+        tr('Using {0}', [currentChoice!]),
       if (capped)
-        tr('{0} of {1} eligible servers (cap {2})', [consideredCount, totalEligibleCount, capLimit!])
+        tr('{0} of {1} eligible servers (cap {2})',
+            [consideredCount, totalEligibleCount, capLimit!])
       else if (totalEligibleCount == 1)
         tr('1 eligible server')
       else
@@ -371,7 +560,8 @@ class FailoverStatusSummary extends StatelessWidget {
       textAlign: textAlign,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 12.5, color: NX.secondaryText, height: 1.35),
+      style: const TextStyle(
+          fontSize: 12.5, color: NX.secondaryText, height: 1.35),
     );
   }
 }
@@ -394,8 +584,10 @@ class IncompleteChainNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final message = missingCount <= 1
-        ? tr('A server in this chain is missing. Choose a replacement before connecting.')
-        : tr('Incomplete chain · {0} missing servers — choose a replacement', [missingCount]);
+        ? tr(
+            'A server in this chain is missing. Choose a replacement before connecting.')
+        : tr('Incomplete chain · {0} missing servers — choose a replacement',
+            [missingCount]);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -410,7 +602,8 @@ class IncompleteChainNotice extends StatelessWidget {
         runSpacing: 6,
         children: [
           Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.warning_amber_rounded, size: 16, color: NX.orangeText),
+            const Icon(Icons.warning_amber_rounded,
+                size: 16, color: NX.orangeText),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
@@ -435,15 +628,21 @@ class _HeroLatency extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.latencies, AppAspect.status});
+    final state =
+        AppScope.watch(context, const {AppAspect.latencies, AppAspect.status});
     final activeNodeId = state.activeBalancerNodeId ?? state.autoActiveNodeId;
-    final delayTarget = (target.isAuto || (target.isChain && (state.store.chain(target.id)?.isGroup ?? false))) &&
+    final delayTarget = (target.isAuto ||
+                (target.isChain &&
+                    (state.store.chain(target.id)?.isGroup ?? false))) &&
             activeNodeId != null
         ? Target.node(activeNodeId)
         : target;
     return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (state.latencies[delayTarget.id] != null || state.testing.contains(delayTarget.id)) ...[
-        LatencyBadge(result: state.latencies[delayTarget.id], testing: state.testing.contains(delayTarget.id)),
+      if (state.latencies[delayTarget.id] != null ||
+          state.testing.contains(delayTarget.id)) ...[
+        LatencyBadge(
+            result: state.latencies[delayTarget.id],
+            testing: state.testing.contains(delayTarget.id)),
         const SizedBox(width: 10),
       ],
       OutlinedButton.icon(
@@ -481,8 +680,11 @@ class _ElapsedState extends State<_Elapsed> {
 
   @override
   Widget build(BuildContext context) => Text(
-        tr('Connected for {0}', ['\u2066${Format.duration(DateTime.now().difference(widget.since))}\u2069']),
-        style: const TextStyle(fontSize: 13, color: NX.secondaryText, fontFeatures: NX.tabular),
+        tr('Connected for {0}', [
+          '\u2066${Format.duration(DateTime.now().difference(widget.since))}\u2069'
+        ]),
+        style: const TextStyle(
+            fontSize: 13, color: NX.secondaryText, fontFeatures: NX.tabular),
       );
 }
 
@@ -493,7 +695,9 @@ class CaptureModePicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SegmentedChoice<CaptureMode>(
         value: state.captureMode,
-        options: [for (final mode in state.availableCaptureModes) (mode, tr(mode.title))],
+        options: [
+          for (final mode in state.availableCaptureModes) (mode, tr(mode.title))
+        ],
         onChanged: state.setCaptureMode,
       );
 }
@@ -503,7 +707,8 @@ class _AccountAlertsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.servers, AppAspect.banner});
+    final state =
+        AppScope.watch(context, const {AppAspect.servers, AppAspect.banner});
     final alerts = state.accountAlerts;
     if (alerts.isEmpty) return const SizedBox.shrink();
     return NxCard(
@@ -526,10 +731,17 @@ class _AccountAlertRow extends StatelessWidget {
     final state = AppScope.read(context);
     final color = alert.urgent ? NX.alert : NX.orangeText;
     return Row(children: [
-      Icon(alert.urgent ? Icons.error_outline_rounded : Icons.warning_amber_rounded, size: 18, color: color),
+      Icon(
+          alert.urgent
+              ? Icons.error_outline_rounded
+              : Icons.warning_amber_rounded,
+          size: 18,
+          color: color),
       const SizedBox(width: 10),
       Expanded(
-        child: Text(alert.message, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w500)),
+        child: Text(alert.message,
+            style: TextStyle(
+                fontSize: 13, color: color, fontWeight: FontWeight.w500)),
       ),
       const SizedBox(width: 10),
       FilledButton.icon(
@@ -563,32 +775,58 @@ class _TrafficCard extends StatelessWidget {
           final proxyTotal = t.totalUpload + t.totalDownload;
           final directTotal = t.totalDirect;
           final tiles = [
-            StatTile(title: tr('Upload'), value: Format.speed(t.upload), marker: NX.proxyData),
-            StatTile(title: tr('Download'), value: Format.speed(t.download), marker: NX.proxyData),
-            StatTile(title: tr('Direct'), value: Format.speed(t.directUpload + t.directDownload), marker: NX.directData),
-            StatTile(title: tr('Session'), value: Format.bytes(proxyTotal + directTotal)),
+            StatTile(
+                title: tr('Upload'),
+                value: Format.speed(t.upload),
+                marker: NX.proxyData),
+            StatTile(
+                title: tr('Download'),
+                value: Format.speed(t.download),
+                marker: NX.proxyData),
+            StatTile(
+                title: tr('Direct'),
+                value: Format.speed(t.directUpload + t.directDownload),
+                marker: NX.directData),
+            StatTile(
+                title: tr('Session'),
+                value: Format.bytes(proxyTotal + directTotal)),
           ];
           final compact = isCompact(context);
           return NxCard(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Text(tr('Traffic'), style: NX.cardTitle()),
-                _legend(NX.proxyData, tr('Through the proxy')),
-                _legend(NX.directData, tr('Direct')),
-              ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(tr('Traffic'), style: NX.cardTitle()),
+                    _legend(NX.proxyData, tr('Through the proxy')),
+                    _legend(NX.directData, tr('Direct')),
+                  ]),
               const SizedBox(height: 16),
               if (compact)
                 Column(children: [
-                  Row(children: [Expanded(child: tiles[0]), Expanded(child: tiles[1])]),
+                  Row(children: [
+                    Expanded(child: tiles[0]),
+                    Expanded(child: tiles[1])
+                  ]),
                   const SizedBox(height: 14),
-                  Row(children: [Expanded(child: tiles[2]), Expanded(child: tiles[3])]),
+                  Row(children: [
+                    Expanded(child: tiles[2]),
+                    Expanded(child: tiles[3])
+                  ]),
                 ])
               else
                 IntrinsicHeight(
                   child: Row(children: [
                     for (var i = 0; i < tiles.length; i++) ...[
                       if (i > 0)
-                        VerticalDivider(width: 33, thickness: 1, color: NX.glass ? const Color(0x16FFFFFF) : NX.line),
+                        VerticalDivider(
+                            width: 33,
+                            thickness: 1,
+                            color:
+                                NX.glass ? const Color(0x16FFFFFF) : NX.line),
                       Expanded(child: tiles[i]),
                     ],
                   ]),
@@ -600,10 +838,16 @@ class _TrafficCard extends StatelessWidget {
         },
       );
 
-  Widget _legend(Color color, String title) => Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+  Widget _legend(Color color, String title) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+                color: color, borderRadius: BorderRadius.circular(3))),
         const SizedBox(width: 6),
-        Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+        Text(title,
+            style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
       ]);
 }
 
@@ -623,27 +867,34 @@ class _HistoryCard extends StatelessWidget {
         final peak = days.fold<int>(1, (m, d) => d.bytes > m ? d.bytes : m);
         final month = servers.fold<int>(0, (sum, s) => sum + s.up + s.down);
         String name(String id) =>
-            state.store.node(id)?.displayName ?? state.store.chain(id)?.title ?? tr('Removed server');
+            state.store.node(id)?.displayName ??
+            state.store.chain(id)?.title ??
+            tr('Removed server');
         return NxCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(child: Text(tr('History'), style: NX.cardTitle())),
               if (month > 0)
                 Text(tr('{0} in 30 days', [Format.bytes(month)]),
-                    style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+                    style:
+                        const TextStyle(fontSize: 12, color: NX.secondaryText)),
             ]),
             const SizedBox(height: 14),
             if (month == 0)
               Text(tr('Nothing yet. Each day you connect shows up here, with the servers you used most.'),
-                  style: const TextStyle(fontSize: 13, color: NX.secondaryText, height: 1.35))
+                  style: const TextStyle(
+                      fontSize: 13, color: NX.secondaryText, height: 1.35))
             else ...[
               SizedBox(
                 height: 64,
-                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                child:
+                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
                   for (final d in days)
                     Expanded(
                       child: Tooltip(
-                        message: '${d.day.month}/${d.day.day} · ${Format.bytes(d.bytes)}',
+                        message:
+                            '${d.day.month}/${d.day.day} · ${Format.bytes(d.bytes)}',
                         child: Container(
                           margin: const EdgeInsets.symmetric(horizontal: 2),
                           height: d.bytes == 0 ? 2 : 4 + 60 * d.bytes / peak,
@@ -657,7 +908,8 @@ class _HistoryCard extends StatelessWidget {
                 ]),
               ),
               const SizedBox(height: 4),
-              Text(tr('Last 14 days, through the proxy'), style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+              Text(tr('Last 14 days, through the proxy'),
+                  style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
             ],
             if (servers.isNotEmpty) ...[
               const SizedBox(height: 14),
@@ -667,14 +919,21 @@ class _HistoryCard extends StatelessWidget {
                   child: Row(children: [
                     Expanded(
                         child: Text(name(s.target),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13))),
                     Text('↑ ${Format.bytes(s.up)}   ↓ ${Format.bytes(s.down)}',
-                        style: const TextStyle(fontSize: 12, color: NX.secondaryText, fontFeatures: NX.tabular)),
+                        style: const TextStyle(
+                            fontSize: 12,
+                            color: NX.secondaryText,
+                            fontFeatures: NX.tabular)),
                   ]),
                 ),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
-                child: TextButton(onPressed: state.clearTrafficHistory, child: Text(tr('Clear history'))),
+                child: TextButton(
+                    onPressed: state.clearTrafficHistory,
+                    child: Text(tr('Clear history'))),
               ),
             ],
           ]),
@@ -687,29 +946,39 @@ class _HistoryCard extends StatelessWidget {
 /// A number with a coloured marker for what it measures; the number itself stays in text colour.
 /// Plain figures on the card, no box of their own.
 class StatTile extends StatelessWidget {
-  const StatTile({super.key, required this.title, required this.value, this.marker});
+  const StatTile(
+      {super.key, required this.title, required this.value, this.marker});
   final String title;
   final String value;
   final Color? marker;
 
   @override
-  Widget build(BuildContext context) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Row(children: [
-          if (marker != null) ...[
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: marker, borderRadius: BorderRadius.circular(2))),
-            const SizedBox(width: 6),
-          ],
-          Text(title, style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
-        ]),
-        const SizedBox(height: 4),
-        // One size always: scaling to fit made the figures grow and shrink as the values changed.
-        Text(
-          value,
-          textDirection: TextDirection.ltr,
-          style: NX.display(20).copyWith(fontFeatures: NX.tabular),
-        ),
-      ]);
+  Widget build(BuildContext context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [
+              if (marker != null) ...[
+                Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                        color: marker, borderRadius: BorderRadius.circular(2))),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontSize: 12, color: NX.secondaryText))),
+            ]),
+            const SizedBox(height: 4),
+            // One size always: scaling to fit made the figures grow and shrink as the values changed.
+            Text(
+              value,
+              textDirection: TextDirection.ltr,
+              style: NX.display(20).copyWith(fontFeatures: NX.tabular),
+            ),
+          ]);
 }
 
 /// How this session's bytes split between the proxy and direct routes.
@@ -723,14 +992,17 @@ class ShareBar extends StatelessWidget {
     final total = proxy + direct;
     final percent = total > 0 ? (proxy / total * 100).round() : 0;
     return Semantics(
-      label: total > 0 ? tr('{0} percent through the proxy', [percent]) : tr('No traffic yet this session'),
+      label: total > 0
+          ? tr('{0} percent through the proxy', [percent])
+          : tr('No traffic yet this session'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(NX.glass ? 999 : 4),
           child: SizedBox(
             height: 10,
             child: total == 0
-                ? Container(color: NX.glass ? const Color(0x1AFFFFFF) : NX.control)
+                ? Container(
+                    color: NX.glass ? const Color(0x1AFFFFFF) : NX.control)
                 : Row(children: [
                     if (proxy > 0)
                       Expanded(
@@ -738,7 +1010,10 @@ class ShareBar extends StatelessWidget {
                         child: Container(
                           decoration: NX.glass
                               ? const BoxDecoration(
-                                  gradient: LinearGradient(colors: [Color(0xFF2874FF), Color(0xFF5390FF)]),
+                                  gradient: LinearGradient(colors: [
+                                    Color(0xFF2874FF),
+                                    Color(0xFF5390FF)
+                                  ]),
                                 )
                               : const BoxDecoration(color: NX.proxyData),
                         ),
@@ -750,7 +1025,10 @@ class ShareBar extends StatelessWidget {
                         child: Container(
                           decoration: NX.glass
                               ? const BoxDecoration(
-                                  gradient: LinearGradient(colors: [Color(0xFFE87A00), Color(0xFFFF9B38)]),
+                                  gradient: LinearGradient(colors: [
+                                    Color(0xFFE87A00),
+                                    Color(0xFFFF9B38)
+                                  ]),
                                 )
                               : const BoxDecoration(color: NX.directData),
                         ),
@@ -761,10 +1039,15 @@ class ShareBar extends StatelessWidget {
         const SizedBox(height: 6),
         Row(children: [
           Expanded(
-            child: Text(total > 0 ? tr('{0}% through the proxy', [percent]) : tr('No traffic yet this session'),
+            child: Text(
+                total > 0
+                    ? tr('{0}% through the proxy', [percent])
+                    : tr('No traffic yet this session'),
                 style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
           ),
-          if (total > 0) Text(tr('{0}% direct', [100 - percent]), style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
+          if (total > 0)
+            Text(tr('{0}% direct', [100 - percent]),
+                style: const TextStyle(fontSize: 12, color: NX.secondaryText)),
         ]),
       ]),
     );
@@ -775,9 +1058,10 @@ class ShareBar extends StatelessWidget {
 class _LeakTestCard extends StatelessWidget {
   const _LeakTestCard();
 
-  static String _flag(String code) => !RegExp(r'^[A-Z]{2}$').hasMatch(code) || Platform.isWindows
-      ? code
-      : String.fromCharCodes(code.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
+  static String _flag(String code) =>
+      !RegExp(r'^[A-Z]{2}$').hasMatch(code) || Platform.isWindows
+          ? code
+          : String.fromCharCodes(code.codeUnits.map((c) => 0x1F1E6 + c - 0x41));
 
   static String _type(String type) => switch (type) {
         'Residential' => tr('Residential'),
@@ -788,16 +1072,22 @@ class _LeakTestCard extends StatelessWidget {
         _ => type,
       };
 
-  static String _factor(ScoreFactor factor, IpScore score, String located) => switch (factor) {
+  static String _factor(ScoreFactor factor, IpScore score, String located) =>
+      switch (factor) {
         ScoreFactor.vpn => tr('Flagged as a VPN'),
         ScoreFactor.proxy => tr('Flagged as a proxy'),
         ScoreFactor.fraudHigh => tr('High fraud risk'),
         ScoreFactor.fraudMedium => tr('Some fraud risk'),
         ScoreFactor.tor => tr('Tor exit'),
-        ScoreFactor.attackList => tr('On an attack and botnet blocklist (DroneBL)'),
-        ScoreFactor.emailList => tr('On an email blocklist: {0}', [score.blocklistHits.where((n) => n != 'DroneBL').join(', ')]),
-        ScoreFactor.foreignRegistration => tr('Registered in {0} but located in {1}', [score.registeredCountry, located]),
-        ScoreFactor.nativeRegistration => tr('Registered in the country it is located in'),
+        ScoreFactor.attackList =>
+          tr('On an attack and botnet blocklist (DroneBL)'),
+        ScoreFactor.emailList => tr('On an email blocklist: {0}',
+            [score.blocklistHits.where((n) => n != 'DroneBL').join(', ')]),
+        ScoreFactor.foreignRegistration => tr(
+            'Registered in {0} but located in {1}',
+            [score.registeredCountry, located]),
+        ScoreFactor.nativeRegistration =>
+          tr('Registered in the country it is located in'),
         ScoreFactor.rpkiValid => tr('Route is signed (RPKI valid)'),
         ScoreFactor.rpkiInvalid => tr('Route signature is invalid (RPKI)'),
       };
@@ -807,7 +1097,11 @@ class _LeakTestCard extends StatelessWidget {
     final state = AppScope.of(context, aspect: AppAspect.leakTest);
     final r = state.leakReport;
     final score = r?.score.score;
-    final scoreColor = score == null ? NX.secondaryText : (score >= 66 ? NX.blueText : (score >= 46 ? NX.orangeText : NX.alert));
+    final scoreColor = score == null
+        ? NX.secondaryText
+        : (score >= 66
+            ? NX.blueText
+            : (score >= 46 ? NX.orangeText : NX.alert));
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -815,34 +1109,47 @@ class _LeakTestCard extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: state.leakTesting ? null : state.runLeakTest,
             icon: state.leakTesting
-                ? const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                ? const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.travel_explore_rounded, size: 16),
             label: Text(r == null ? tr('Run test') : tr('Run again')),
           ),
         ]),
         const SizedBox(height: 8),
         if (state.leakError != null)
-          Text(state.leakError!, style: const TextStyle(fontSize: 12, height: 1.35, color: NX.alert))
+          Text(state.leakError!,
+              style:
+                  const TextStyle(fontSize: 12, height: 1.35, color: NX.alert))
         else if (r == null)
           Text(tr('Shows the IP and DNS servers websites see, and how clean that IP looks to them.'),
-              style: const TextStyle(fontSize: 12, height: 1.35, color: NX.secondaryText))
+              style: const TextStyle(
+                  fontSize: 12, height: 1.35, color: NX.secondaryText))
         else ...[
           _LeakRow(
             label: tr('IP'),
-            value: [_flag(r.countryCode), r.ip, r.country, r.provider].where((s) => s.isNotEmpty).join(' · '),
+            value: [_flag(r.countryCode), r.ip, r.country, r.provider]
+                .where((s) => s.isNotEmpty)
+                .join(' · '),
             color: r.ipInIran ? NX.alert : null,
             ltr: true,
           ),
           if (r.ipInIran)
-            _LeakRow(label: '', value: tr("This is an Iranian IP: your traffic isn't going through the proxy."), color: NX.alert),
+            _LeakRow(
+                label: '',
+                value: tr(
+                    "This is an Iranian IP: your traffic isn't going through the proxy."),
+                color: NX.alert),
           _LeakRow(
             label: tr('IP score'),
             value: score == null
                 ? tr('Not enough data to score')
                 : [
                     '\u2066$score/100 · ${r.score.grade}\u2069',
-                    if (r.ipType != null && r.ipType!.isNotEmpty) _type(r.ipType!),
-                    tr('{0} of {1} sources checked', [r.score.checked, IpScore.sourceCount]),
+                    if (r.ipType != null && r.ipType!.isNotEmpty)
+                      _type(r.ipType!),
+                    tr('{0} of {1} sources checked',
+                        [r.score.checked, IpScore.sourceCount]),
                   ].join(' · '),
             color: scoreColor,
             tabular: true,
@@ -850,7 +1157,8 @@ class _LeakTestCard extends StatelessWidget {
           for (final (factor, points) in r.score.factors)
             _LeakRow(
               label: '',
-              value: '\u2066${points > 0 ? '+' : ''}$points\u2069  ${_factor(factor, r.score, r.countryCode)}',
+              value:
+                  '\u2066${points > 0 ? '+' : ''}$points\u2069  ${_factor(factor, r.score, r.countryCode)}',
               color: points > 0 ? NX.blueText : NX.orangeText,
               small: true,
               tabular: true,
@@ -860,15 +1168,20 @@ class _LeakTestCard extends StatelessWidget {
           const SizedBox(height: 6),
           Row(children: [
             Expanded(
-              child: Text(r.viaNoXray ? tr('Tested through NoXray') : tr('Tested without NoXray: not connected'),
+              child: Text(
+                  r.viaNoXray
+                      ? tr('Tested through NoXray')
+                      : tr('Tested without NoXray: not connected'),
                   style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
             ),
             if (r.ip.isNotEmpty)
               // cleanip.io combines many reputation sources; its web report is free.
               TextButton.icon(
-                onPressed: () => launchUrl(Uri.https('cleanip.io', '/${r.ip}'), mode: LaunchMode.externalApplication),
+                onPressed: () => launchUrl(Uri.https('cleanip.io', '/${r.ip}'),
+                    mode: LaunchMode.externalApplication),
                 icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                label: Text(tr('Full report on cleanip.io'), style: const TextStyle(fontSize: 12)),
+                label: Text(tr('Full report on cleanip.io'),
+                    style: const TextStyle(fontSize: 12)),
               ),
           ]),
         ],
@@ -912,7 +1225,13 @@ class LeakCheckSectionsView extends StatelessWidget {
 }
 
 class _LeakRow extends StatelessWidget {
-  const _LeakRow({required this.label, required this.value, this.color, this.small = false, this.ltr = false, this.tabular = false});
+  const _LeakRow(
+      {required this.label,
+      required this.value,
+      this.color,
+      this.small = false,
+      this.ltr = false,
+      this.tabular = false});
   final String label;
   final String value;
   final Color? color;
@@ -924,7 +1243,11 @@ class _LeakRow extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 80, child: Text(label, style: const TextStyle(fontSize: 12, color: NX.tertiaryText))),
+          SizedBox(
+              width: 80,
+              child: Text(label,
+                  style:
+                      const TextStyle(fontSize: 12, color: NX.tertiaryText))),
           Expanded(
             child: SelectableText(value,
                 textDirection: ltr ? TextDirection.ltr : null,
@@ -947,15 +1270,19 @@ class _WarningsCard extends StatelessWidget {
     return NxCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.warning_amber_rounded, size: 18, color: NX.orangeText),
+          const Icon(Icons.warning_amber_rounded,
+              size: 18, color: NX.orangeText),
           const SizedBox(width: 8),
-          Text(tr('Notes from the last start'), style: NX.cardTitle(color: NX.orangeText)),
+          Text(tr('Notes from the last start'),
+              style: NX.cardTitle(color: NX.orangeText)),
         ]),
         const SizedBox(height: 8),
         for (final warning in state.warnings)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text('• $warning', style: const TextStyle(fontSize: 13, color: NX.secondaryText, height: 1.35)),
+            child: Text('• $warning',
+                style: const TextStyle(
+                    fontSize: 13, color: NX.secondaryText, height: 1.35)),
           ),
       ]),
     );

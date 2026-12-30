@@ -4,6 +4,14 @@ set -euo pipefail
 OPENWRT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$OPENWRT_DIR/.." && pwd)"
 APP_DIR="$REPO_DIR/app"
+APP_VERSION="${NOXRAY_VERSION:-}"
+if [[ -z "$APP_VERSION" && -r "$REPO_DIR/app/pubspec.yaml" ]]; then
+  APP_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+#[:space:]]*\).*/\1/p' "$REPO_DIR/app/pubspec.yaml" | head -n 1)"
+fi
+if [[ -z "$APP_VERSION" && -r "$REPO_DIR/VERSION" ]]; then
+  APP_VERSION="$(tr -d '[:space:]' < "$REPO_DIR/VERSION")"
+fi
+APP_VERSION="${APP_VERSION:-1.1.3}"
 OUT_ROOT="$OPENWRT_DIR/build"
 RUN_TESTS=0
 BUILD_PKG=1
@@ -115,7 +123,7 @@ build_one() {
     cd "$SRC"
     GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" \
       go build -trimpath -buildvcs=false \
-      -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" \
+      -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD -X main.AppVersion=$APP_VERSION" \
       -o "$dir/noxray-openwrt" ./noxray_openwrt
   )
   chmod 0755 "$dir/noxray-openwrt"
@@ -129,6 +137,7 @@ build_one() {
   cp "$SRC/LICENSE" "$dir/LICENSE"
   cat > "$dir/SOURCE.txt" <<EOF
 NoXray OpenWrt client (embedded NoDelay Xray core)
+NoXray version: $APP_VERSION
 Core repo: ${REPO%.git} @ $COMMIT
 Built with $GO_VERSION (CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch${goarm:+ GOARM=$goarm})
 It also contains NoXray's Tailscale outbound (app/core) and $TAILSCALE, under this license:
@@ -147,7 +156,7 @@ EOF
     tar -C "$OUT_ROOT" -czf "$archive" "$target"
     echo "  Archive: ${archive#"$REPO_DIR"/} ($(du -h "$archive" | cut -f1))"
     if [[ $BUILD_PKG == 1 && -x "$OPENWRT_DIR/package.sh" ]]; then
-      OUT_DIR="$OUT_ROOT" bash "$OPENWRT_DIR/package.sh" "$target" "$dir"
+      NOXRAY_VERSION="$APP_VERSION" OUT_DIR="$OUT_ROOT" bash "$OPENWRT_DIR/package.sh" "$target" "$dir"
     fi
   fi
 }

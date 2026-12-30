@@ -5,6 +5,7 @@ All notable changes to NoXray are listed here, organized by release tag and vers
 ## Unreleased
 
 ### Added
+- OpenWrt users can check for updates in Settings and install a SHA-256 verified release from GitHub.
 - Built-in Tailscale outbound in NoDelay's Xray core (`app/core/proxy/tailscale`), including chaining Tailscale as the final hop and OpenWrt router Tailscale support.
 - OpenWrt router client (`openwrt/`) with embedded Xray core, `fw4`/`nftables` TPROXY, web UI on `:9090`, LuCI entry, and CI builds.
 - Routing presets for common services (AI, gaming, streaming, work tools, and Meta AI / Muse).
@@ -16,6 +17,8 @@ All notable changes to NoXray are listed here, organized by release tag and vers
 - Pull request CI workflow covering Flutter, Swift, OpenWrt Go, and Tailscale Go suites, plus OpenWrt artifacts in the official release workflow.
 
 ### Changed
+- The dashboard now has a collapsible toolbar for Import, Test all, and Servers. On OpenWrt, cards and navigation keep a fixed finish so buttons no longer appear as blurred reflections while you scroll.
+- OpenWrt binaries and packages now use the version in `app/pubspec.yaml`. The app and router client both report `1.1.3`.
 - Subscription refreshes preserve existing servers when a refresh fails or returns changes.
 - Rules mode checks IP rules before falling back to the proxy.
 - TUN mode prevents DNS loops and restores system resolvers reliably.

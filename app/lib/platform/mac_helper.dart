@@ -31,7 +31,7 @@ class HelperState {
 
 class MacHelper {
   /// Must match `helperVersion` in the helper.
-  static const bundledVersion = '1.5';
+  static const bundledVersion = '1.6';
   static String get path => Paths.helperInstallPath;
 
   static Future<HelperState> status() async {
@@ -176,11 +176,18 @@ class TunFrontend {
 
   /// Starts the frontend and points the system DNS at it. With [apps], only those apps go to NoXray.
   static Future<void> start(
-      {required int socksPort, required String interface, required int mtu, required String logLevel, List<String> apps = const []}) {
+      {required int socksPort,
+      required String interface,
+      required int mtu,
+      required String logLevel,
+      required String interfaceAddress,
+      required String dnsAddress,
+      List<String> apps = const []}) {
     final level = const ['debug', 'info', 'warning', 'error', 'none'].contains(logLevel) ? logLevel : 'warning';
     return MacHelper.run([
       'tun-start', '--socks-port', '$socksPort', '--name', interface, //
-      '--mtu', '${mtu.clamp(1280, 9000)}', '--log-level', level, '--set-dns',
+      '--mtu', '${mtu.clamp(1280, 9000)}', '--log-level', level, '--gateway', interfaceAddress,
+      '--dns-address', dnsAddress, '--set-dns',
       for (final app in apps) ...['--app', app],
     ], timeout: const Duration(seconds: 60));
   }

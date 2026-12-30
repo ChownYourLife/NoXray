@@ -71,11 +71,105 @@ function setErr(msg) {
 
 const MORE_SECTIONS = ["subscriptions", "logs", "settings"];
 
+function navButtons(nav) {
+  return [...nav.querySelectorAll("button[data-sec]")];
+}
+
+function navTarget(nav, override) {
+  if (override) return override;
+  const buttons = navButtons(nav);
+  return buttons.find(button => button.dataset.sec === activeSec) ||
+    (nav.id === "bottomNav" && MORE_SECTIONS.includes(activeSec)
+      ? document.getElementById("mobileMoreBtn")
+      : null);
+}
+
+function syncNavLens(nav, override) {
+  const lens = nav?.querySelector(":scope > .nav-lens");
+  const target = navTarget(nav, override);
+  if (!lens || !target) return;
+  const navRect = nav.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (nav.id === "bottomNav") {
+    nav.style.setProperty("--nav-lens-x", `${targetRect.left - navRect.left}px`);
+    nav.style.setProperty("--nav-lens-width", `${targetRect.width}px`);
+  } else {
+    nav.style.setProperty("--nav-lens-y", `${target.offsetTop}px`);
+    lens.style.height = `${target.offsetHeight}px`;
+  }
+}
+
+function syncNavLenses() {
+  syncNavLens(document.getElementById("sideNav"));
+  syncNavLens(document.getElementById("bottomNav"));
+}
+
+function setupNavTabs() {
+  const navs = [document.getElementById("sideNav"), document.getElementById("bottomNav")].filter(Boolean);
+  for (const nav of navs) {
+    for (const button of navButtons(nav)) {
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-controls", "page-" + button.dataset.sec);
+      const active = button.dataset.sec === activeSec ||
+        (nav.id === "bottomNav" && button.id === "mobileMoreBtn" && MORE_SECTIONS.includes(activeSec));
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    let pointer = null;
+    let suppressClick = false;
+    nav.addEventListener("click", e => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    nav.addEventListener("pointerdown", e => {
+      const button = e.target.closest("button[data-sec], #mobileMoreBtn");
+      if (!button || !nav.contains(button)) return;
+      pointer = { id: e.pointerId, button, moved: false, target: button };
+      nav.classList.add("is-pressed");
+      syncNavLens(nav, button);
+    });
+    nav.addEventListener("pointermove", e => {
+      if (!pointer || pointer.id !== e.pointerId) return;
+      const button = document.elementFromPoint(e.clientX, e.clientY)?.closest("button[data-sec], #mobileMoreBtn");
+      if (!button || !nav.contains(button)) return;
+      if (button !== pointer.button) pointer.moved = true;
+      pointer.target = button;
+      syncNavLens(nav, button);
+    });
+    const release = e => {
+      if (!pointer || pointer.id !== e.pointerId) return;
+      const moved = pointer.moved;
+      const target = pointer.target;
+      pointer = null;
+      nav.classList.remove("is-pressed");
+      syncNavLens(nav);
+      if (moved) {
+        suppressClick = true;
+        e.preventDefault();
+        e.stopPropagation();
+        if (target.dataset.sec) go(target.dataset.sec);
+      }
+    };
+    nav.addEventListener("pointerup", release);
+    nav.addEventListener("pointercancel", release);
+    nav.addEventListener("lostpointercapture", () => {
+      nav.classList.remove("is-pressed");
+      syncNavLenses();
+    });
+  }
+  window.addEventListener("resize", syncNavLenses, { passive: true });
+  syncNavLenses();
+}
+
 function openMoreSheet() {
   const bg = document.getElementById("moreSheetBg");
   const btn = document.getElementById("mobileMoreBtn");
   if (!bg) return;
   bg.classList.add("open");
+  document.querySelector(".shell").inert = true;
+  bg.querySelector("button").focus({preventScroll: true});
   if (btn) btn.setAttribute("aria-expanded", "true");
 }
 
@@ -83,18 +177,31 @@ function closeMoreSheet() {
   const bg = document.getElementById("moreSheetBg");
   const btn = document.getElementById("mobileMoreBtn");
   if (!bg) return;
+  if (!bg.classList.contains("open")) return;
   bg.classList.remove("open");
+  document.querySelector(".shell").inert = false;
+  btn?.focus({preventScroll: true});
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
 
 function go(sec) {
   if (!SECTIONS.includes(sec)) return;
   closeMoreSheet();
+  if (sec !== activeSec) window.scrollTo(0, 0);
   activeSec = sec;
+  renderAlerts();
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + sec));
-  document.querySelectorAll("#sideNav .nav-item, #bottomNav button[data-sec], #moreSheetNav .more-sheet-item").forEach(b => b.classList.toggle("active", b.dataset.sec === sec));
+  document.querySelectorAll("#sideNav .nav-item, #bottomNav button[data-sec], #moreSheetNav .more-sheet-item").forEach(b => {
+    const active = b.dataset.sec === sec;
+    b.classList.toggle("active", active);
+    if (b.getAttribute("role") === "tab") {
+      b.setAttribute("aria-selected", String(active));
+      b.tabIndex = active ? 0 : -1;
+    }
+  });
   const moreBtn = document.getElementById("mobileMoreBtn");
   if (moreBtn) moreBtn.classList.toggle("active", MORE_SECTIONS.includes(sec));
+  syncNavLenses();
   if (sec === "routing") loadDevices();
   if (sec === "connections") loadConnections();
   if (sec === "logs") loadLogs();
@@ -104,6 +211,7 @@ function go(sec) {
 document.querySelectorAll("#sideNav .nav-item, #bottomNav button[data-sec], #moreSheetNav .more-sheet-item").forEach(btn => {
   btn.addEventListener("click", () => go(btn.dataset.sec));
 });
+setupNavTabs();
 const mobileMoreBtn = document.getElementById("mobileMoreBtn");
 if (mobileMoreBtn) {
   mobileMoreBtn.addEventListener("click", () => {
@@ -123,6 +231,21 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+  const tab = e.target.closest?.("[role=tab][data-sec]");
+  if (tab) {
+    const nav = tab.closest("#sideNav, #bottomNav");
+    const buttons = navButtons(nav);
+    const current = buttons.indexOf(tab);
+    const delta = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+    const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : current + delta;
+    if (delta || e.key === "Home" || e.key === "End") {
+      const target = buttons[Math.max(0, Math.min(buttons.length - 1, next))];
+      e.preventDefault();
+      go(target.dataset.sec);
+      target.focus({ preventScroll: true });
+      return;
+    }
+  }
   const idx = Number(e.key) - 1;
   if (idx >= 0 && idx < SECTIONS.length) go(SECTIONS[idx]);
 });
@@ -130,6 +253,7 @@ document.addEventListener("keydown", e => {
 async function toggleLang() {
   const next = currentLang === "fa" ? "en" : "fa";
   applyLang(next);
+  renderAll();
   state.settings.language = next;
   try {
     const res = await api("POST", "/api/settings", { settings: state.settings });
@@ -157,6 +281,23 @@ function selectedTargetInfo() {
   return { name: t("noServerSelected"), proto: "", latencyMs: 0, nodeId: "" };
 }
 
+// Status polling should leave unchanged nodes, focus and selections alone.
+function setText(el, value) {
+  const text = String(value ?? "");
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function setClass(el, value) {
+  if (el.className !== value) el.className = value;
+}
+
+const lastHTML = new WeakMap();
+function updateHTML(el, html) {
+  if (lastHTML.get(el) === html) return;
+  el.innerHTML = html;
+  lastHTML.set(el, html);
+}
+
 function renderAlerts() {
   let html = "";
   if (globalError) {
@@ -172,13 +313,17 @@ function renderAlerts() {
   for (const w of (status.warnings || [])) {
     html += `<div class="notice warn"><span>${esc(w)}</span></div>`;
   }
-  document.getElementById("globalAlerts").innerHTML = html;
+  const update = status.update;
+  if (activeSec === "dashboard" && update?.available && update.latest?.version && !update.installing && !updateRestartTarget) {
+    html += `<div class="notice info"><span>${esc(updateVersionText("updateAvailable", update.latest.version))}</span><button class="btn sm" type="button" onclick="openUpdateSettings()">${esc(t("viewUpdate"))}</button></div>`;
+  }
+  updateHTML(document.getElementById("globalAlerts"), html);
 
   let acc = "";
   for (const a of (status.alerts || [])) {
     acc += `<div class="notice ${a.urgent ? "err" : "warn"}"><span>${esc(a.message)}</span></div>`;
   }
-  document.getElementById("accountAlerts").innerHTML = acc;
+  updateHTML(document.getElementById("accountAlerts"), acc);
 }
 
 function renderFoxRing(mode) {
@@ -251,7 +396,7 @@ function showSample() {
   graph.style.setProperty("--sample", (index / 59 * 100) + "%");
   const text = fmtTime(point.time) + " · " + t("throughProxy") + " " + fmtBytes(point.proxy) + "/s · " +
     t("directTraffic") + " " + fmtBytes(point.direct) + "/s";
-  readout.textContent = text;
+  setText(readout, text);
   cursor.setAttribute("aria-valuetext", text);
 }
 
@@ -260,7 +405,7 @@ function renderTraffic() {
   samples = status.connected ? (status.history || []).slice(-60).map(p => ({
     time:p.time, proxy:p.proxyUp + p.proxyDown, direct:p.directUp + p.directDown
   })) : [];
-  graph.hidden = !samples.length;
+  graph.toggleAttribute("hidden", !samples.length);
   if (!samples.length) return;
   const max = Math.max(1, ...samples.flatMap(p => [p.proxy,p.direct]));
   const offset = 60 - samples.length;
@@ -286,15 +431,15 @@ function renderStatus() {
   updateFavicon(isBusy ? "connecting" : (isConn ? "connected" : (isKS ? "killswitch" : "idle")));
 
   // Sidebar footer status card + counts
-  document.getElementById("navNodeCount").textContent = (state.nodes || []).length;
-  document.getElementById("navSubCount").textContent = (state.subscriptions || []).length;
-  document.getElementById("navChainCount").textContent = (state.chains || []).length;
+  setText(document.getElementById("navNodeCount"), (state.nodes || []).length);
+  setText(document.getElementById("navSubCount"), (state.subscriptions || []).length);
+  setText(document.getElementById("navChainCount"), (state.chains || []).length);
   const moreSubCount = document.getElementById("moreSubCount");
-  if (moreSubCount) moreSubCount.textContent = (state.subscriptions || []).length;
+  if (moreSubCount) setText(moreSubCount, (state.subscriptions || []).length);
 
-  document.getElementById("sideDot").className = "dot" + (isConn ? " on" : (isKS ? " ks" : ""));
-  document.getElementById("sideStateText").textContent = isBusy ? t("connecting") : (isConn ? t("connected") : idleLabel);
-  document.getElementById("sideTargetText").textContent = info.name;
+  setClass(document.getElementById("sideDot"), "dot" + (isConn ? " on" : (isKS ? " ks" : "")));
+  setText(document.getElementById("sideStateText"), isBusy ? t("connecting") : (isConn ? t("connected") : idleLabel));
+  setText(document.getElementById("sideTargetText"), info.name);
   const sideSw = document.getElementById("sideConnSwitch");
   sideSw.checked = isConn || isBusy;
   sideSw.disabled = isBusy;
@@ -302,39 +447,39 @@ function renderStatus() {
   if (dashSw) {
     dashSw.checked = isConn || isBusy;
     dashSw.disabled = isBusy;
-    document.getElementById("dashSvcDot").className = "dot" + (isConn ? " on" : (isBusy ? " mid" : (isKS ? " ks" : "")));
-    document.getElementById("dashSvcLabel").textContent = isBusy ? t("connecting") : (isConn ? t("serviceOn") : (isKS ? idleLabel : t("serviceOff")));
+    setClass(document.getElementById("dashSvcDot"), "dot" + (isConn ? " on" : (isBusy ? " mid" : (isKS ? " ks" : ""))));
+    setText(document.getElementById("dashSvcLabel"), isBusy ? t("connecting") : (isConn ? t("serviceOn") : (isKS ? idleLabel : t("serviceOff"))));
   }
 
   // Hero FoxConnectButton
   const foxBtn = document.getElementById("foxConnBtn");
   foxBtn.disabled = isBusy;
-  foxBtn.className = "fox-connect-btn " + (isBusy ? "connecting" : (isConn ? "connected" : "idle"));
+  setClass(foxBtn, "fox-connect-btn " + (isBusy ? "connecting" : (isConn ? "connected" : "idle")));
   renderFoxRing(isBusy ? "connecting" : (isConn ? "connected" : "idle"));
-  document.getElementById("foxBtnLabel").textContent = isBusy ? t("connecting") : (isConn ? t("disconnect") : t("connect"));
+  setText(document.getElementById("foxBtnLabel"), isBusy ? t("connecting") : (isConn ? t("disconnect") : t("connect")));
 
   // Hero text
-  document.getElementById("heroName").textContent = info.name;
-  document.getElementById("heroDot").className = "dot" + (isConn ? " on" : (isKS ? " ks" : ""));
-  document.getElementById("heroStateLabel").textContent = isBusy ? t("connecting") : (isConn ? t("connected") : idleLabel);
-  document.getElementById("heroProtoLabel").textContent = info.proto ? "·  " + info.proto : "";
+  setText(document.getElementById("heroName"), info.name);
+  setClass(document.getElementById("heroDot"), "dot" + (isConn ? " on" : (isKS ? " ks" : "")));
+  setText(document.getElementById("heroStateLabel"), isBusy ? t("connecting") : (isConn ? t("connected") : idleLabel));
+  setText(document.getElementById("heroProtoLabel"), info.proto ? "·  " + info.proto : "");
 
   const elapsed = document.getElementById("heroElapsed");
   if (isConn) {
-    elapsed.textContent = (currentLang === "fa" ? "مدت اتصال: " : "Connected for ") + fmtElapsed(status.uptimeSec);
+    setText(elapsed, (currentLang === "fa" ? "مدت اتصال: " : "Connected for ") + fmtElapsed(status.uptimeSec));
   } else {
-    elapsed.textContent = "";
+    setText(elapsed, "");
   }
 
   const latPill = document.getElementById("heroLatPill");
   if (info.latencyMs > 0) {
     latPill.style.display = "inline-flex";
-    latPill.textContent = info.latencyMs + " ms";
-    latPill.className = "lat-pill " + (info.latencyMs < 350 ? "ok" : (info.latencyMs < 800 ? "mid" : "bad"));
+    setText(latPill, info.latencyMs + " ms");
+    setClass(latPill, "lat-pill " + latencyClass(info.latencyMs));
   } else if (info.latencyMs < 0) {
     latPill.style.display = "inline-flex";
-    latPill.textContent = t("failedProbe");
-    latPill.className = "lat-pill bad";
+    setText(latPill, t("failedProbe"));
+    setClass(latPill, "lat-pill bad");
   } else {
     latPill.style.display = "none";
   }
@@ -344,16 +489,16 @@ function renderStatus() {
   if (info.chainId) {
     if (testBtn.disabled) {
       latPill.style.display = "inline-flex";
-      latPill.className = "lat-pill";
-      latPill.textContent = t("testing");
+      setClass(latPill, "lat-pill");
+      setText(latPill, t("testing"));
     }
   }
 
   // Dashboard Routing card
   const mode = state.routing?.mode || "rule";
   document.querySelectorAll("#dashModeSeg button").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
-  document.getElementById("dashModeDesc").textContent =
-    mode === "global" ? t("modeGlobalDesc") : (mode === "direct" ? t("modeDirectDesc") : t("modeRuleDesc"));
+  setText(document.getElementById("dashModeDesc"),
+    mode === "global" ? t("modeGlobalDesc") : (mode === "direct" ? t("modeDirectDesc") : t("modeRuleDesc")));
   document.getElementById("pillBypassIran").classList.toggle("on", !!state.routing?.bypassIran);
   document.getElementById("pillBypassLAN").classList.toggle("on", !!state.routing?.bypassLAN);
   document.getElementById("pillBlockAds").classList.toggle("on", !!state.routing?.blockAds);
@@ -361,8 +506,8 @@ function renderStatus() {
   // Dashboard Kill Switch card
   document.getElementById("dashKsSwitch").checked = !!state.settings?.killSwitch?.enabled;
   const g = status.geo || {};
-  document.getElementById("ksMetaText").textContent =
-    `OpenWrt nftables · Xray ${status.coreVersion || "—"} · Geo ${g.geoipOk && g.geositeOk ? "OK" : "missing"}`;
+  setText(document.getElementById("ksMetaText"),
+    `OpenWrt nftables · Xray ${status.coreVersion || "—"} · Geo ${g.geoipOk && g.geositeOk ? "OK" : "missing"}`);
 
   renderTraffic();
   // Traffic stats & ShareBar
@@ -373,19 +518,19 @@ function renderStatus() {
   const dTot = (status.directUp || 0) + (status.directDown || 0);
   const total = pTot + dTot;
 
-  document.getElementById("statUpload").textContent = fmtBytes(pUpRate) + "/s";
-  document.getElementById("statDownload").textContent = fmtBytes(pDownRate) + "/s";
-  document.getElementById("statDirect").textContent = fmtBytes(dRate) + "/s";
-  document.getElementById("statSession").textContent = fmtBytes(total);
+  setText(document.getElementById("statUpload"), fmtBytes(pUpRate) + "/s");
+  setText(document.getElementById("statDownload"), fmtBytes(pDownRate) + "/s");
+  setText(document.getElementById("statDirect"), fmtBytes(dRate) + "/s");
+  setText(document.getElementById("statSession"), fmtBytes(total));
 
   const pPct = total > 0 ? Math.round((pTot * 100) / total) : 0;
   const dPct = total > 0 ? 100 - pPct : 0;
   document.getElementById("shareProxyBar").style.width = pPct + "%";
   document.getElementById("shareDirectBar").style.width = dPct + "%";
-  document.getElementById("shareProxyText").textContent =
-    currentLang === "fa" ? `${pPct}% از طریق پروکسی` : `${pPct}% through the proxy`;
-  document.getElementById("shareDirectText").textContent =
-    currentLang === "fa" ? `${dPct}% مستقیم` : `${dPct}% direct`;
+  setText(document.getElementById("shareProxyText"),
+    currentLang === "fa" ? `${pPct}% از طریق پروکسی` : `${pPct}% through the proxy`);
+  setText(document.getElementById("shareDirectText"),
+    currentLang === "fa" ? `${dPct}% مستقیم` : `${dPct}% direct`);
 
   // Local proxy summary
   const ports = [];
@@ -393,10 +538,11 @@ function renderStatus() {
   for (const mp of (state.settings?.inbound?.extraMixedPorts || [])) {
     if (mp.enabled) ports.push(":" + mp.port);
   }
-  document.getElementById("localProxySummary").textContent =
-    "TPROXY :12345" + (ports.length ? "  ·  " + ports.join("  ·  ") : "");
+  setText(document.getElementById("localProxySummary"),
+    "TPROXY :12345" + (ports.length ? "  ·  " + ports.join("  ·  ") : ""));
 
   renderRouterHealth();
+  renderUpdateCard();
   renderAlerts();
 }
 
@@ -430,20 +576,20 @@ function renderRouterHealth() {
   if (degradedBadge) {
     if (status.degraded) {
       degradedBadge.style.display = "inline-flex";
-      degradedBadge.className = "badge orange";
-      degradedBadge.textContent = t("healthDegraded");
+      setClass(degradedBadge, "badge orange");
+      setText(degradedBadge, t("healthDegraded"));
     } else {
       degradedBadge.style.display = "inline-flex";
-      degradedBadge.className = "badge blue";
-      degradedBadge.textContent = t("healthHealthy");
+      setClass(degradedBadge, "badge blue");
+      setText(degradedBadge, t("healthHealthy"));
     }
   }
   const summarySub = document.getElementById("healthSummarySub");
   if (summarySub) {
     if (status.degraded && status.degradedReason) {
-      summarySub.textContent = status.degradedReason;
+      setText(summarySub, status.degradedReason);
     } else {
-      summarySub.textContent = `Xray ${status.coreVersion || "—"}`;
+      setText(summarySub, `NoXray v${status.appVersion || "—"} · Xray ${status.coreVersion || "—"}`);
     }
   }
   const reapplyBtn = document.getElementById("reapplyFwBtn");
@@ -458,13 +604,13 @@ function renderRouterHealth() {
     { label: t("healthRebind"), val: rebindLabel, detail: h.dnsRebindNote || "", tone: rebindTone },
     { label: t("healthTsKey"), val: tsLabel, detail: h.tailscaleNote || "", tone: tsTone },
   ];
-  grid.innerHTML = items.map(it => `
+  updateHTML(grid, items.map(it => `
     <div class="health-tile ${it.tone}">
       <div class="health-label"><span class="health-dot"></span><span>${esc(it.label)}</span></div>
       <div class="health-val">${esc(it.val)}</div>
       ${it.detail ? `<div class="health-detail">${esc(it.detail)}</div>` : ""}
     </div>
-  `).join("");
+  `).join(""));
 }
 
 async function reapplyFirewall() {
@@ -561,7 +707,7 @@ async function pingNode(n, signal) {
 function updatePingBar() {
   const btn = document.getElementById("pingAll");
   btn.disabled = !pingBatch && (!pingNodes.length || pingPending.size > 0);
-  btn.textContent = t(pingBatch ? "cancel" : (pingNodes.length === state.nodes?.length ? "pingAll" : "pingFiltered"));
+  btn.textContent = t(pingBatch ? "cancel" : (pingNodes.length === (state.nodes?.length || 0) ? "pingAll" : "pingFiltered"));
   const summary = document.getElementById("pingSummary");
   const meter = document.getElementById("pingProgress");
   meter.hidden = !pingBatch;
@@ -647,7 +793,7 @@ function renderNodeRow(n, subName) {
       <div class="row-actions node-tools" onclick="event.stopPropagation()">
         ${n.proto === "tailscale" ? signInButton(n) + `<button class="btn sm" onclick="openTailscaleModal('${esc(n.id)}')">${esc(t("tsDetails"))}</button>` : `
         <button class="btn sm ping-btn" data-ping="${esc(n.id)}" title="${esc(t('pingHint'))}" aria-live="polite" aria-busy="${busy}" ${busy || pingBatch ? "disabled" : ""} onclick="pingNode(state.nodes.find(n => n.id === this.dataset.ping))">${pingLabel(n)}</button>
-        <button class="btn sm delay-btn" data-delay="${esc(n.id)}" title="${esc(t('testDelay'))}" ${delayPending.has(n.id) ? "disabled" : ""} onclick="testSingle(this.dataset.delay)">${routeIcon("arrow")}<bdi>${esc(delay)}</bdi></button>`}
+        <button class="btn sm delay-btn ${latencyClass(n.latencyMs)}" data-delay="${esc(n.id)}" title="${esc(t('testDelay'))}" ${delayPending.has(n.id) ? "disabled" : ""} onclick="testSingle(this.dataset.delay)">${routeIcon("arrow")}<bdi>${esc(delay)}</bdi></button>`}
         <button class="btn sm" onclick="openNodeModal('${esc(n.id)}')">${esc(t("edit"))}</button>
         ${n.proto === "tailscale" ? "" : `<button class="btn sm" onclick="copyNodeLink('${esc(n.id)}')">${esc(t("copyLink"))}</button>`}
         <button class="btn sm" onclick="duplicateNode('${esc(n.id)}')">${esc(t("duplicate"))}</button>
@@ -1038,7 +1184,7 @@ function renderChains() {
 }
 
 function latencyClass(ms) {
-  return !ms ? "untested" : ms < 0 || ms >= 800 ? "bad" : ms >= 350 ? "mid" : "ok";
+  return !ms ? "untested" : ms < 0 ? "bad" : ms < 500 ? "ok" : ms < 1000 ? "good" : "mid";
 }
 
 function latencyText(ms) {
@@ -1077,10 +1223,10 @@ function renderConnections() {
     return (c.host || "").toLowerCase().includes(q) || (c.sourceIp || "").includes(q) || (c.sourceHost || "").toLowerCase().includes(q) || out.includes(q);
   });
   if (rows.length === 0) {
-    document.getElementById("connsBody").innerHTML = `<tr><td colspan="5" class="muted">${esc(t("noConns"))}</td></tr>`;
+    updateHTML(document.getElementById("connsBody"), `<tr><td colspan="5" class="muted">${esc(t("noConns"))}</td></tr>`);
     return;
   }
-  document.getElementById("connsBody").innerHTML = rows.slice(0, 200).map(c => {
+  updateHTML(document.getElementById("connsBody"), rows.slice(0, 200).map(c => {
     const out = c.outbound || "";
     const cls = out.includes("block") || out === "rejected" ? "red" : (out === "direct" ? "orange" : "blue");
     const dev = c.sourceHost ? `${c.sourceHost} (${c.sourceIp})` : (c.sourceIp || "router");
@@ -1100,7 +1246,7 @@ function renderConnections() {
         </td>
       </tr>
     `;
-  }).join("");
+  }).join(""));
 }
 
 function renderLogs() {
@@ -1113,12 +1259,12 @@ function renderLogs() {
   });
   const box = document.getElementById("logsBox");
   if (filtered.length === 0) {
-    box.innerHTML = `<div class="muted">${esc(t("noLogs"))}</div>`;
+    updateHTML(box, `<div class="muted">${esc(t("noLogs"))}</div>`);
     return;
   }
-  box.innerHTML = filtered.slice(-400).map(l =>
+  updateHTML(box, filtered.slice(-400).map(l =>
     `<div class="log-line ${esc(l.level)}">[${esc(fmtTime(l.time))}] [${esc(l.source)}/${esc(l.level)}] ${esc(l.message)}</div>`
-  ).join("");
+  ).join(""));
 }
 
 function fillSettingsForm() {
@@ -1158,8 +1304,8 @@ function fillSettingsForm() {
   document.getElementById("sGeoDays").value = s.geoUpdateDays ?? 7;
   toggleCustomGeoFields();
   const g = status.geo || {};
-  document.getElementById("geoStatusText").textContent =
-    `GeoIP: ${g.geoipOk ? fmtBytes(g.geoipBytes) : "missing"} · GeoSite: ${g.geositeOk ? fmtBytes(g.geositeBytes) : "missing"}${g.ageDays >= 0 ? " · Age: " + g.ageDays + "d" : ""}`;
+  setText(document.getElementById("geoStatusText"),
+    `GeoIP: ${g.geoipOk ? fmtBytes(g.geoipBytes) : "missing"} · GeoSite: ${g.geositeOk ? fmtBytes(g.geositeBytes) : "missing"}${g.ageDays >= 0 ? " · Age: " + g.ageDays + "d" : ""}`);
 
   document.getElementById("sLatURL").value = s.latencyTestURL || "";
   document.getElementById("sLatTimeout").value = s.latencyTimeout || 6;
@@ -1207,7 +1353,9 @@ function renderExtraPorts(list) {
 }
 
 function addExtraPortRow() {
-  tempExtraPorts.push({ id: "", port: 10810 + tempExtraPorts.length, target: { kind: "node", id: state.nodes[0]?.id || "" }, enabled: true });
+  const id = state.nodes?.[0]?.id;
+  const target = id ? { kind: "node", id } : { kind: "auto", id: "" };
+  tempExtraPorts.push({ id: "", port: 10810 + tempExtraPorts.length, target, enabled: true });
   renderExtraPorts(tempExtraPorts);
 }
 
@@ -1306,16 +1454,19 @@ async function testActive() {
 
 async function useFastest() {
   const btn = document.getElementById("fastestBtn");
-  btn.disabled = true; btn.textContent = t("testing");
+  btn.disabled = true; setText(btn.querySelector("span"), t("testing"));
   try {
     const res = await api("POST", "/api/fastest", {});
     status = res.status; state = res.state;
     renderAll();
   } catch (e) { setErr(e.message); }
-  finally { btn.disabled = false; btn.textContent = t("useFastest"); }
+  finally { btn.disabled = false; setText(btn.querySelector("span"), t("useFastest")); }
 }
 
+let testingAll = false;
 async function testAll() {
+  if (testingAll || !state.nodes?.length) return;
+  testingAll = true;
   const b1 = document.getElementById("testAllBtn");
   const b2 = document.getElementById("dashTestAllBtn");
   if (b1) b1.disabled = true;
@@ -1326,8 +1477,9 @@ async function testAll() {
     renderAll();
   } catch (e) { setErr(e.message); }
   finally {
-    if (b1) b1.disabled = false;
-    if (b2) b2.disabled = false;
+    testingAll = false;
+    if (b1) b1.disabled = !state.nodes?.length;
+    if (b2) b2.disabled = !state.nodes?.length;
   }
 }
 
@@ -1446,6 +1598,126 @@ async function quickRule(payload) {
   } catch (e) { setErr(e.message); }
 }
 
+let updatePending = "";
+let updateConfirmation = "";
+let updateError = "";
+let updateRestartTarget = "";
+let updateRestartDeadline = 0;
+
+const updateErrors = {
+  "connect to a proxy first": "updateProxy",
+  "automatic installation unavailable": "updateManual",
+  "downloaded archive checksum mismatch": "updateChecksum",
+  "invalid update archive": "updateInvalid",
+  "incompatible update binary": "updateInvalid",
+  "restart NoXray manually": "updateRestartFailed",
+  "could not write update files": "updateStorage",
+  "update already in progress": "updateBusy",
+};
+
+function updateVersionText(key, version) {
+  return t(key).replace("{version}", `\u2066v${version}\u2069`);
+}
+
+function openUpdateSettings() {
+  if (activeSec !== "settings") go("settings");
+  document.getElementById("aboutUpdateCard").scrollIntoView({ block: "center" });
+  const apply = document.getElementById("applyUpdateBtn");
+  (apply.hidden ? document.getElementById("checkUpdateBtn") : apply).focus();
+}
+
+function renderUpdateCard() {
+  const u = status.update || {};
+  const latest = u.latest;
+  const version = latest?.version;
+  const timedOut = updateError === "updateTimeout";
+  const stage = updateRestartTarget ? "restarting" : u.stage || updatePending;
+  const busy = !!stage && !timedOut;
+  const available = u.available && !!version;
+  const installable = available && u.canInstall && latest.canInstall;
+  if (busy || !installable || updateConfirmation !== version) updateConfirmation = "";
+  const el = id => document.getElementById(id);
+  setText(el("aboutAppVersion"), `NoXray v${status.appVersion || "—"}`);
+  setText(el("aboutArchBadge"), status.arch || "—");
+  setText(el("aboutCoreVersion"), `Xray ${status.coreVersion || "—"}`);
+  el("checkUpdateBtn").disabled = busy || !!updateConfirmation;
+  el("applyUpdateBtn").toggleAttribute("hidden", !installable || timedOut);
+  el("applyUpdateBtn").disabled = busy || !!updateConfirmation;
+  const expanded = String(!!updateConfirmation);
+  if (el("applyUpdateBtn").getAttribute("aria-expanded") !== expanded) {
+    el("applyUpdateBtn").setAttribute("aria-expanded", expanded);
+  }
+  el("updateConfirmBox").toggleAttribute("hidden", !updateConfirmation);
+  if (updateConfirmation) setText(el("updateWarning"), updateVersionText("updateWarning", version));
+  const link = el("releaseNotesLink");
+  link.toggleAttribute("hidden", !latest?.url?.startsWith("https://github.com/ChownYourLife/NoXray/releases/tag/"));
+  if (!link.hidden) {
+    if (link.href !== latest.url) link.href = latest.url;
+    setText(link, t(available && !installable ? "updateDownload" : "releaseNotes"));
+  }
+  el("updateProgress").toggleAttribute("hidden", !busy);
+  const error = updateError || (u.lastError && (updateErrors[u.lastError] || "updateRequestFailed"));
+  let message = "";
+  if (busy) message = t(`update_${stage}`);
+  else if (error) message = t(error);
+  else if (available) {
+    message = updateVersionText("updateAvailable", version);
+    if (!installable) message += " " + t("updateManual");
+  } else if (latest) message = t("updateCurrent");
+  const region = el("updateStatusText");
+  region.classList.toggle("error", !busy && !!error);
+  setText(region, message);
+  setText(el("updateMetaText"), u.lastCheckedUnix
+    ? `${t("updateChecked")} ${new Date(u.lastCheckedUnix * 1000).toLocaleString(currentLang)}` : "");
+}
+
+async function checkUpdates() {
+  updatePending = "checking";
+  updateError = "";
+  renderUpdateCard();
+  try {
+    status.update = await api("POST", "/api/update/check");
+  } catch (err) {
+    updateError = updateErrors[err.message] || "updateRequestFailed";
+  } finally {
+    updatePending = "";
+    renderUpdateCard();
+    renderAlerts();
+  }
+}
+
+function promptApplyUpdate() {
+  updateConfirmation = status.update.latest.version;
+  renderUpdateCard();
+  document.getElementById("cancelUpdateBtn").focus();
+}
+
+function cancelApplyUpdate() {
+  updateConfirmation = "";
+  renderUpdateCard();
+  document.getElementById("applyUpdateBtn").focus();
+}
+
+async function confirmApplyUpdate() {
+  if (!updateConfirmation || updateConfirmation !== status.update?.latest?.version) return;
+  const version = updateConfirmation;
+  updatePending = "downloading";
+  updateError = "";
+  renderUpdateCard();
+  try {
+    const result = await api("POST", "/api/update/apply");
+    status.update = result.update;
+    updateRestartTarget = result.update.latest?.version || version;
+    updateRestartDeadline = Date.now() + 90000;
+  } catch (err) {
+    updateError = updateErrors[err.message] || "updateRequestFailed";
+  } finally {
+    updatePending = "";
+    renderUpdateCard();
+    renderAlerts();
+  }
+}
+
 async function updateGeo() {
   const btn = document.getElementById("geoUpdateBtn");
   btn.disabled = true; btn.textContent = "Downloading…";
@@ -1506,13 +1778,24 @@ async function runLeakTest() {
 }
 
 // Modals
+let modalTrigger;
 function openModal(html) {
-  document.getElementById("modalBox").innerHTML = html;
-  document.getElementById("modalBox").scrollTop = 0;
-  document.getElementById("modalBg").classList.add("open");
+  const bg = document.getElementById("modalBg");
+  const box = document.getElementById("modalBox");
+  const content = document.getElementById("modalContent");
+  if (!bg.classList.contains("open")) modalTrigger = document.activeElement;
+  content.innerHTML = html;
+  box.setAttribute("aria-label", content.querySelector("h3")?.textContent || "NoXray");
+  bg.classList.add("open");
+  document.querySelector(".shell").inert = true;
+  content.scrollTop = 0;
+  (content.querySelector("textarea, input:not([type=hidden]), button") || box).focus({preventScroll: true});
 }
 function closeModal() {
   document.getElementById("modalBg").classList.remove("open");
+  document.querySelector(".shell").inert = false;
+  if (modalTrigger?.isConnected) modalTrigger.focus({preventScroll: true});
+  modalTrigger = null;
 }
 function openTextModal(title, text) {
   openModal(`
@@ -1853,12 +2136,12 @@ function openChainModal(kind, id) {
 }
 
 // Tailscale stays last: nothing can run behind it.
-const isTailscale = id => state.nodes.some(n => n.id === id && n.proto === "tailscale");
+const isTailscale = id => !!state.nodes?.some(n => n.id === id && n.proto === "tailscale");
 const endsInTailscale = () => isTailscale(hopDraft.hops.at(-1));
 
 function renderHopDraft() {
   const {hops,group}=hopDraft;
-  const groups=state.chains.filter(x=>x.strategy);
+  const groups=(state.chains || []).filter(x=>x.strategy);
   const items=[...state.nodes||[],...groups];
   const add=routeEl("chAdd");
   add.replaceChildren(new Option(t(group?"chooseMember":"chooseHop"),""));
@@ -1945,11 +2228,15 @@ async function clearLogs() {
 }
 
 function renderAll() {
+  const disabled = testingAll || !state.nodes?.length;
+  document.getElementById("dashTestAllBtn").disabled = disabled;
+  document.getElementById("testAllBtn").disabled = disabled;
   renderStatus();
   renderServers();
   renderSubscriptions();
   renderChains();
   renderRouting();
+  syncNavLenses();
 }
 
 async function refreshAll() {
@@ -1960,11 +2247,20 @@ async function refreshAll() {
   if (activeSec === "settings") fillSettingsForm();
 }
 
-refreshAll();
+refreshAll().catch(err => setErr(err.message));
 setInterval(async () => {
+  if (updateRestartTarget && Date.now() >= updateRestartDeadline) {
+    updateRestartTarget = "";
+    updateError = "updateTimeout";
+    renderUpdateCard();
+  }
   try {
     const devices = JSON.stringify(status.tailscale);
     status = await api("GET", "/api/status");
+    if (updateRestartTarget && status.appVersion === updateRestartTarget && !status.update?.installing) {
+      window.location.reload();
+      return;
+    }
     renderStatus();
     if (devices !== JSON.stringify(status.tailscale)) renderServers();
     if (activeSec === "connections") await loadConnections();

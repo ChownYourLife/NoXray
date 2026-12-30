@@ -1,7 +1,8 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=noxray
-PKG_VERSION:=$(shell cat ../../VERSION 2>/dev/null || echo 1.1.0)
+APP_VERSION:=$(shell sed -n 's/^version:[[:space:]]*\([^+\#[:space:]]*\).*/\1/p' ../../../app/pubspec.yaml 2>/dev/null | head -n 1)
+PKG_VERSION:=$(or $(NOXRAY_VERSION),$(APP_VERSION),$(shell cat ../../../VERSION 2>/dev/null),1.1.3)
 PKG_RELEASE:=1
 
 PKG_LICENSE:=MPL-2.0

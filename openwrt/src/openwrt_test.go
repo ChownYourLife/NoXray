@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -302,11 +303,22 @@ func TestExpandedWebAPI(t *testing.T) {
 	handler := NewWebHandler(store, engine)
 
 	// Static UI assets
-	for _, path := range []string{"/", "/style.css", "/i18n.js", "/app.js", "/favicon.svg"} {
+	assets := []string{"/", "/style.css", "/i18n.js", "/routing.js", "/liquid-glass.js", "/vendor/liquid-glass/index.js", "/app.js", "/favicon.svg"}
+	chunks, err := fs.Glob(uiAssets, "ui/vendor/liquid-glass/chunks/*.js")
+	if err != nil || len(chunks) == 0 {
+		t.Fatalf("missing glass renderer chunks: %v", err)
+	}
+	for _, chunk := range chunks {
+		assets = append(assets, strings.TrimPrefix(chunk, "ui"))
+	}
+	for _, path := range assets {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
 			t.Fatalf("asset %s failed: %d", path, rec.Code)
+		}
+		if strings.HasSuffix(path, ".js") && !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
+			t.Fatalf("asset %s has invalid module MIME type %q", path, rec.Header().Get("Content-Type"))
 		}
 		if path == "/favicon.svg" && !strings.Contains(rec.Body.String(), "<svg") {
 			t.Fatalf("favicon.svg missing <svg: %s", rec.Body.String())

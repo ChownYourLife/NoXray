@@ -18,6 +18,12 @@ NoXray is licensed under the [MIT License](LICENSE). Release bundles and source 
 - License: BSD 3-Clause License, Copyright (c) 2020 Tailscale Inc & contributors
 - Embedded into NoXray's Xray core build via `app/core/proxy/tailscale` with `-tags=ts_omit_logtail`. The full BSD 3-Clause license text is appended to `SOURCE.txt` next to every built core binary.
 
+### Liquid Glass engine (`@moerat/liquid-glass`)
+
+- The OpenWrt renderer uses [unzoid/liquid-glass at 34a4e2a](https://github.com/unzoid/liquid-glass/tree/34a4e2a8af3003874159ad4a80c8674e771f8ef0). The source build includes the tapered merge used by the Morph demo.
+- The [MIT license and copyright notices](openwrt/src/ui/vendor/liquid-glass/LICENSE) cover Glass HQ, unzoid and ktiays.
+- The OpenWrt dashboard uses the vendored renderer for the toolbar only. The Flutter implementation adapts the material, motion, and shader in `app/lib/ui/liquid_glass.dart` and `app/shaders/liquid_glass.frag`.
+
 ### Wintun (Windows builds only)
 
 - Source: https://www.wintun.net/ (WireGuard LLC)

@@ -62,6 +62,32 @@ const I18N = {
     routingSub: "What goes through the proxy, what goes direct",
     connsSub: "Live LAN connections and one-click rules",
     logsSub: "In-memory Xray & OpenWrt daemon logs",
+    setAboutUpdates: "About & Updates",
+    checkUpdates: "Check for updates",
+    updateNow: "Update now",
+    releaseNotes: "Release notes",
+    updateDownload: "Download from GitHub",
+    installRestart: "Install and restart",
+    viewUpdate: "View update",
+    updateWarning: "Install NoXray {version}? The proxy connection will drop briefly while NoXray restarts. Save any changes before continuing.",
+    updateAvailable: "NoXray {version} is available.",
+    updateManual: "Automatic installation is unavailable. Download the release from GitHub and install it manually.",
+    updateCurrent: "NoXray is up to date.",
+    updateChecked: "Last checked:",
+    update_checking: "Checking GitHub for updates…",
+    update_downloading: "Downloading the update…",
+    update_verifying: "Checking the SHA-256 checksum…",
+    update_extracting: "Unpacking and testing the update…",
+    update_installing: "Installing NoXray…",
+    update_restarting: "Restarting NoXray. This page will reload.",
+    updateTimeout: "NoXray hasn’t reported the new version. Reload this page or check the service on your router.",
+    updateProxy: "Connect to a proxy first, then try again.",
+    updateRequestFailed: "Couldn’t complete the update request. Check your connection and try again.",
+    updateChecksum: "The download failed the SHA-256 check. Nothing was installed. Try again.",
+    updateInvalid: "The update is damaged or incompatible with this router. Nothing was installed.",
+    updateStorage: "Couldn’t write the update. Check free space and file permissions on the router.",
+    updateRestartFailed: "Update installed. Restart NoXray manually to use the new version.",
+    updateBusy: "Another update request is in progress.",
     settingsSub: "DNS, Fragment, Mux, Local ports, Geo files, and Backup",
     sortManual: "Manual order",
     sortFastest: "Lowest tunnel delay",
@@ -77,6 +103,8 @@ const I18N = {
     updateFailed: "update failed",
     testAll: "Test all",
     importBtn: "Import",
+    collapseTools: "Collapse tools",
+    expandTools: "Expand tools",
     addServer: "+ Add server",
     refreshAll: "Refresh all",
     addSub: "+ Add subscription",
@@ -286,6 +314,32 @@ const I18N = {
     routingSub: "چه چیزهایی از پروکسی برود، چه چیزهایی مستقیم",
     connsSub: "اتصال‌های زنده شبکه و افزودن قانون سریع",
     logsSub: "گزارش‌های زنده Xray و سرویس روتر در حافظه",
+    setAboutUpdates: "درباره و به‌روزرسانی",
+    checkUpdates: "بررسی به‌روزرسانی",
+    updateNow: "به‌روزرسانی",
+    releaseNotes: "تغییرات نسخه",
+    updateDownload: "دانلود از گیت‌هاب",
+    installRestart: "نصب و راه‌اندازی مجدد",
+    viewUpdate: "مشاهدهٔ به‌روزرسانی",
+    updateWarning: "نسخهٔ {version} نصب شود؟ هنگام راه‌اندازی مجدد NoXray، اتصال پروکسی برای چند لحظه قطع می‌شود. پیش از ادامه، تغییرات را ذخیره کنید.",
+    updateAvailable: "نسخهٔ {version} از NoXray آمادهٔ دانلود است.",
+    updateManual: "نصب خودکار در دسترس نیست. نسخهٔ جدید را از گیت‌هاب دانلود و دستی نصب کنید.",
+    updateCurrent: "NoXray به‌روز است.",
+    updateChecked: "آخرین بررسی:",
+    update_checking: "در حال بررسی نسخه‌های گیت‌هاب…",
+    update_downloading: "در حال دانلود به‌روزرسانی…",
+    update_verifying: "در حال بررسی هش SHA-256…",
+    update_extracting: "در حال استخراج و آزمایش نسخهٔ جدید…",
+    update_installing: "در حال نصب NoXray…",
+    update_restarting: "NoXray در حال راه‌اندازی مجدد است. صفحه دوباره بارگذاری می‌شود.",
+    updateTimeout: "NoXray هنوز نسخهٔ جدید را گزارش نکرده است. صفحه را دوباره بارگذاری کنید یا وضعیت سرویس را روی روتر بررسی کنید.",
+    updateProxy: "ابتدا به پروکسی متصل شوید و دوباره تلاش کنید.",
+    updateRequestFailed: "درخواست به‌روزرسانی انجام نشد. اتصال را بررسی و دوباره تلاش کنید.",
+    updateChecksum: "هش SHA-256 فایل دانلودشده مطابقت ندارد. چیزی نصب نشد. دوباره تلاش کنید.",
+    updateInvalid: "فایل به‌روزرسانی خراب است یا با این روتر سازگار نیست. چیزی نصب نشد.",
+    updateStorage: "ذخیرهٔ فایل‌های به‌روزرسانی ممکن نشد. فضای خالی و مجوزهای فایل‌ها را روی روتر بررسی کنید.",
+    updateRestartFailed: "به‌روزرسانی نصب شد. برای استفاده از نسخهٔ جدید، NoXray را دستی راه‌اندازی مجدد کنید.",
+    updateBusy: "درخواست دیگری برای به‌روزرسانی در حال اجراست.",
     settingsSub: "تنظیمات DNS، فرگمنت، مالتی‌پلکس، پورت‌ها و پشتیبان",
     sortManual: "ترتیب دستی",
     sortFastest: "سریع‌ترین",
@@ -301,6 +355,8 @@ const I18N = {
     updateFailed: "خطا در بروزرسانی",
     testAll: "تست همه",
     importBtn: "وارد کردن",
+    collapseTools: "پنهان کردن ابزارها",
+    expandTools: "نمایش ابزارها",
     addServer: "+ سرور جدید",
     refreshAll: "بروزرسانی همه",
     addSub: "+ اشتراک جدید",
@@ -462,9 +518,15 @@ function applyLang(lang) {
   const lbl = document.getElementById("langLabel");
   if (lbl) lbl.textContent = currentLang === "fa" ? "EN" : "فا";
   document.querySelectorAll("[data-i18n]").forEach(el => {
-    el.textContent = t(el.dataset.i18n);
+    const text = t(el.dataset.i18n);
+    if (el.textContent !== text) el.textContent = text;
+  });
+  document.querySelectorAll("[data-tool]").forEach(el => {
+    el.title = t(el.dataset.tool);
+    el.setAttribute("aria-label", el.title);
   });
   document.querySelectorAll("[data-i18n-ph]").forEach(el => {
     el.placeholder = t(el.dataset.i18nPh);
   });
+  if (typeof renderUpdateCard === "function") renderUpdateCard();
 }

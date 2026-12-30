@@ -39,7 +39,7 @@ import '../platform/app_links.dart';
 import '../platform/app_picker.dart';
 import 'log_store.dart';
 
-const appVersion = '1.1.2';
+const appVersion = '1.1.3';
 
 enum ConnStatus { disconnected, connecting, connected, disconnecting, failed }
 
@@ -1302,16 +1302,24 @@ class AppState extends ChangeNotifier {
     final interface = _tunBindInterface;
     if (!_tunWanted || port == null || (interface == null && Platform.isMacOS)) return null;
     return TunContext(
-        inboundPort: port, bindInterface: interface, bootstrapDNS: _tunBootstrapDNS, directPort: _tunDirectPort);
+        inboundPort: port,
+        bindInterface: interface,
+        bootstrapDNS: _tunBootstrapDNS,
+        directPort: _tunDirectPort,
+        interfaceAddress: store.settings.tun.interfaceAddress,
+        dnsAddress: store.settings.tun.dnsAddress);
   }
 
-  List<String> get _customBootstrapDNS => TunContext.usableDNS(store.settings.tun.bootstrapDNS.splitList(', \t\r\n'));
+  List<String> get _customBootstrapDNS => TunContext.usableDNS(
+      store.settings.tun.bootstrapDNS.splitList(', \t\r\n'),
+      tunnelDNSAddress: store.settings.tun.dnsAddress,
+      tunnelInterfaceAddress: store.settings.tun.interfaceAddress);
 
   Future<List<String>> _currentBootstrapDNS() async {
     final custom = _customBootstrapDNS;
     if (custom.isNotEmpty) return custom;
     if (!Platform.isMacOS) return const ['1.1.1.1', '8.8.8.8'];
-    final dns = await NetworkInfo.dnsServers(excluded: {TunFrontend.dnsAddress});
+    final dns = await NetworkInfo.dnsServers(excluded: {store.settings.tun.dnsAddress});
     return dns.isEmpty ? const ['1.1.1.1'] : dns.take(2).toList();
   }
 
@@ -1364,7 +1372,7 @@ class AppState extends ChangeNotifier {
     final ks = store.settings.killSwitch;
     final blockAll = Platform.isWindows && ks.enabled;
     final block = !blockAll ? 'dns' : (ks.allowLAN ? 'allexceptlan' : 'all');
-    final signature = '$name|$port|${tun.mtu}|$level|$block|${apps.join('\n')}';
+    final signature = '$name|$port|${tun.mtu}|${tun.interfaceAddress}|${tun.dnsAddress}|$level|$block|${apps.join('\n')}';
     if (tunRunning && signature == _tunSignature && await _tunAlive()) return;
     await ensureTunReady();
     logs.add('Starting TUN mode on $name…');
@@ -1374,9 +1382,24 @@ class AppState extends ChangeNotifier {
       if (!Platform.isMacOS) {
         final xray = CoreManager.locate();
         if (xray == null) throw NxError(missingCoreMessage);
-        dnsApplied = await XrayTun.start(xray: xray, socksPort: port, mtu: tun.mtu, logLevel: level, apps: apps, block: block);
+        dnsApplied = await XrayTun.start(
+            xray: xray,
+            socksPort: port,
+            mtu: tun.mtu,
+            logLevel: level,
+            apps: apps,
+            block: block,
+            interfaceAddress: tun.interfaceAddress,
+            dnsAddress: tun.dnsAddress);
       } else {
-        await TunFrontend.start(socksPort: port, interface: name, mtu: tun.mtu, logLevel: level, apps: apps);
+        await TunFrontend.start(
+            socksPort: port,
+            interface: name,
+            mtu: tun.mtu,
+            logLevel: level,
+            apps: apps,
+            interfaceAddress: tun.interfaceAddress,
+            dnsAddress: tun.dnsAddress);
       }
     } on Object catch (e) {
       tunRunning = false;
@@ -3069,6 +3092,8 @@ class AppState extends ChangeNotifier {
         inboundPort: fallbackPort,
         bindInterface: Platform.isMacOS ? await NetworkInfo.primaryInterface() ?? 'en0' : null,
         bootstrapDNS: await _currentBootstrapDNS(),
+        interfaceAddress: store.settings.tun.interfaceAddress,
+        dnsAddress: store.settings.tun.dnsAddress,
       );
     }
     try {

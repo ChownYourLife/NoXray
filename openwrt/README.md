@@ -34,20 +34,22 @@ Check `uname -m` on the router. Substitute your router address, version, and arc
 
 ### Install from an `.ipk` or `.apk` package
 
+The examples use packages built from this source tree. The original v1.1.3 release on GitHub predates the updater and still labels its `.ipk` files `1.1.0`. Tarball names include only the architecture.
+
 The package registers the `fw4` include script (`/usr/share/noxray/fw4-include.sh`), adds `/etc/noxray/` to `/etc/sysupgrade.conf.d/noxray.conf`, and marks `/etc/noxray/state.json` as a conffile so upgrades preserve your servers and settings.
 
 On OpenWrt with `opkg`:
 
 ```bash
-scp openwrt/build/noxray-1.1.0-arm64.ipk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 "opkg update && opkg install /tmp/noxray-1.1.0-arm64.ipk"
+scp openwrt/build/noxray-1.1.3-arm64.ipk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 "opkg update && opkg install /tmp/noxray-1.1.3-arm64.ipk"
 ```
 
 On OpenWrt 25.12+ with `apk`:
 
 ```bash
-scp openwrt/build/noxray-1.1.0-arm64.apk root@192.168.1.1:/tmp/
-ssh root@192.168.1.1 "apk add --allow-untrusted /tmp/noxray-1.1.0-arm64.apk"
+scp openwrt/build/noxray-1.1.3-arm64.apk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 "apk add --allow-untrusted /tmp/noxray-1.1.3-arm64.apk"
 ```
 
 ### Install from a tarball
@@ -63,6 +65,16 @@ sh arm64/install.sh --install-deps
 Then open `http://192.168.1.1:9090` (or **Services -> NoXray** in LuCI).
 
 The HTTP UI and API have no login. Restrict port 9090 to trusted management devices in OpenWrt. Keep it off WAN and guest networks. Check pinned mixed proxy ports as well as the main listener.
+
+## Update NoXray from the Web UI
+
+Open **Settings → About & Updates** and select **Check for updates**. NoXray checks the latest stable GitHub release on demand. If the kill switch is on, connect to a proxy first. If you don’t see this section, install a build that includes the updater using the instructions above.
+
+Save any pending changes before choosing **Update now → Install and restart**. NoXray downloads the tarball for your router’s architecture and checks its SHA-256 against GitHub’s asset digest or `SHA256SUMS.txt`. This checks download integrity, not the publisher’s signature. NoXray tests the new binary before replacing the installed one. The proxy connection drops briefly as the service restarts. The page reloads when the new version responds.
+
+The updater keeps `/etc/noxray/state.json`, Tailscale keys and existing geo files. It needs space for the archive in `/tmp` and the new binary alongside the old one. It updates NoXray files directly, so `opkg` or `apk` may still show the previous package version. It does not update OpenWrt firmware.
+
+If the standard OpenWrt service isn’t installed, the binary directory isn’t writable or the release lacks a matching archive or checksum, use **Download from GitHub**. Verify the download before installing it manually.
 
 ## Test servers, chains and routes
 

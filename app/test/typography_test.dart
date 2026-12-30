@@ -11,7 +11,9 @@ import 'package:noxray/ui/widgets.dart';
 void main() {
   tearDown(() => appLanguage.value = 'en');
 
-  test('NX.display sets Vazirmatn fallback in English and tall line-height in Persian', () {
+  test(
+      'NX.display sets Vazirmatn fallback in English and tall line-height in Persian',
+      () {
     appLanguage.value = 'en';
     final en = NX.display(24);
     expect(en.fontFamily, isNull);
@@ -26,7 +28,8 @@ void main() {
     expect(fa.letterSpacing, 0);
   });
 
-  testWidgets('StatTile keeps speed units LTR inside an RTL Persian tree', (tester) async {
+  testWidgets('StatTile keeps speed units LTR inside an RTL Persian tree',
+      (tester) async {
     appLanguage.value = 'fa';
     await tester.pumpWidget(
       MaterialApp(
@@ -42,7 +45,9 @@ void main() {
     expect(valueText.textDirection, TextDirection.ltr);
   });
 
-  testWidgets('LatencyBadge keeps ms values LTR and translates error labels in Persian', (tester) async {
+  testWidgets(
+      'LatencyBadge keeps ms values LTR and translates error labels in Persian',
+      (tester) async {
     appLanguage.value = 'fa';
     await tester.pumpWidget(
       MaterialApp(
@@ -64,8 +69,39 @@ void main() {
     expect(find.text('اتمام مهلت'), findsOneWidget);
   });
 
-  for (final (lang, dir) in [('en', TextDirection.ltr), ('fa', TextDirection.rtl)]) {
-    testWidgets('NxDropdown opens popover with checkmark and selects item ($lang)', (tester) async {
+  testWidgets(
+      'LatencyBadge uses stronger green below 500 ms and green below 1000 ms',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(),
+        home: Scaffold(
+          body: Column(children: [
+            for (final ms in [499, 500, 999, 1000])
+              LatencyBadge(result: LatencyResult.success(ms)),
+          ]),
+        ),
+      ),
+    );
+
+    final badges = find.byType(LatencyBadge);
+    final colors = <Color?>[];
+    for (var i = 0; i < badges.evaluate().length; i++) {
+      final container = tester.widget<Container>(
+          find.descendant(of: badges.at(i), matching: find.byType(Container)));
+      colors.add((container.decoration! as BoxDecoration).color);
+    }
+    expect(
+        colors, [NX.greenFastTint, NX.greenTint, NX.greenTint, NX.orangeTint]);
+  });
+
+  for (final (lang, dir) in [
+    ('en', TextDirection.ltr),
+    ('fa', TextDirection.rtl)
+  ]) {
+    testWidgets(
+        'NxDropdown opens popover with checkmark and selects item ($lang)',
+        (tester) async {
       appLanguage.value = lang;
       String selected = 'a';
       await tester.pumpWidget(
@@ -78,7 +114,11 @@ void main() {
                 child: StatefulBuilder(
                   builder: (context, setState) => NxDropdown<String>(
                     value: selected,
-                    items: const [('a', 'Alpha'), ('b', 'Beta'), ('c', 'Gamma')],
+                    items: const [
+                      ('a', 'Alpha'),
+                      ('b', 'Beta'),
+                      ('c', 'Gamma')
+                    ],
                     onChanged: (v) => setState(() => selected = v),
                   ),
                 ),
@@ -94,8 +134,10 @@ void main() {
 
       final glass = find.byType(GlassSurface);
       expect(glass, findsOneWidget);
-      expect(find.ancestor(of: glass, matching: find.byType(FadeTransition)), findsNothing);
-      expect(find.ancestor(of: glass, matching: find.byType(Opacity)), findsNothing);
+      expect(find.ancestor(of: glass, matching: find.byType(FadeTransition)),
+          findsNothing);
+      expect(find.ancestor(of: glass, matching: find.byType(Opacity)),
+          findsNothing);
 
       await tester.pumpAndSettle();
 
@@ -110,7 +152,9 @@ void main() {
     });
   }
 
-  testWidgets('showNxMenu renders actions and dividers and returns tapped value', (tester) async {
+  testWidgets(
+      'showNxMenu renders actions and dividers and returns tapped value',
+      (tester) async {
     String? result;
     await tester.pumpWidget(
       MaterialApp(
@@ -124,10 +168,16 @@ void main() {
                     context: context,
                     anchor: const Rect.fromLTWH(100, 100, 140, 36),
                     items: const [
-                      NxMenuAction(value: 'edit', icon: Icons.edit_outlined, label: 'Edit'),
+                      NxMenuAction(
+                          value: 'edit',
+                          icon: Icons.edit_outlined,
+                          label: 'Edit'),
                       NxMenuDivider(),
                       NxMenuAction(
-                          value: 'delete', icon: Icons.delete_outline_rounded, label: 'Delete', destructive: true),
+                          value: 'delete',
+                          icon: Icons.delete_outline_rounded,
+                          label: 'Delete',
+                          destructive: true),
                     ],
                   );
                 },
@@ -153,7 +203,9 @@ void main() {
   });
 
   for (final direction in TextDirection.values) {
-    testWidgets('GlassTabBar bubble sits under the selected tab (${direction.name})', (tester) async {
+    testWidgets(
+        'GlassTabBar bubble sits under the selected tab (${direction.name})',
+        (tester) async {
       await tester.pumpWidget(MaterialApp(
         theme: buildTheme(),
         home: Directionality(
@@ -179,7 +231,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final bubble = find.byWidgetPredicate((w) => w is PositionedDirectional);
-      expect(tester.getCenter(bubble).dx, closeTo(tester.getCenter(find.text('A')).dx, 1));
+      expect(tester.getCenter(bubble).dx,
+          closeTo(tester.getCenter(find.text('A')).dx, 1));
     });
   }
 }

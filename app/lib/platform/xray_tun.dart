@@ -12,7 +12,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import '../core/config_builder.dart';
+import '../core/models.dart';
 import '../core/util.dart';
 import '../l10n/l10n.dart';
 import 'core_manager.dart';
@@ -21,7 +21,8 @@ import 'system_proxy.dart' show WindowsProcesses;
 
 class XrayTun {
   static String get interfaceName => Platform.isLinux ? 'noxray0' : 'NoXray';
-  static const _gateway = '198.18.0.1/30';
+  static const _defaultGateway = TunSettings.defaultInterfaceAddress;
+  static const _defaultDNSAddress = TunSettings.defaultDNSAddress;
   /// Android's VPN uses the same: a source address for IPv6 sent into the TUN.
   static const _gateway6 = 'fd00:198:18::1/126';
 
@@ -36,7 +37,7 @@ class XrayTun {
   }
 
   /// What the system resolver is pointed at; NoXray's Xray answers it (the gateway's neighbour).
-  static const dnsAddress = XrayConfigBuilder.tunDNSAddress;
+  static const dnsAddress = _defaultDNSAddress;
 
   static String get _dir => Paths.runDir;
   static String get _config => p.join(_dir, 'tun.json');
@@ -60,6 +61,8 @@ class XrayTun {
     required List<String> apps,
     bool windows = true,
     String block = 'dns',
+    String interfaceAddress = _defaultGateway,
+    String dnsAddress = _defaultDNSAddress,
   }) =>
       {
         'log': {'loglevel': logLevel, 'access': 'none'},
@@ -71,7 +74,7 @@ class XrayTun {
               'name': windows ? 'NoXray' : 'noxray0',
               'mtu': mtu,
               // IPv6 too, or apps with their own DoH or IPv6 literals go around the TUN (as on macOS).
-              'gateway': [_gateway, if (_ipv6(windows)) _gateway6],
+              'gateway': [interfaceAddress, if (_ipv6(windows)) _gateway6],
               'autoSystemRoutingTable': ['0.0.0.0/0', if (_ipv6(windows)) '::/0'],
               'autoOutboundsInterface': 'auto',
               if (windows) ...{
@@ -126,7 +129,7 @@ class XrayTun {
   static String _ps(String value) => "'${value.replaceAll("'", "''")}'";
   static String _sh(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
-  static String _powershellWatchdog(String exe) {
+  static String _powershellWatchdog(String exe, {required String interfaceAddress, required String dnsAddress}) {
     final files = [_pidFile, _readyFile, _stopFile].map(_ps).join(',');
     return '''
 \$env:XRAY_LOCATION_ASSET = ${_ps(Paths.assetsDir)}
@@ -136,7 +139,7 @@ Set-Content -LiteralPath ${_ps(_pidFile)} -Value \$xray.Id
 try {
   \$deadline = (Get-Date).AddSeconds(20)
   while (-not \$xray.HasExited -and (Get-Date) -lt \$deadline) {
-    if ((Get-NetIPAddress -InterfaceAlias ${_ps(interfaceName)} -IPAddress ${_ps(_gateway.split('/').first)} -ErrorAction SilentlyContinue) -and
+    if ((Get-NetIPAddress -InterfaceAlias ${_ps(interfaceName)} -IPAddress ${_ps(interfaceAddress.split('/').first)} -ErrorAction SilentlyContinue) -and
         ((Get-DnsClientServerAddress -InterfaceAlias ${_ps(interfaceName)} -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses -contains '$dnsAddress')) {
       Set-Content -LiteralPath ${_ps(_readyFile)} -Value ok
       break
@@ -156,7 +159,7 @@ try {
 
   /// Runs as root through pkexec. With systemd-resolved, the TUN link takes every DNS query (as
   /// wg-quick does); without it the system's resolver is left alone.
-  static String _shWatchdog(String exe) {
+  static String _shWatchdog(String exe, {required String dnsAddress}) {
     final files = [_pidFile, _readyFile, _stopFile].map(_sh).join(' ');
     final link = _sh(interfaceName);
     return '''
@@ -231,7 +234,9 @@ rm -f $files
       required int mtu,
       required String logLevel,
       required List<String> apps,
-      String block = 'dns'}) async {
+      String block = 'dns',
+      String interfaceAddress = _defaultGateway,
+      String dnsAddress = _defaultDNSAddress}) async {
     await stop();
     final ready = File(_readyFile);
     if (ready.existsSync()) await ready.delete();
@@ -239,11 +244,19 @@ rm -f $files
     await Paths.writePrivate(
         _config,
         jsonEncode(config(
-            socksPort: socksPort, mtu: mtu, logLevel: logLevel, apps: apps, windows: Platform.isWindows, block: block)));
+            socksPort: socksPort,
+            mtu: mtu,
+            logLevel: logLevel,
+            apps: apps,
+            windows: Platform.isWindows,
+            block: block,
+            interfaceAddress: interfaceAddress,
+            dnsAddress: dnsAddress)));
     int? launcherExit;
     if (Platform.isWindows) {
       // BOM: Windows PowerShell 5.1 reads BOM-less scripts in the ANSI code page, garbling non-ASCII paths.
-      await Paths.writePrivate(_script, '﻿${_powershellWatchdog(exe)}');
+      await Paths.writePrivate(
+          _script, '﻿${_powershellWatchdog(exe, interfaceAddress: interfaceAddress, dnsAddress: dnsAddress)}');
       final launch = await runCommand('powershell', [
         '-NoProfile', '-NonInteractive', '-Command', //
         "Start-Process -FilePath powershell -Verb RunAs -WindowStyle Hidden -ArgumentList "
@@ -251,7 +264,7 @@ rm -f $files
       ], timeout: const Duration(minutes: 2));
       if (!launch.ok) throw NxError(tr("Windows didn't give NoXray administrator rights for TUN."));
     } else {
-      await Paths.writePrivate(_script, _shWatchdog(exe));
+      await Paths.writePrivate(_script, _shWatchdog(exe, dnsAddress: dnsAddress));
       final Process launcher;
       try {
         // pkexec stays until the watchdog ends; its exit code tells a refused prompt apart.

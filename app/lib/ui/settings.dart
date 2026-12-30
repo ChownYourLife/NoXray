@@ -342,7 +342,7 @@ class _ExtraPortsSection extends StatelessWidget {
 
     return _Section(
       title: tr('Extra mixed ports'),
-      note: tr('Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server.'),
+      note: tr('Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server. Set Listen IP to bind one port to a specific local address.'),
       children: [
         for (final mp in inbound.mixedPorts)
           Padding(
@@ -373,6 +373,20 @@ class _ExtraPortsSection extends StatelessWidget {
                 },
               ),
               const SizedBox(width: 10),
+              CommitField(
+                width: 132,
+                label: tr('Listen IP'),
+                value: mp.listenAddress,
+                hint: host,
+                onCommit: (v) {
+                  final address = v.trim();
+                  if (address.isNotEmpty && InternetAddress.tryParse(address) == null) {
+                    return state.show(tr('Enter a valid IP address.'), error: true);
+                  }
+                  state.mutate((s) => s.settings.inbound.mixedPorts.firstWhere((p) => p.id == mp.id).listenAddress = address);
+                },
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: NxDropdown<Target>(
                   value: mp.target,
@@ -388,7 +402,9 @@ class _ExtraPortsSection extends StatelessWidget {
               IconButton(
                 tooltip: tr('Copy'),
                 onPressed: () {
-                  final endpoint = '$host:${mp.port}';
+                  final address = mp.listenAddress.trim().isEmpty ? host : mp.listenAddress.trim();
+                  final endpointHost = address.contains(':') ? '[$address]' : address;
+                  final endpoint = '$endpointHost:${mp.port}';
                   copyText(context, endpoint, tr('Copied {0}.', [endpoint]));
                 },
                 icon: const Icon(Icons.copy_rounded, size: 18),
@@ -489,6 +505,40 @@ class _TunSection extends StatelessWidget {
                 return state.show(tr('Use utun followed by a number, like utun217.'), error: true);
               }
               state.mutate((s) => s.settings.tun.interfaceName = v.trim());
+            },
+          ),
+        ),
+        SettingRow(
+          title: tr('TUN interface address'),
+          subtitle: tr('Use an unused IPv4 subnet. Do not use the router address or overlap the physical LAN.'),
+          trailing: CommitField(
+            width: 150,
+            value: tun.interfaceAddress,
+            hint: TunSettings.defaultInterfaceAddress,
+            onCommit: (v) {
+              final address = v.trim();
+              if (!TunSettings.isValidInterfaceAddress(address) ||
+                  address.split('/').first == tun.dnsAddress) {
+                return state.show(tr('Use a different IPv4 address with prefix, like 198.18.0.1/30.'), error: true);
+              }
+              state.mutate((s) => s.settings.tun.interfaceAddress = address);
+            },
+          ),
+        ),
+        SettingRow(
+          title: tr('TUN DNS address'),
+          subtitle: tr('IPv4 address that NoXray uses for DNS inside the virtual interface.'),
+          trailing: CommitField(
+            width: 150,
+            value: tun.dnsAddress,
+            hint: TunSettings.defaultDNSAddress,
+            onCommit: (v) {
+              final address = v.trim();
+              if (!TunSettings.isValidIPv4Address(address) ||
+                  address == tun.interfaceAddress.split('/').first) {
+                return state.show(tr('Use a different valid IPv4 address.'), error: true);
+              }
+              state.mutate((s) => s.settings.tun.dnsAddress = address);
             },
           ),
         ),

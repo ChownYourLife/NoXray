@@ -24,7 +24,7 @@ import Darwin
 import SystemConfiguration
 #endif
 
-let helperVersion = "1.5"
+let helperVersion = "1.6"
 let installPath = "/Library/PrivilegedHelperTools/io.github.chownyourlife.noxray.helper"
 let sudoersDirectory = "/private/etc/sudoers.d"
 let sudoersPath = "/private/etc/sudoers.d/noxray"
@@ -44,8 +44,8 @@ let tunConfigPath = tunRunDirectory + "/tun.json"
 let tunPidPath = tunRunDirectory + "/tun.pid"
 let tunLogPath = tunRunDirectory + "/tun.log"
 /// The utun gets 198.18.0.1; 198.18.0.2 (same /30, routed into the TUN) is the system's DNS server.
-let tunGateway = "198.18.0.1/30"
-let tunDNSAddress = "198.18.0.2"
+let defaultTunGateway = "198.18.0.1/30"
+let defaultTunDNSAddress = "198.18.0.2"
 let cleanupLabel = "io.github.chownyourlife.noxray.cleanup"
 let cleanupPlistPath = "/Library/LaunchDaemons/io.github.chownyourlife.noxray.cleanup.plist"
 
@@ -493,7 +493,7 @@ func tunLogTail(_ count: Int = 12) -> String {
 
 /// The only config the TUN frontend ever runs: utun → SOCKS on 127.0.0.1:<port>. With [apps]
 /// (per-app mode), only those apps and the system's DNS queries go to NoXray; the rest leaves directly.
-func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [String] = []) -> Data? {
+func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, gateway: String, dnsAddress: String, apps: [String] = []) -> Data? {
     var config: [String: Any] = [
         "log": ["loglevel": logLevel, "access": "none"],
         "inbounds": [[
@@ -502,7 +502,7 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
             "settings": [
                 "name": name,
                 "mtu": mtu,
-                "gateway": [tunGateway],
+                "gateway": [gateway],
                 // IPv6 too, or apps with their own DoH or IPv6 literals go around the TUN. Xray gives the
                 // utun a link-local IPv6 address and splits each default into /1../8 routes.
                 "autoSystemRoutingTable": ["0.0.0.0/0", "::/0"],
@@ -528,7 +528,7 @@ func tunConfig(socksPort: Int, name: String, mtu: Int, logLevel: String, apps: [
     if !apps.isEmpty {
         config["outbounds"] = (config["outbounds"] as! [[String: Any]]) + [["tag": "direct", "protocol": "freedom"]]
         config["routing"] = ["rules": [
-            ["ip": [tunDNSAddress + "/32"], "outboundTag": "noxray"],
+            ["ip": [dnsAddress + "/32"], "outboundTag": "noxray"],
             ["process": apps, "outboundTag": "noxray"],
             ["network": "tcp,udp", "outboundTag": "direct"],
         ] as [[String: Any]]]
@@ -593,6 +593,16 @@ func tunStart(arguments: [String]) {
     }
     let logLevel = option("--log-level", in: arguments) ?? "warning"
     guard ["debug", "info", "warning", "error", "none"].contains(logLevel) else { fail("Invalid --log-level.") }
+    let gateway = option("--gateway", in: arguments) ?? defaultTunGateway
+    let gatewayParts = gateway.split(separator: "/", maxSplits: 1).map(String.init)
+    guard gatewayParts.count == 2, isValidIP(gatewayParts[0]), !gatewayParts[0].contains(":"),
+          let prefix = Int(gatewayParts[1]), (1...31).contains(prefix) else {
+        fail("Invalid --gateway. Use an IPv4 address with a prefix, such as 198.18.0.1/30.")
+    }
+    let dnsAddress = option("--dns-address", in: arguments) ?? defaultTunDNSAddress
+    guard isValidIP(dnsAddress), !dnsAddress.contains(":"), dnsAddress != gatewayParts[0] else {
+        fail("Invalid --dns-address. Use a different IPv4 address.")
+    }
     let apps = options("--app", in: arguments)
     guard apps.count <= 64, apps.allSatisfy(isValidAppMatcher) else { fail("Invalid --app.") }
     verifyProtectedCore()
@@ -607,7 +617,7 @@ func tunStart(arguments: [String]) {
     }
 
     ensureRootDirectory(tunRunDirectory)
-    guard let config = tunConfig(socksPort: port, name: name, mtu: mtu, logLevel: logLevel, apps: apps),
+    guard let config = tunConfig(socksPort: port, name: name, mtu: mtu, logLevel: logLevel, gateway: gateway, dnsAddress: dnsAddress, apps: apps),
           writeRootFile(config, to: tunConfigPath, mode: 0o644) else {
         abortStart("Couldn't write the TUN config.")
     }
@@ -642,7 +652,7 @@ func tunStart(arguments: [String]) {
         }
         if if_nametoindex(name) != 0 {
             interfaceSeen = true
-            let route = run("/sbin/route", ["-n", "get", tunDNSAddress])
+            let route = run("/sbin/route", ["-n", "get", dnsAddress])
             if route.status == 0 && route.out.split(separator: "\n").contains(where: {
                 $0.trimmingCharacters(in: .whitespaces) == "interface: \(name)"
             }) {
@@ -659,7 +669,7 @@ func tunStart(arguments: [String]) {
             : "The TUN interface didn't come up in time."
         abortStart(reason + (log.isEmpty ? "" : "\n" + log))
     }
-    if arguments.contains("--set-dns") && !updateDNS(restore: false) {
+    if arguments.contains("--set-dns") && !updateDNS(restore: false, dnsAddress: dnsAddress) {
         abortStart("Couldn't point the system DNS at the TUN.")
     }
     flushDNSCache()
@@ -691,9 +701,19 @@ func readDNSBackup() -> [String: [String]]? {
     return services
 }
 
-func writeDNSBackup(_ services: [String: [String]]) -> Bool {
+func dnsBackupAddress() -> String {
+    guard let data = FileManager.default.contents(atPath: dnsBackupPath),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let address = object["address"] as? String,
+          isValidIP(address), !address.contains(":") else {
+        return defaultTunDNSAddress
+    }
+    return address
+}
+
+func writeDNSBackup(_ services: [String: [String]], address: String) -> Bool {
     ensureRootDirectory(protectedDirectory)
-    let object: [String: Any] = ["address": tunDNSAddress, "services": services]
+    let object: [String: Any] = ["address": address, "services": services]
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) else {
         return false
     }
@@ -707,8 +727,9 @@ func flushDNSCache() {
 
 /// Stage the whole change under the same preferences lock. Service IDs survive renames.
 /// Version 1.4 saved service names instead, so accept both when recovering a previous session.
-func updateDNS(restore: Bool) -> Bool {
+func updateDNS(restore: Bool, dnsAddress: String? = nil) -> Bool {
     let fm = FileManager.default
+    let activeDNSAddress = dnsAddress ?? dnsBackupAddress()
     guard let prefs = SCPreferencesCreate(nil, "NoXrayHelper" as CFString, nil),
           SCPreferencesLock(prefs, true) else { return false }
     defer { SCPreferencesUnlock(prefs) }
@@ -746,17 +767,17 @@ func updateDNS(restore: Bool) -> Bool {
         let current = config[key] as? [String] ?? []
         if restore {
             // Respect changes made outside NoXray while the tunnel was active.
-            guard current == [tunDNSAddress], let saved = saved else { continue }
+            guard current == [activeDNSAddress], let saved = saved else { continue }
             config[key] = saved.isEmpty ? nil : saved
         } else {
             managed = true
-            backup[id] = current == [tunDNSAddress] ? (saved ?? []) : current
-            if current == [tunDNSAddress] { continue }
-            config[key] = [tunDNSAddress]
+            backup[id] = current == [activeDNSAddress] ? (saved ?? []) : current
+            if current == [activeDNSAddress] { continue }
+            config[key] = [activeDNSAddress]
         }
         guard SCNetworkProtocolSetConfiguration(proto, config as CFDictionary) else { return false }
     }
-    if !restore && (!managed || !writeDNSBackup(backup)) { return false }
+    if !restore && (!managed || !writeDNSBackup(backup, address: activeDNSAddress)) { return false }
     guard SCPreferencesCommitChanges(prefs), SCPreferencesApplyChanges(prefs) else { return false }
     if restore {
         do {

@@ -22,7 +22,8 @@ Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState();
   // The way out of a blank or black window, which hides Settings: `NoXray --plain`.
-  state.plainLookForced = arguments.contains('--plain') || Platform.environment['NOXRAY_PLAIN'] == '1';
+  state.plainLookForced = arguments.contains('--plain') ||
+      Platform.environment['NOXRAY_PLAIN'] == '1';
   state.plainLook.value = state.plainLookForced;
   final hidden = isDesktop && LaunchAtLogin.launchedAtLogin(arguments);
   await Future.wait([
@@ -30,7 +31,11 @@ Future<void> main(List<String> arguments) async {
     if (isDesktop) DesktopIntegration.instance.init(state, startHidden: hidden),
   ]);
   // Log-out and shutdown send SIGTERM on Linux, which would otherwise kill Dart before cleanup.
-  if (Platform.isLinux) ProcessSignal.sigterm.watch().listen((_) => DesktopIntegration.instance.quit());
+  if (Platform.isLinux) {
+    ProcessSignal.sigterm
+        .watch()
+        .listen((_) => DesktopIntegration.instance.quit());
+  }
   runApp(NoXrayApp(state: state));
   GpuFrameGuard().attach(state);
   await state.start(
@@ -90,27 +95,32 @@ class _NoXrayAppState extends State<NoXrayApp> {
               // The interface is always dark, so glass takes the dark tone whatever the system appearance.
               builder: NX.glass
                   ? (context, child) => ListenableBuilder(
-                        listenable: Listenable.merge([displayOptions, widget.state.plainLook]),
+                        listenable: Listenable.merge(
+                            [displayOptions, widget.state.plainLook]),
                         builder: (context, _) {
                           final display = displayOptions.value;
                           // Plain: the high-contrast path, which draws no blur, readback or shader.
                           final plain = widget.state.plainLook.value;
                           return GlassTheme(
-                          style: GlassStyle(
-                            accent: NX.accent,
-                            blurSigma: 10.0,
-                            largeBlurSigma: 20.0,
-                            saturation: 1.85,
-                            darkTint: const Color(0xFF131B2E),
-                            tintAlpha: 0.14,
-                            largeTintAlpha: 0.24,
-                            reduceTransparency: display.reduceTransparency || plain,
-                            // Off here still lets Flutter's own high-contrast flag through.
-                            increaseContrast: display.increaseContrast || plain ? true : null,
-                            liveBackdrop: !NX.frugalGpu && !plain,
-                          ),
-                          child: GlassToneScope(tone: GlassTone.dark, child: NxBackdrop(child: child!)),
-                        );
+                            style: GlassStyle(
+                              accent: NX.accent,
+                              intensity: 0.5,
+                              reduceTransparency:
+                                  display.reduceTransparency || plain,
+                              // Off here still lets Flutter's own high-contrast flag through.
+                              increaseContrast:
+                                  display.increaseContrast || plain
+                                      ? true
+                                      : null,
+                              // On Metal a clipped, scrolling filter can redraw its rim inside a panel.
+                              // Toolbar lenses still sample the fixed window background.
+                              liveBackdrop:
+                                  !Platform.isMacOS && !NX.frugalGpu && !plain,
+                            ),
+                            child: GlassToneScope(
+                                tone: GlassTone.dark,
+                                child: NxBackdrop(child: child!)),
+                          );
                         },
                       )
                   : null,
@@ -131,9 +141,11 @@ class _LanguageCrossFade extends StatefulWidget {
   State<_LanguageCrossFade> createState() => _LanguageCrossFadeState();
 }
 
-class _LanguageCrossFadeState extends State<_LanguageCrossFade> with SingleTickerProviderStateMixin {
+class _LanguageCrossFadeState extends State<_LanguageCrossFade>
+    with SingleTickerProviderStateMixin {
   final _boundary = GlobalKey();
-  late final _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 320));
+  late final _fade = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 320));
   ui.Image? _snapshot;
 
   @override
@@ -144,15 +156,18 @@ class _LanguageCrossFadeState extends State<_LanguageCrossFade> with SingleTicke
 
   /// Runs as the language changes, before the new layout is built: the old frame is still painted.
   void _languageChanging() {
-    final boundary = _boundary.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    final boundary =
+        _boundary.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null ||
         !boundary.hasSize ||
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations) {
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
+            .disableAnimations) {
       return;
     }
     final ui.Image picture;
     try {
-      picture = boundary.toImageSync(pixelRatio: View.of(context).devicePixelRatio);
+      picture =
+          boundary.toImageSync(pixelRatio: View.of(context).devicePixelRatio);
     } on Object {
       return;
     }
@@ -178,17 +193,21 @@ class _LanguageCrossFadeState extends State<_LanguageCrossFade> with SingleTicke
   @override
   Widget build(BuildContext context) {
     final snapshot = _snapshot;
-    return Stack(alignment: Alignment.topLeft, textDirection: TextDirection.ltr, children: [
-      RepaintBoundary(key: _boundary, child: widget.child),
-      if (snapshot != null)
-        Positioned.fill(
-          child: IgnorePointer(
-            child: FadeTransition(
-              opacity: ReverseAnimation(CurvedAnimation(parent: _fade, curve: Curves.easeInOutCubic)),
-              child: RawImage(image: snapshot, fit: BoxFit.fill),
+    return Stack(
+        alignment: Alignment.topLeft,
+        textDirection: TextDirection.ltr,
+        children: [
+          RepaintBoundary(key: _boundary, child: widget.child),
+          if (snapshot != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: FadeTransition(
+                  opacity: ReverseAnimation(CurvedAnimation(
+                      parent: _fade, curve: Curves.easeInOutCubic)),
+                  child: RawImage(image: snapshot, fit: BoxFit.fill),
+                ),
+              ),
             ),
-          ),
-        ),
-    ]);
+        ]);
   }
 }

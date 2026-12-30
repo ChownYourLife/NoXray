@@ -14,6 +14,9 @@ import (
 	"github.com/xtls/xray-core/core"
 )
 
+// Overridden by build.sh from the Flutter pubspec.
+var AppVersion = "1.1.3"
+
 func main() {
 	dataDir := flag.String("data", "/etc/noxray", "directory for persistent state.json")
 	assetsDir := flag.String("assets", "/usr/share/noxray", "directory containing geoip.dat and geosite.dat")
@@ -37,7 +40,7 @@ func main() {
 	}
 
 	if *showVersion {
-		fmt.Printf("noxray-openwrt (Xray-core %s)\n", core.Version())
+		fmt.Printf("noxray-openwrt %s (Xray-core %s)\n", AppVersion, core.Version())
 		return
 	}
 
@@ -108,7 +111,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("NoXray OpenWrt listening on %s (Xray %s, tproxy=%v)", *listenAddr, core.Version(), !*noTProxy)
+		log.Printf("NoXray OpenWrt %s listening on %s (Xray %s, tproxy=%v)", AppVersion, *listenAddr, core.Version(), !*noTProxy)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("http server: %v", err)
 		}

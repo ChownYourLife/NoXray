@@ -41,6 +41,13 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 	mux.HandleFunc("GET /style.css", serveAsset("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /i18n.js", serveAsset("i18n.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /routing.js", serveAsset("routing.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /liquid-glass.js", serveAsset("liquid-glass.js", "application/javascript; charset=utf-8"))
+	vendorFS, _ := fs.Sub(uiFS, "vendor")
+	vendorHandler := http.StripPrefix("/vendor/", http.FileServer(http.FS(vendorFS)))
+	mux.HandleFunc("GET /vendor/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		vendorHandler.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("GET /app.js", serveAsset("app.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
@@ -50,6 +57,41 @@ func NewWebHandler(store *Store, engine *Engine) http.Handler {
 
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, engine.Status())
+	})
+
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, engine.UpdateStatus())
+	})
+	updateError := func(w http.ResponseWriter, err error) {
+		code := http.StatusBadGateway
+		switch err {
+		case errUpdateBusy:
+			code = http.StatusConflict
+		case errProxyRequired, errUpdateUnavailable:
+			code = http.StatusBadRequest
+		case errUpdateStorage, errUpdateRestart:
+			code = http.StatusInternalServerError
+		}
+		writeError(w, code, err)
+	}
+	mux.HandleFunc("POST /api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if err := engine.CheckUpdate(r.Context()); err != nil {
+			updateError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, engine.UpdateStatus())
+	})
+	mux.HandleFunc("POST /api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+		if err := engine.ApplyUpdate(ctx); err != nil {
+			updateError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"update": engine.UpdateStatus(), "restarting": true})
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 	})
 
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {

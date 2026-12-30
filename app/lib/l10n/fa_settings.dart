@@ -24,6 +24,8 @@ const faSettings = <String, String>{
   'Connect': 'اتصال',
   'Disconnect': 'قطع اتصال',
   'Import': 'وارد کردن',
+  'Expand tools': 'نمایش ابزارها',
+  'Collapse tools': 'پنهان کردن ابزارها',
   'Import from clipboard': 'وارد کردن از کلیپ‌بورد',
   'Test all': 'تست همه',
   'Test delay': 'تست تأخیر',
@@ -100,6 +102,12 @@ const faSettings = <String, String>{
   "Captures every app's IPv4 traffic, including apps that ignore the proxy settings. A protected copy of Xray runs as root through the helper.":
       'ترافیک IPv4 همهٔ برنامه‌ها را می‌گیرد، حتی برنامه‌هایی که تنظیمات پروکسی را نادیده می‌گیرند. یک نسخهٔ محافظت‌شده از Xray با دسترسی root از طریق ابزار کمکی اجرا می‌شود.',
   'Interface': 'رابط شبکه',
+  'TUN interface address': 'آدرس رابط TUN',
+  'Use an unused IPv4 subnet. Do not use the router address or overlap the physical LAN.': 'از یک زیرشبکهٔ IPv4 استفاده‌نشده استفاده کنید. آدرس روتر را وارد نکنید و با شبکهٔ فیزیکی هم‌پوشانی نداشته باشد.',
+  'Use a different IPv4 address with prefix, like 198.18.0.1/30.': 'یک آدرس IPv4 متفاوت با پیشوند وارد کنید، مثل 198.18.0.1/30.',
+  'TUN DNS address': 'آدرس DNS در TUN',
+  'IPv4 address that NoXray uses for DNS inside the virtual interface.': 'آدرس IPv4 که NoXray برای DNS داخل رابط مجازی استفاده می‌کند.',
+  'Use a different valid IPv4 address.': 'یک آدرس IPv4 معتبر و متفاوت وارد کنید.',
   'If this one is taken, NoXray uses the next free utunN.':
       'اگر این رابط در حال استفاده باشد، NoXray از utunN آزاد بعدی استفاده می‌کند.',
   'Use utun followed by a number, like utun217.': 'از utun و پس از آن یک عدد استفاده کنید، مثل utun217.',
@@ -211,6 +219,10 @@ const faSettings = <String, String>{
   'Plain DNS servers that look up your server addresses. Leave it empty to use 1.1.1.1 and 8.8.8.8.': 'سرورهای DNS ساده‌ای که نشانی سرورهای شما را پیدا می‌کنند. برای استفاده از 1.1.1.1 و 8.8.8.8 خالی بگذارید.',
   'Extra mixed ports': 'پورت‌های ترکیبی اضافه',
   'Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server.': 'هر پورت هم SOCKS5 و هم HTTP را پشتیبانی می‌کند و ترافیک را مستقیم به سرور تعیین‌شده می‌فرستد.',
+  'Each port speaks both SOCKS5 and HTTP and sends traffic straight to its assigned server. Set Listen IP to bind one port to a specific local address.':
+      'هر پورت هم SOCKS5 و هم HTTP را پشتیبانی می‌کند و ترافیک را مستقیم به سرور تعیین‌شده می‌فرستد. برای بستن یک پورت به یک نشانی محلی مشخص، آدرس IP شنود را تنظیم کنید.',
+  'Listen IP': 'آدرس IP شنود',
+  'Enter a valid IP address.': 'یک آدرس IP معتبر وارد کنید.',
   'Add port': 'افزودن پورت',
   'Port {0} is already used in Local proxy.': 'پورت {0} از قبل در پروکسی محلی استفاده شده است.',
   'Hide leak test & history': 'پنهان کردن آزمایش نشت و تاریخچه',

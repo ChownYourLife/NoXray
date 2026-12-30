@@ -38,6 +38,9 @@ type TrafficPoint struct {
 }
 
 type StatusSnapshot struct {
+	AppVersion         string         `json:"appVersion"`
+	Arch               string         `json:"arch"`
+	Update             UpdateStatus   `json:"update"`
 	Connected          bool           `json:"connected"`
 	Connecting         bool           `json:"connecting"`
 	Degraded           bool           `json:"degraded"`
@@ -75,6 +78,7 @@ type instanceStarter func(cfg *core.Config, st State) (*core.Instance, error)
 type instanceHealthProbe func(inst *core.Instance) error
 
 type Engine struct {
+	updater    routerUpdater
 	store      *Store
 	geo        *GeoIndex
 	logs       *LogHub
@@ -175,6 +179,7 @@ func NewEngine(store *Store, assetsDir string, tproxyPort int, noTProxy bool) *E
 	xlog.RegisterHandler(logs)
 
 	e := &Engine{
+		updater:          routerUpdater{ops: defaultUpdaterOps()},
 		store:            store,
 		geo:              NewGeoIndex(assetsDir),
 		logs:             logs,
@@ -905,6 +910,7 @@ func (e *Engine) Status() StatusSnapshot {
 	}
 
 	snap := StatusSnapshot{
+		AppVersion: AppVersion, Arch: openwrtArch(), Update: e.UpdateStatus(),
 		Connected:          e.connected,
 		Connecting:         e.connecting,
 		Degraded:           degraded,

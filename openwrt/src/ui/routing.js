@@ -270,7 +270,7 @@ function openRuleModal(rule) {
   const groupButtons=Object.keys(routeLabels).map(kind=>`<button type="button" class="kind-choice tint-${routeTarget({kind}).color}" data-kind="${kind}" onclick="chooseKind('${kind}')">${routeIcon(kind)}${t(routeLabels[kind])}</button>`).join("");
   const input=(key,id,placeholder,lines=2)=>`<label class="field"><span>${t(key)}</span><textarea rows="${lines}" dir="ltr" spellcheck="false" id="${id}" placeholder="${placeholder}"></textarea></label>`;
   openModal(`
-    <div class="rule-builder" role="dialog" aria-modal="true" aria-labelledby="builderTitle">
+    <div class="rule-builder">
       <header><h3 id="builderTitle">${t(rule?"editRule":"newRule")}</h3>
         <button class="rule-tool" aria-label="${t("cancel")}" onclick="closeModal()">${routeIcon("close")}</button></header>
       <div class="builder-body">

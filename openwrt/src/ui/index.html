@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="nx-backdrop" aria-hidden="true"></div>
 <div class="shell">
   <!-- Floating Liquid Glass Sidebar -->
   <aside class="sidebar" id="sidebar">
@@ -31,6 +32,7 @@
     </div>
 
     <nav class="nav" id="sideNav">
+      <span class="nav-lens" aria-hidden="true"></span>
       <button class="nav-item active" data-sec="dashboard">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
         <span data-i18n="navDashboard">Dashboard</span>
@@ -106,14 +108,18 @@
               <span class="nx-slider"></span>
             </span>
           </label>
-          <div class="glass-group">
-            <button onclick="openImportModal()">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-              <span data-i18n="importBtn">Import</span>
+          <div class="glass-group" data-glass-morph data-morph-expanded="true" data-morph-gap="16" data-morph-spacing="12">
+            <button type="button" aria-expanded="true" aria-label="Collapse tools" data-tool="collapseTools">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
             </button>
-            <button id="dashTestAllBtn" onclick="testAll()">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
-              <span data-i18n="testAll">Test all</span>
+            <button type="button" aria-label="Import" data-tool="importBtn" onclick="openImportModal()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+            </button>
+            <button type="button" aria-label="Test all" data-tool="testAll" id="dashTestAllBtn" onclick="testAll()" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+            </button>
+            <button type="button" aria-label="Servers" data-tool="navServers" onclick="go('servers')">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.1M7 17h.1"/></svg>
             </button>
           </div>
         </div>
@@ -156,9 +162,9 @@
         <div class="hero-right">
           <div class="capture-label" data-i18n="captureLabel">Capture</div>
           <div class="seg" id="captureSeg">
-            <button class="active" onclick="connectAuto()" data-i18n="autoFastest">Auto</button>
-            <button id="fastestBtn" onclick="useFastest()" data-i18n="useFastest">Use fastest</button>
-            <button onclick="go('servers')" data-i18n="pickServer">Pick server</button>
+            <button class="active" onclick="connectAuto()"><span data-i18n="autoFastest">Auto</span></button>
+            <button id="fastestBtn" onclick="useFastest()"><span data-i18n="useFastest">Use fastest</span></button>
+            <button onclick="go('servers')"><span data-i18n="pickServer">Pick server</span></button>
           </div>
           <div class="capture-desc" id="captureDesc" data-i18n="captureDesc">All LAN traffic goes through NoXray via OpenWrt nftables TPROXY.</div>
         </div>
@@ -173,9 +179,9 @@
             <h2 class="nx-card-title" data-i18n="navRouting">Routing</h2>
           </div>
           <div class="seg" id="dashModeSeg">
-            <button data-mode="rule" onclick="setRoutingMode('rule')" data-i18n="modeRule">Rules</button>
-            <button data-mode="global" onclick="setRoutingMode('global')" data-i18n="modeGlobal">Global</button>
-            <button data-mode="direct" onclick="setRoutingMode('direct')" data-i18n="modeDirect">Direct</button>
+            <button data-mode="rule" onclick="setRoutingMode('rule')"><span data-i18n="modeRule">Rules</span></button>
+            <button data-mode="global" onclick="setRoutingMode('global')"><span data-i18n="modeGlobal">Global</span></button>
+            <button data-mode="direct" onclick="setRoutingMode('direct')"><span data-i18n="modeDirect">Direct</span></button>
           </div>
           <div class="sec-text" id="dashModeDesc" style="margin-top:10px"></div>
           <div class="tint-pills">
@@ -311,8 +317,8 @@
       <div class="toolbar">
         <input type="search" id="serverSearch" class="nx-input" placeholder="Search servers…" data-i18n-ph="searchServers" oninput="renderServers()">
         <div class="seg seg-compact" id="serverGroupSeg">
-          <button class="active" data-group="sub" onclick="setServerGroupMode('sub')" data-i18n="groupBySub">By subscription</button>
-          <button data-group="flat" onclick="setServerGroupMode('flat')" data-i18n="groupFlat">Flat</button>
+          <button class="active" data-group="sub" onclick="setServerGroupMode('sub')"><span data-i18n="groupBySub">By subscription</span></button>
+          <button data-group="flat" onclick="setServerGroupMode('flat')"><span data-i18n="groupFlat">Flat</span></button>
         </div>
         <select id="serverSort" class="nx-select" onchange="renderServers()">
           <option value="manual" data-i18n="sortManual">Manual order</option>
@@ -336,7 +342,7 @@
           <button class="btn primary" onclick="openSubModal()" data-i18n="addSub">+ Add subscription</button>
         </div>
       </div>
-      <div class="nx-card list-card" id="subsList"></div>
+      <div class="nx-card list-card"><div id="subsList"></div></div>
     </section>
 
     <!-- 4. CHAINS & GROUPS -->
@@ -352,7 +358,7 @@
           <button class="btn primary" onclick="openChainModal('chain')" data-i18n="newChain">+ Proxy chain</button>
         </div>
       </div>
-      <div class="nx-card list-card" id="chainsList"></div>
+      <div class="nx-card list-card"><div id="chainsList"></div></div>
     </section>
 
     <!-- 5. ROUTING -->
@@ -368,9 +374,9 @@
       <div class="nx-card route-map">
         <div id="routeModes">
           <div class="seg" id="routingModeSeg">
-            <button data-mode="rule" onclick="setRoutingMode('rule')" data-i18n="modeRule">Rules</button>
-            <button data-mode="global" onclick="setRoutingMode('global')" data-i18n="modeGlobal">Global</button>
-            <button data-mode="direct" onclick="setRoutingMode('direct')" data-i18n="modeDirect">Direct</button>
+            <button data-mode="rule" onclick="setRoutingMode('rule')"><span data-i18n="modeRule">Rules</span></button>
+            <button data-mode="global" onclick="setRoutingMode('global')"><span data-i18n="modeGlobal">Global</span></button>
+            <button data-mode="direct" onclick="setRoutingMode('direct')"><span data-i18n="modeDirect">Direct</span></button>
           </div>
           <span id="routeModeHint" class="sec-text"></span>
         </div>
@@ -422,15 +428,15 @@
           </select>
         </div>
       </div>
-      <div class="nx-card list-card" id="rulesList"></div>
-      <details class="nx-card route-devices">
+      <div class="nx-card list-card"><div id="rulesList"></div></div>
+      <div class="nx-card"><details class="route-devices">
         <summary><strong data-i18n="lanDevices">LAN devices</strong> <span class="badge" id="deviceCount"></span></summary>
         <div class="card-head">
           <span class="muted" data-i18n="lanDevicesSub"></span>
           <button class="btn sm" onclick="loadDevices()" data-i18n="refresh">Refresh</button>
         </div>
         <div id="devicesList"></div>
-      </details>
+      </details></div>
     </section>
 
     <!-- 6. CONNECTIONS -->
@@ -455,7 +461,7 @@
         </select>
       </div>
       <div class="nx-card table-card">
-        <table class="tbl">
+        <div class="table-scroll"><table class="tbl">
           <thead>
             <tr>
               <th data-i18n="colTime">Time</th>
@@ -466,7 +472,7 @@
             </tr>
           </thead>
           <tbody id="connsBody"></tbody>
-        </table>
+        </table></div>
       </div>
     </section>
 
@@ -494,7 +500,7 @@
           <option value="debug">Debug</option>
         </select>
       </div>
-      <div class="nx-card log-card" id="logsBox"></div>
+      <div class="nx-card log-card"><div id="logsBox"></div></div>
     </section>
 
     <!-- 8. SETTINGS -->
@@ -634,6 +640,33 @@
           </div>
         </div>
       </div>
+      <section class="nx-card" id="aboutUpdateCard" aria-labelledby="aboutUpdateTitle">
+        <div class="card-head">
+          <div>
+            <h2 class="nx-card-title" id="aboutUpdateTitle" data-i18n="setAboutUpdates">About &amp; Updates</h2>
+            <div class="update-head-meta">
+              <bdi dir="ltr" id="aboutAppVersion"></bdi>
+              <span class="badge blue" dir="ltr" id="aboutArchBadge"></span>
+              <bdi dir="ltr" id="aboutCoreVersion"></bdi>
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="btn" id="checkUpdateBtn" type="button" onclick="checkUpdates()" data-i18n="checkUpdates">Check for updates</button>
+            <button class="btn primary" id="applyUpdateBtn" type="button" onclick="promptApplyUpdate()" aria-controls="updateConfirmBox" aria-expanded="false" data-i18n="updateNow" hidden>Update now</button>
+            <a class="btn" id="releaseNotesLink" target="_blank" rel="noopener noreferrer" hidden></a>
+          </div>
+        </div>
+        <div id="updateStatusText" class="update-status" role="status" aria-live="polite"></div>
+        <progress id="updateProgress" aria-labelledby="updateStatusText" hidden></progress>
+        <div id="updateMetaText" class="muted"></div>
+        <div class="update-confirm" id="updateConfirmBox" hidden>
+          <div id="updateWarning"></div>
+          <div class="row-actions">
+            <button class="btn" type="button" id="cancelUpdateBtn" onclick="cancelApplyUpdate()" data-i18n="cancel">Cancel</button>
+            <button class="btn primary" type="button" id="confirmUpdateBtn" aria-describedby="updateWarning" onclick="confirmApplyUpdate()" data-i18n="installRestart">Install and restart</button>
+          </div>
+        </div>
+      </section>
       <div class="save-bar">
         <button class="btn primary" onclick="saveAllSettings()" data-i18n="saveSettings">Save &amp; Apply Settings</button>
       </div>
@@ -641,6 +674,7 @@
   </main>
 
   <nav class="bottom-nav" id="bottomNav">
+    <span class="nav-lens" aria-hidden="true"></span>
     <button data-sec="dashboard" class="active">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
       <span data-i18n="mobileHome">Home</span>
@@ -698,11 +732,14 @@
 </div>
 
 <div class="modal-bg" id="modalBg" onclick="if(event.target===this)closeModal()">
-  <div class="modal" id="modalBox"></div>
+  <div class="modal" id="modalBox" role="dialog" aria-modal="true" tabindex="-1">
+    <div id="modalContent"></div>
+  </div>
 </div>
 
 <script src="/i18n.js"></script>
 <script src="/routing.js"></script>
+<script src="/liquid-glass.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

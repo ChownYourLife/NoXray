@@ -19,6 +19,43 @@ import 'package:noxray/ui/theme.dart';
 import 'package:noxray/ui/widgets.dart';
 
 void main() {
+  testWidgets('dashboard tools merge, reverse and remain usable on a phone', (tester) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Paths.base = Directory.systemTemp.createTempSync('noxray-morph').path;
+    final state = AppState()..ready = true;
+    addTearDown(state.dispose);
+    await tester.pumpWidget(AppScope(
+        state: state,
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: const Scaffold(body: DashboardPage()),
+        )));
+    await tester.pumpAndSettle();
+    final tools = find.byType(GlassMorph);
+    final rect = tester.getRect(tools);
+    expect(rect.size, const Size(248, 50));
+    expect(tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.speed_rounded).first).onPressed, isNull);
+    await tester.tap(find.byTooltip('Collapse tools'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    final surfaces = find.descendant(of: tools, matching: find.byType(GlassSurface));
+    expect(tester.widgetList<GlassSurface>(surfaces).where((s) => s.materialize > 0), hasLength(1));
+    await tester.tap(find.byTooltip('Expand tools'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tools), rect);
+    await tester.tap(find.byTooltip('Collapse tools'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('Expand tools')), rect.center);
+    await tester.tapAt(rect.center);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: tools, matching: find.byTooltip('Import')));
+    await tester.pumpAndSettle();
+    expect(find.text('From a file…'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, skip: !NX.glass);
+
   testWidgets('keyboard-only user can open Import menu, navigate with arrows, and activate an action', (tester) async {
     tester.view.physicalSize = const Size(1280, 860);
     tester.view.devicePixelRatio = 1;
@@ -40,14 +77,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Move keyboard focus directly onto the Import button (no mouse or clipboard shortcut).
-    final importButtonFinder = find.ancestor(
-      of: find.text('Import').first,
-      matching: find.byWidgetPredicate((w) => w is OutlinedButton),
-    );
+    final importButtonFinder = NX.glass
+        ? find.widgetWithIcon(IconButton, Icons.content_paste_rounded)
+        : find.ancestor(of: find.text('Import').first, matching: find.byWidgetPredicate((w) => w is OutlinedButton));
     expect(importButtonFinder, findsOneWidget);
-    final importFocusFinder = find.descendant(of: importButtonFinder, matching: find.byType(Focus)).first;
-    final focusWidget = tester.widget<Focus>(importFocusFinder);
-    final focusNode = focusWidget.focusNode ?? Focus.of(tester.element(find.text('Import').first));
+    final label = NX.glass ? find.byIcon(Icons.content_paste_rounded) : find.text('Import').first;
+    final focusNode = Focus.of(tester.element(label), createDependency: false);
     focusNode.requestFocus();
     await tester.pump();
 
@@ -105,8 +140,8 @@ void main() {
       matching: find.byType(Focus),
     );
     expect(foxFocusFinder, findsAtLeastNWidgets(1));
-    final foxNode = tester.widget<Focus>(foxFocusFinder.first).focusNode ??
-        Focus.of(tester.element(find.byType(FoxMark)));
+    final foxNode =
+        tester.widget<Focus>(foxFocusFinder.first).focusNode ?? Focus.of(tester.element(find.byType(FoxMark)));
     foxNode.requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -174,12 +209,7 @@ void main() {
     final ringFinder = find.descendant(
       of: find.byType(GlassSwitch),
       matching: find.byWidgetPredicate(
-        (w) =>
-            w is Positioned &&
-            w.left == -3 &&
-            w.right == -3 &&
-            w.top == -3 &&
-            w.bottom == -3,
+        (w) => w is Positioned && w.left == -3 && w.right == -3 && w.top == -3 && w.bottom == -3,
       ),
     );
     expect(ringFinder, findsOneWidget);
@@ -297,9 +327,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Initially off.
-    GlassSwitch plainSwitch() => tester
-        .widgetList<GlassSwitch>(find.byType(GlassSwitch))
-        .firstWhere((s) => s.semanticLabel == 'Plain look');
+    GlassSwitch plainSwitch() =>
+        tester.widgetList<GlassSwitch>(find.byType(GlassSwitch)).firstWhere((s) => s.semanticLabel == 'Plain look');
     expect(plainSwitch().value, isFalse);
 
     // Auto fallback activates plain look -> guard detaches and Settings switch reflects ON.
@@ -419,8 +448,7 @@ void main() {
     expect(find.text('Replace'), findsOneWidget);
   });
 
-  testWidgets('Dashboard leak test card renders labeled Proxy exit, OS DNS, IPv6, and WebRTC sections',
-      (tester) async {
+  testWidgets('Dashboard leak test card renders labeled Proxy exit, OS DNS, IPv6, and WebRTC sections', (tester) async {
     tester.view.physicalSize = const Size(1280, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -434,8 +462,12 @@ void main() {
       country: 'Germany',
       countryCode: 'DE',
       provider: 'ExampleNet',
-      dnsServers: const [DnsServer(ip: '1.1.1.1', country: 'United States', countryCode: 'US', asn: 'AS13335 Cloudflare')],
-      osDnsServers: const [DnsServer(ip: '203.0.113.53', country: 'France', countryCode: 'FR', asn: 'AS64500 Local ISP')],
+      dnsServers: const [
+        DnsServer(ip: '1.1.1.1', country: 'United States', countryCode: 'US', asn: 'AS13335 Cloudflare')
+      ],
+      osDnsServers: const [
+        DnsServer(ip: '203.0.113.53', country: 'France', countryCode: 'FR', asn: 'AS64500 Local ISP')
+      ],
       viaNoXray: true,
       tunMode: false,
       osDnsLeak: true,

@@ -177,6 +177,27 @@ void main() {
         0);
   });
 
+  testWidgets('a folded tool does not paint its cached background over the shared lens', (tester) async {
+    final key = GlobalKey();
+    await tester.pumpWidget(MaterialApp(
+        home: Center(
+            child: RepaintBoundary(
+      key: key,
+      child: const GlassStillBackdrop(
+        painter: _Fill(),
+        child: GlassSurface(materialize: 0, child: SizedBox.square(dimension: 50)),
+      ),
+    ))));
+    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final alpha = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      final pixels = await image.toByteData();
+      image.dispose();
+      return pixels!.getUint8((25 * 50 + 25) * 4 + 3);
+    });
+    expect(alpha, 0);
+  });
+
   testWidgets('NxBackdrop uses a cached image copy across platforms', (tester) async {
     tester.view.physicalSize = const Size(240, 160);
     tester.view.devicePixelRatio = 1;

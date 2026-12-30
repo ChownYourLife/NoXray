@@ -783,6 +783,7 @@ class MuxSettings {
 class MixedPort {
   String id = newId();
   int port = 10810;
+  String listenAddress = '';
   Target target = const Target.node('');
   bool enabled = true;
 
@@ -791,12 +792,14 @@ class MixedPort {
   factory MixedPort.fromJson(Json j) => MixedPort()
     ..id = jStr(j, 'id', newId())
     ..port = jInt(j, 'port', 10810)
+    ..listenAddress = jStr(j, 'listenAddress')
     ..target = Target.fromJson(j['target']) ?? const Target.node('')
     ..enabled = jBool(j, 'enabled', true);
 
   Json toJson() => {
         'id': id,
         'port': port,
+        if (listenAddress.trim().isNotEmpty) 'listenAddress': listenAddress.trim(),
         'target': target.toJson(),
         'enabled': enabled,
       };
@@ -897,11 +900,20 @@ class KillSwitchSettings {
 /// TUN mode: a virtual network interface captures every app's IPv4 traffic, including apps that
 /// ignore the system proxy (games, CLI tools, updaters).
 class TunSettings {
+  static const defaultInterfaceAddress = '198.18.0.1/30';
+  static const defaultDNSAddress = '198.18.0.2';
+
   bool enabled = false;
   int mtu = 1500;
 
   /// Preferred utun interface; the next free utunN is used if it's taken.
   String interfaceName = 'utun217';
+
+  /// IPv4 address and prefix assigned to the virtual interface.
+  String interfaceAddress = defaultInterfaceAddress;
+
+  /// IPv4 address used by the system resolver inside the TUN.
+  String dnsAddress = defaultDNSAddress;
 
   /// Plain DNS servers used to look up server addresses. Empty = the network's own DNS.
   String bootstrapDNS = '';
@@ -916,15 +928,39 @@ class TunSettings {
   /// "utun" followed by 1-4 digits.
   static bool isValidInterfaceName(String name) => RegExp(r'^utun\d{1,4}$').hasMatch(name);
 
+  static bool isValidIPv4Address(String value) {
+    final parts = value.trim().split('.');
+    return parts.length == 4 && parts.every((part) {
+      final number = int.tryParse(part);
+      return number != null && number >= 0 && number <= 255;
+    });
+  }
+
+  static bool isValidInterfaceAddress(String value) {
+    final parts = value.trim().split('/');
+    final prefix = parts.length == 2 ? int.tryParse(parts[1]) : null;
+    return parts.length == 2 && isValidIPv4Address(parts[0]) && prefix != null && prefix >= 1 && prefix <= 31;
+  }
+
   factory TunSettings.fromJson(Json j) => TunSettings()
     ..enabled = jBool(j, 'enabled', false)
     ..mtu = jInt(j, 'mtu', 1500)
     ..interfaceName = jStr(j, 'interfaceName', 'utun217')
+    ..interfaceAddress = jStr(j, 'interfaceAddress', defaultInterfaceAddress)
+    ..dnsAddress = jStr(j, 'dnsAddress', defaultDNSAddress)
     ..bootstrapDNS = jStr(j, 'bootstrapDNS')
     ..apps = jStrList(j, 'apps');
 
   Json toJson() =>
-      {'enabled': enabled, 'mtu': mtu, 'interfaceName': interfaceName, 'bootstrapDNS': bootstrapDNS, 'apps': apps};
+      {
+        'enabled': enabled,
+        'mtu': mtu,
+        'interfaceName': interfaceName,
+        'interfaceAddress': interfaceAddress,
+        'dnsAddress': dnsAddress,
+        'bootstrapDNS': bootstrapDNS,
+        'apps': apps
+      };
 }
 
 /// How traffic reaches Xray while connected (desktop).

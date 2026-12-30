@@ -18,7 +18,14 @@ class ConfigBuildError extends NxError {
 /// The elevated Xray owns the adapter and forwards flows to [inboundPort].
 /// The user's Xray routes them and answers the system resolver's DNS queries.
 class TunContext {
-  const TunContext({required this.inboundPort, required this.bindInterface, required this.bootstrapDNS, this.directPort});
+  const TunContext({
+    required this.inboundPort,
+    required this.bindInterface,
+    required this.bootstrapDNS,
+    this.directPort,
+    this.interfaceAddress = TunSettings.defaultInterfaceAddress,
+    this.dnsAddress = TunSettings.defaultDNSAddress,
+  });
 
   /// Local SOCKS port the TUN frontend forwards to.
   final int inboundPort;
@@ -33,6 +40,16 @@ class TunContext {
   /// Plain DNS servers of the physical network, used to look up server addresses.
   final List<String> bootstrapDNS;
 
+  /// IPv4 address and prefix assigned to the virtual interface.
+  final String interfaceAddress;
+
+  /// IPv4 address used by the system resolver inside the TUN.
+  final String dnsAddress;
+
+  static bool isValidIPv4Address(String value) => TunSettings.isValidIPv4Address(value);
+
+  static bool isValidInterfaceAddress(String value) => TunSettings.isValidInterfaceAddress(value);
+
   // Xray treats IPv4-mapped IPv6 addresses as IPv4, including the tunnel's own DNS.
   static InternetAddress? _ip(String host) {
     final bytes = InternetAddress.tryParse(host.trimChars('[]'))?.rawAddress;
@@ -44,16 +61,21 @@ class TunContext {
   }
 
   /// The TUN itself and local resolver stubs can forward straight back into Xray.
-  static List<String> usableDNS(Iterable<String> values) => values
+  static List<String> usableDNS(Iterable<String> values,
+      {String? tunnelDNSAddress, String? tunnelInterfaceAddress}) => values
       .map((s) => s.trim())
       .where((s) => !s.contains('%'))
       .map(_ip)
       .whereType<InternetAddress>()
       .where((ip) => !ip.isLoopback && !(ip.isLinkLocal && ip.address.contains(':')) && !ip.isMulticast && ip.rawAddress.any((b) => b != 0))
       .map((ip) => ip.address)
-      .where((s) => s != XrayConfigBuilder.tunDNSAddress && s != '198.18.0.1')
+      .where((s) => s != (tunnelDNSAddress ?? defaultDNSAddress) &&
+          s != (tunnelInterfaceAddress ?? defaultInterfaceAddress).split('/').first)
       .toSet()
       .toList();
+
+  static const defaultInterfaceAddress = TunSettings.defaultInterfaceAddress;
+  static const defaultDNSAddress = TunSettings.defaultDNSAddress;
 }
 
 /// Generates Xray-core JSON configs from NoXray's model. Field names work with current cores
@@ -82,7 +104,7 @@ class XrayConfigBuilder {
   static const _fallbackTag = 'proxy~fallback';
 
   /// The address the system resolver is pointed at in TUN mode (inside the TUN's 198.18.0.0/30).
-  static const tunDNSAddress = '198.18.0.2';
+  static const tunDNSAddress = TunContext.defaultDNSAddress;
 
   final AppStore store;
   final GeoAssetIndex? assets;
@@ -111,6 +133,7 @@ class XrayConfigBuilder {
 
   AppSettings get _settings => store.settings;
   RoutingSettings get _routing => store.routing;
+  String get _tunDNSAddress => _tun?.dnsAddress ?? tunDNSAddress;
 
   // Desktop per-app TUN shares DNS with apps that never reach Xray to undo a fake IP.
   bool get _forwardDNS => _settings.dns.forwardToProxy && _routing.mode != RoutingMode.direct &&
@@ -166,6 +189,11 @@ class XrayConfigBuilder {
         }
       }
       if (tun != null) {
+        if (!TunContext.isValidInterfaceAddress(tun.interfaceAddress) ||
+            !TunContext.isValidIPv4Address(tun.dnsAddress) ||
+            tun.interfaceAddress.split('/').first == tun.dnsAddress) {
+          throw ConfigBuildError('TUN interface and DNS addresses must be valid, different IPv4 addresses.');
+        }
         if (!_validPort(tun.inboundPort) || seenPorts.contains(tun.inboundPort) || seenPorts.contains(tun.directPort)) {
           throw ConfigBuildError('The TUN forwarding port clashes with the local proxy ports.');
         }
@@ -1058,7 +1086,15 @@ class XrayConfigBuilder {
 
   List<Json> _inbounds(List<(MixedPort, String, String)> activeMixed) {
     final inbound = _settings.inbound;
-    final listen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    final defaultListen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
+    String listenAddress(MixedPort mixed) {
+      final address = mixed.listenAddress.trim();
+      if (address.isEmpty) return defaultListen;
+      if (InternetAddress.tryParse(address) == null) {
+        throw ConfigBuildError('Mixed proxy listen address must be a valid IP address.');
+      }
+      return address;
+    }
     Json sniffing({bool captured = false}) => {
           'enabled': captured || inbound.sniffing || _fakeDNS,
           if (_fakeDNS && !captured && !inbound.sniffing) 'metadataOnly': true,
@@ -1069,7 +1105,7 @@ class XrayConfigBuilder {
       // Not on Android: SOCKS has no password here, and any app could use it (see localProxyPassword).
       if (!_vpn) {
         'tag': socksInboundTag,
-        'listen': listen,
+        'listen': defaultListen,
         'port': inbound.socksPort,
         'protocol': 'mixed', // SOCKS5 and HTTP on the same port
         'settings': {'auth': 'noauth', 'udp': true},
@@ -1078,7 +1114,7 @@ class XrayConfigBuilder {
       {
         'tag': httpInboundTag,
         // Mode 0600 keeps the socket to NoXray's own user (its app sandbox on Android).
-        'listen': _socketDir == null ? listen : '$_socketDir/http.sock,0600',
+        'listen': _socketDir == null ? defaultListen : '$_socketDir/http.sock,0600',
         'port': _socketDir == null ? inbound.httpPort : 0,
         // Android keeps a password-protected HTTP proxy on a socket; desktop takes SOCKS5 here too.
         'protocol': _vpn ? 'http' : 'mixed',
@@ -1092,7 +1128,7 @@ class XrayConfigBuilder {
       for (final (mp, inTag, _) in activeMixed)
         {
           'tag': inTag,
-          'listen': listen,
+          'listen': listenAddress(mp),
           'port': mp.port,
           'protocol': 'mixed',
           'settings': {'auth': 'noauth', 'udp': true},
@@ -1212,14 +1248,14 @@ class XrayConfigBuilder {
       if (address is! String) throw ConfigBuildError('Invalid DNS server in the config template.');
       if (address == 'fakedns') continue;
       final ip = TunContext._ip(address);
-      if (ip != null && ip.address != tunDNSAddress && ip.address != '127.0.0.53') continue;
+      if (ip != null && ip.address != _tunDNSAddress && ip.address != '127.0.0.53') continue;
       final url = address.contains('://');
       final uri = Uri.tryParse(url ? address : 'udp://$address');
       if (uri == null || uri.host.isEmpty || uri.hasPort && !_validPort(uri.port)) {
         throw ConfigBuildError('Invalid DNS server. Enter an IP address or DNS URL.');
       }
       final host = TunContext._ip(uri.host)?.address ?? uri.host;
-      if (address.toLowerCase() == 'localhost' || host == tunDNSAddress ||
+      if (address.toLowerCase() == 'localhost' || host == _tunDNSAddress ||
           (host == '127.0.0.53' && (!uri.hasPort || uri.port == 53))) {
         throw ConfigBuildError('This DNS server points back into the TUN. Choose an upstream DNS server.');
       }
@@ -1254,7 +1290,9 @@ class XrayConfigBuilder {
 
   /// Plain-IP DNS servers of the physical network (never empty).
   List<String> _bootstrapDnsServers() {
-    final servers = TunContext.usableDNS(_tun!.bootstrapDNS);
+    final tun = _tun!;
+    final servers = TunContext.usableDNS(tun.bootstrapDNS,
+        tunnelDNSAddress: tun.dnsAddress, tunnelInterfaceAddress: tun.interfaceAddress);
     return servers.isEmpty ? ['1.1.1.1'] : servers.take(3).toList();
   }
 
@@ -1277,7 +1315,7 @@ class XrayConfigBuilder {
     final uri = Uri.tryParse(server.contains('://') ? server : 'udp://$server');
     final host = TunContext._ip(uri?.host ?? server)?.address;
     final stub = host == '127.0.0.53' && (uri == null || !uri.hasPort || uri.port == 53);
-    if (host == tunDNSAddress || (_tun != null && (local || stub))) {
+    if (host == _tunDNSAddress || (_tun != null && (local || stub))) {
       if (direct) return _tun == null ? ['localhost'] : _bootstrapDnsServers();
       _warn('Remote DNS points back into the TUN. Using $_defaultRemoteDNS through the proxy.');
       return [_defaultRemoteDNS];

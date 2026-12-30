@@ -63,7 +63,11 @@ class _ShellState extends State<Shell> {
   /// Whether there were servers at the last build (null until the saved state is loaded).
   bool? _hadServers;
 
-  void _go(Section section) => setState(() => _section = section);
+  void _go(Section section) {
+    if (section == _section) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _section = section);
+  }
 
   Widget _page(AppState state) {
     if (!state.ready) return const Center(child: CircularProgressIndicator());
@@ -81,29 +85,43 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.servers});
+    final state =
+        AppScope.watch(context, const {AppAspect.status, AppAspect.servers});
     // ⌘ on macOS, Ctrl elsewhere.
-    SingleActivator key(LogicalKeyboardKey k) => SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS);
+    SingleActivator key(LogicalKeyboardKey k) =>
+        SingleActivator(k, meta: Platform.isMacOS, control: !Platform.isMacOS);
     const digits = [
-      LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6, LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8,
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+      LogicalKeyboardKey.digit6,
+      LogicalKeyboardKey.digit7,
+      LogicalKeyboardKey.digit8,
     ];
     return ShellNav(
       go: _go,
       child: CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.keyV, meta: true, shift: true): state.importFromClipboard,
-          const SingleActivator(LogicalKeyboardKey.keyV, control: true, shift: true): state.importFromClipboard,
-          for (var i = 0; i < Section.values.length; i++) key(digits[i]): () => _go(Section.values[i]),
+          const SingleActivator(LogicalKeyboardKey.keyV,
+              meta: true, shift: true): state.importFromClipboard,
+          const SingleActivator(LogicalKeyboardKey.keyV,
+              control: true, shift: true): state.importFromClipboard,
+          for (var i = 0; i < Section.values.length; i++)
+            key(digits[i]): () => _go(Section.values[i]),
           key(LogicalKeyboardKey.enter): () {
-            if (state.ready && state.status != ConnStatus.disconnecting) state.toggleConnection();
+            if (state.ready && state.status != ConnStatus.disconnecting) {
+              state.toggleConnection();
+            }
           },
           key(LogicalKeyboardKey.keyT): () {
             if (state.ready && state.store.nodes.isNotEmpty) state.testAll();
           },
           key(LogicalKeyboardKey.keyF): () {
             _go(Section.servers);
-            WidgetsBinding.instance.addPostFrameCallback((_) => serverSearchFocus.requestFocus());
+            WidgetsBinding.instance
+                .addPostFrameCallback((_) => serverSearchFocus.requestFocus());
           },
         },
         child: Focus(autofocus: true, child: _layout(context, state)),
@@ -118,32 +136,47 @@ class _ShellState extends State<Shell> {
       if (_hadServers == false && hasServers) _section = Section.servers;
       _hadServers = hasServers;
     }
-    // Sections cross-fade with a slight settle instead of cutting (a plain short fade with Reduce Motion).
+    // Keep just one page under the pointer. Overlapping glass pages sample each
+    // other during a cross-fade and keep old controls alive until it finishes.
+    final compact = isCompact(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final page = AnimatedSwitcher(
-      duration: Duration(milliseconds: reduceMotion ? 150 : 240),
-      // Android and Windows: only the new page fades in. Fading both drew two whole pages offscreen each frame.
-      layoutBuilder: NX.frugalGpu ? (current, previous) => current! : AnimatedSwitcher.defaultLayoutBuilder,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: reduceMotion
-            ? child
-            : ScaleTransition(scale: Tween(begin: 0.985, end: 1.0).animate(animation), child: child),
-      ),
-      child: KeyedSubtree(key: ValueKey(_section), child: _page(state)),
-    );
+    final page = NX.glass && !compact
+        ? _page(state)
+        : AnimatedSwitcher(
+            duration: Duration(milliseconds: reduceMotion ? 150 : 240),
+            // Android and Windows: only the new page fades in. Fading both drew two whole pages offscreen each frame.
+            layoutBuilder: NX.frugalGpu
+                ? (current, previous) => current!
+                : AnimatedSwitcher.defaultLayoutBuilder,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: reduceMotion
+                  ? child
+                  : ScaleTransition(
+                      scale: Tween(begin: 0.985, end: 1.0).animate(animation),
+                      child: child),
+            ),
+            child: KeyedSubtree(key: ValueKey(_section), child: _page(state)),
+          );
     final content = Stack(children: [
       Positioned.fill(child: page),
       const Align(
         alignment: Alignment.bottomCenter,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [ClipboardOfferBar(), BannerView()]),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [ClipboardOfferBar(), BannerView()]),
       ),
     ]);
 
-    if (isCompact(context)) {
-      const primary = [Section.dashboard, Section.servers, Section.subscriptions, Section.routing];
+    if (compact) {
+      const primary = [
+        Section.dashboard,
+        Section.servers,
+        Section.subscriptions,
+        Section.routing
+      ];
       final index = primary.indexOf(_section);
       if (NX.glass) return _glassCompact(context, page, primary, index);
       return Scaffold(
@@ -158,8 +191,12 @@ class _ShellState extends State<Shell> {
             }
           },
           destinations: [
-            for (final s in primary) NavigationDestination(icon: Icon(s.icon), label: s == Section.dashboard ? tr('Home') : s.title),
-            NavigationDestination(icon: const Icon(Icons.more_horiz), label: tr('More')),
+            for (final s in primary)
+              NavigationDestination(
+                  icon: Icon(s.icon),
+                  label: s == Section.dashboard ? tr('Home') : s.title),
+            NavigationDestination(
+                icon: const Icon(Icons.more_horiz), label: tr('More')),
           ],
         ),
       );
@@ -170,13 +207,23 @@ class _ShellState extends State<Shell> {
       // background, its corners concentric with the window's.
       return Scaffold(
         body: Stack(children: [
-          PositionedDirectional(start: _Sidebar.width + 16, end: 0, top: 0, bottom: 0, child: content),
-          if (Platform.isMacOS)
-            const Positioned(left: 0, right: 0, top: 0, height: 24, child: DragToMoveArea(child: SizedBox.expand())),
           PositionedDirectional(
-            start: 8,
-            top: 8,
-            bottom: 8,
+              start: _Sidebar.width + 20,
+              end: 10,
+              top: 10,
+              bottom: 10,
+              child: content),
+          if (Platform.isMacOS)
+            const Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 24,
+                child: DragToMoveArea(child: SizedBox.expand())),
+          PositionedDirectional(
+            start: 10,
+            top: 10,
+            bottom: 10,
             width: _Sidebar.width,
             child: _Sidebar(section: _section, onSelect: _go),
           ),
@@ -191,7 +238,13 @@ class _ShellState extends State<Shell> {
         Expanded(
           child: Stack(children: [
             Positioned.fill(child: content),
-            if (Platform.isMacOS) const Positioned(left: 0, right: 0, top: 0, height: 24, child: DragToMoveArea(child: SizedBox.expand())),
+            if (Platform.isMacOS)
+              const Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: 24,
+                  child: DragToMoveArea(child: SizedBox.expand())),
           ]),
         ),
       ]),
@@ -199,14 +252,17 @@ class _ShellState extends State<Shell> {
   }
 
   /// Phones, Liquid Glass: content runs edge to edge under a floating glass tab bar.
-  Widget _glassCompact(BuildContext context, Widget page, List<Section> primary, int index) {
+  Widget _glassCompact(
+      BuildContext context, Widget page, List<Section> primary, int index) {
     final media = MediaQuery.of(context);
     const barSpace = 62.0 + 12 + 8;
     return Scaffold(
       body: Stack(children: [
         Positioned.fill(
           child: MediaQuery(
-            data: media.copyWith(padding: media.padding.copyWith(bottom: media.padding.bottom + barSpace)),
+            data: media.copyWith(
+                padding: media.padding
+                    .copyWith(bottom: media.padding.bottom + barSpace)),
             child: SafeArea(bottom: false, child: page),
           ),
         ),
@@ -214,7 +270,9 @@ class _ShellState extends State<Shell> {
           left: 0,
           right: 0,
           bottom: media.padding.bottom + barSpace - 8,
-          child: const Column(mainAxisSize: MainAxisSize.min, children: [ClipboardOfferBar(), BannerView()]),
+          child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [ClipboardOfferBar(), BannerView()]),
         ),
         Positioned(
           left: 14,
@@ -227,12 +285,16 @@ class _ShellState extends State<Shell> {
             child: GlassTabBar(
               items: [
                 for (final s in primary)
-                  GlassTabItem(icon: Icon(s.icon), label: s == Section.dashboard ? tr('Home') : s.title),
-                GlassTabItem(icon: const Icon(Icons.more_horiz), label: tr('More')),
+                  GlassTabItem(
+                      icon: Icon(s.icon),
+                      label: s == Section.dashboard ? tr('Home') : s.title),
+                GlassTabItem(
+                    icon: const Icon(Icons.more_horiz), label: tr('More')),
               ],
               selectedIndex: index < 0 ? primary.length : index,
               selectedColor: NX.blueText,
-              onSelected: (i) => i < primary.length ? _go(primary[i]) : _showMore(context),
+              onSelected: (i) =>
+                  i < primary.length ? _go(primary[i]) : _showMore(context),
             ),
           ),
         ),
@@ -253,9 +315,12 @@ class _ShellState extends State<Shell> {
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
                 child: GlassSurface(
                   large: true,
-                  shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(32)),
+                  shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadius.circular(32)),
                   padding: const EdgeInsets.only(top: 12),
-                  child: Material(type: MaterialType.transparency, child: _moreList(context)),
+                  child: Material(
+                      type: MaterialType.transparency,
+                      child: _moreList(context)),
                 ),
               ),
             )
@@ -263,34 +328,37 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  Widget _moreList(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final s in [Section.chains, Section.logs, Section.settings])
-            ListTile(
-              leading: Icon(s.icon),
-              title: Text(s.title, style: const TextStyle(fontSize: 15)),
-              onTap: () {
-                Navigator.pop(context);
-                _go(s);
-              },
-            ),
+  Widget _moreList(BuildContext context) =>
+      Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final s in [Section.chains, Section.logs, Section.settings])
           ListTile(
-            leading: const Icon(Icons.telegram, color: _telegramBlue),
-            title: Text(tr('Telegram channel'), style: const TextStyle(fontSize: 15)),
+            leading: Icon(s.icon),
+            title: Text(s.title, style: const TextStyle(fontSize: 15)),
             onTap: () {
               Navigator.pop(context);
-              _openTelegramChannel();
+              _go(s);
             },
           ),
-          ListTile(
-            leading: const Icon(Icons.translate),
-            title: Text(isPersian ? 'English' : 'فارسی', style: const TextStyle(fontSize: 15)),
-            onTap: () {
-              Navigator.pop(context);
-              AppScope.read(context).switchLanguage();
-            },
-          ),
-          const SizedBox(height: 8),
-        ]);
+        ListTile(
+          leading: const Icon(Icons.telegram, color: _telegramBlue),
+          title: Text(tr('Telegram channel'),
+              style: const TextStyle(fontSize: 15)),
+          onTap: () {
+            Navigator.pop(context);
+            _openTelegramChannel();
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.translate),
+          title: Text(isPersian ? 'English' : 'فارسی',
+              style: const TextStyle(fontSize: 15)),
+          onTap: () {
+            Navigator.pop(context);
+            AppScope.read(context).switchLanguage();
+          },
+        ),
+        const SizedBox(height: 8),
+      ]);
 }
 
 class _Sidebar extends StatelessWidget {
@@ -302,7 +370,6 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context, aspect: AppAspect.servers);
-    final reduceMotion = NX.glass && GlassEnvironment.of(context).reduceMotion;
     final counts = <Section, int>{
       Section.servers: state.store.nodes.length,
       Section.subscriptions: state.store.subscriptions.length,
@@ -314,10 +381,18 @@ class _Sidebar extends StatelessWidget {
         const FoxMark(size: 30),
         const SizedBox(width: 11),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('NoXray', maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: NX.display(17, weight: FontWeight.w700)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('NoXray',
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: NX.display(17, weight: FontWeight.w700)),
             Text(tr('by NoDelay'),
-                maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
+                maxLines: 1,
+                overflow: TextOverflow.fade,
+                softWrap: false,
+                style: const TextStyle(fontSize: 11, color: NX.tertiaryText)),
           ]),
         ),
         IconButton(
@@ -338,72 +413,82 @@ class _Sidebar extends StatelessWidget {
               foregroundColor: NX.secondaryText,
               // On glass: a vibrant fill instead of a border.
               backgroundColor: NX.glass ? NX.chromeFill : null,
-              side: BorderSide(color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
+              side: BorderSide(
+                  color: NX.glass ? const Color(0x1AFFFFFF) : NX.line),
             ),
             icon: const Icon(Icons.translate, size: 15),
             // Names the language a tap switches to.
-            label: Text(isPersian ? 'EN' : 'فا', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            label: Text(isPersian ? 'EN' : 'فا',
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           ),
         ),
       ]),
     );
     final body = Column(children: [
-        Platform.isMacOS ? DragToMoveArea(child: header) : header,
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            children: [
-              if (NX.glass)
-                // Liquid Glass: the selection is one lens that glides between rows.
-                Stack(children: [
-                  AnimatedPositioned(
-                    duration: reduceMotion ? const Duration(milliseconds: 180) : SpringCurve.selection.settlingDuration,
-                    curve: reduceMotion ? Curves.easeOut : SpringCurve.selection,
-                    top: Section.values.indexOf(section) * _NavItem.rowHeight + 1.5,
-                    height: _NavItem.rowHeight - 3,
-                    left: 0,
-                    right: 0,
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Color(0x2E6291F5), Color(0x16FFFFFF)],
-                        ),
-                        borderRadius: BorderRadius.all(Radius.circular(12)),
-                        border: Border.fromBorderSide(BorderSide(color: Color(0x2EFFFFFF), width: 0.8)),
-                        boxShadow: [BoxShadow(color: Color(0x20000000), blurRadius: 10, offset: Offset(0, 3))],
-                      ),
+      Platform.isMacOS ? DragToMoveArea(child: header) : header,
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          children: [
+            if (NX.glass)
+              GlassTabRail(
+                items: [
+                  for (final s in Section.values)
+                    GlassTabRailItem(
+                      icon: Icon(s.icon),
+                      label: s.title,
+                      shortcut: NX.shortcut('${Section.values.indexOf(s) + 1}'),
+                      trailing: counts[s] != null && counts[s]! > 0
+                          ? Text(
+                              '${counts[s]}',
+                              style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: NX.tertiaryText,
+                                  fontFeatures: NX.tabular),
+                            )
+                          : null,
                     ),
-                  ),
-                  Column(children: [
-                    for (final s in Section.values)
-                      _NavItem(section: s, selected: s == section, count: counts[s], onTap: () => onSelect(s)),
-                  ]),
-                ])
-              else
-                for (final s in Section.values)
-                  _NavItem(section: s, selected: s == section, count: counts[s], onTap: () => onSelect(s)),
-            ],
-          ),
+                ],
+                selectedIndex: Section.values.indexOf(section),
+                selectedColor: NX.blueText,
+                onSelected: (i) => onSelect(Section.values[i]),
+              )
+            else
+              for (final s in Section.values)
+                _NavItem(
+                    section: s,
+                    selected: s == section,
+                    count: counts[s],
+                    onTap: () => onSelect(s)),
+          ],
         ),
-        const _SidebarStatus(),
-      ]);
-    if (!NX.glass) return Container(width: width, color: NX.sidebar, child: body);
-    // Pages never pass under the sidebar: it only ever covers the window background.
-    return GlassStillBackdrop(
-      painter: NxBackdrop.painter(context),
-      child: GlassSurface(
-        large: true,
-        shape: RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(18)),
-        child: Material(type: MaterialType.transparency, child: body),
       ),
+      const _SidebarStatus(),
+    ]);
+    if (!NX.glass) {
+      return Container(width: width, color: NX.sidebar, child: body);
+    }
+    // Live glass uses the lens shader where enabled. Frugal GPUs cache a still copy of the
+    // window background instead.
+    final panel = GlassSurface(
+      large: true,
+      shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(NX.cardRadius)),
+      child: Material(type: MaterialType.transparency, child: body),
     );
+    return NX.frugalGpu
+        ? GlassStillBackdrop(painter: NxBackdrop.painter(context), child: panel)
+        : panel;
   }
 }
 
 class _NavItem extends StatelessWidget {
-  const _NavItem({required this.section, required this.selected, required this.onTap, this.count});
+  const _NavItem(
+      {required this.section,
+      required this.selected,
+      required this.onTap,
+      this.count});
   final Section section;
   final bool selected;
   final int? count;
@@ -422,39 +507,53 @@ class _NavItem extends StatelessWidget {
           child: InkWell(
             borderRadius: BorderRadius.circular(NX.glass ? 12 : 8),
             hoverColor: NX.glass ? const Color(0x10FFFFFF) : null,
+            splashFactory: NX.glass ? NoSplash.splashFactory : null,
+            highlightColor: NX.glass ? Colors.transparent : null,
             onTap: onTap,
             child: _shortcutHint(
               NX.shortcut('${Section.values.indexOf(section) + 1}'),
               Padding(
-              padding: EdgeInsets.symmetric(horizontal: 10, vertical: NX.glass ? 0 : 9),
-              child: Row(children: [
-                Icon(section.icon, size: 18, color: selected ? NX.blueText : NX.tertiaryText),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Text(section.title,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                        color: selected ? NX.selectedText : NX.secondaryText,
-                      )),
-                ),
-                if (count != null && count! > 0)
-                  Text('$count',
-                      style: const TextStyle(fontSize: 11.5, color: NX.tertiaryText, fontFeatures: NX.tabular)),
-              ]),
-            ),
+                padding: EdgeInsets.symmetric(
+                    horizontal: 10, vertical: NX.glass ? 0 : 9),
+                child: Row(children: [
+                  Icon(section.icon,
+                      size: 18,
+                      color: selected ? NX.blueText : NX.tertiaryText),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(section.title,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                          color: selected ? NX.selectedText : NX.secondaryText,
+                        )),
+                  ),
+                  if (count != null && count! > 0)
+                    Text('$count',
+                        style: const TextStyle(
+                            fontSize: 11.5,
+                            color: NX.tertiaryText,
+                            fontFeatures: NX.tabular)),
+                ]),
+              ),
             ),
           ),
         ),
       );
 
-  static Widget _shortcutHint(String? keys, Widget child) =>
-      keys == null ? child : Tooltip(message: keys, waitDuration: const Duration(milliseconds: 700), child: child);
+  static Widget _shortcutHint(String? keys, Widget child) => keys == null
+      ? child
+      : Tooltip(
+          message: keys,
+          waitDuration: const Duration(milliseconds: 700),
+          child: child);
 }
 
 const _telegramBlue = Color(0xFF26A5E4);
 
-void _openTelegramChannel() => launchUrl(Uri.parse('https://t.me/NodelayVPN'), mode: LaunchMode.externalApplication);
+void _openTelegramChannel() => launchUrl(Uri.parse('https://t.me/NodelayVPN'),
+    mode: LaunchMode.externalApplication);
 
 /// Connection status at the bottom of the sidebar, with an on/off switch.
 class _SidebarStatus extends StatelessWidget {
@@ -462,7 +561,8 @@ class _SidebarStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = AppScope.watch(context, const {AppAspect.status, AppAspect.selection});
+    final state =
+        AppScope.watch(context, const {AppAspect.status, AppAspect.selection});
     final (title, color) = statusLook(state);
     return Container(
       margin: const EdgeInsets.all(12),
@@ -473,19 +573,28 @@ class _SidebarStatus extends StatelessWidget {
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0x1AFFFFFF)),
             )
-          : BoxDecoration(color: NX.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: NX.line)),
+          : BoxDecoration(
+              color: NX.card,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: NX.line)),
       child: Row(children: [
         StatusDot(color),
         const SizedBox(width: 9),
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title,
+                style: TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
             const SizedBox(height: 2),
             Tooltip(
               message: state.nameOf(state.activeTarget),
               waitDuration: const Duration(milliseconds: 500),
               child: Text(state.nameOf(state.activeTarget),
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: NX.secondaryText)),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      const TextStyle(fontSize: 11.5, color: NX.secondaryText)),
             ),
           ]),
         ),
@@ -493,7 +602,11 @@ class _SidebarStatus extends StatelessWidget {
           scale: 0.8,
           child: Semantics(
             label: title,
-            child: nxSwitch(value: state.isOn, onChanged: state.status == ConnStatus.disconnecting ? null : (_) => state.toggleConnection()),
+            child: nxSwitch(
+                value: state.isOn,
+                onChanged: state.status == ConnStatus.disconnecting
+                    ? null
+                    : (_) => state.toggleConnection()),
           ),
         ),
       ]),
@@ -507,6 +620,7 @@ class _SidebarStatus extends StatelessWidget {
       ConnStatus.connecting => (tr('Connecting'), NX.orangeText),
       ConnStatus.disconnecting => (tr('Disconnecting'), NX.orangeText),
       ConnStatus.failed => (tr('Connection problem'), NX.alert),
-      ConnStatus.disconnected =>
-        state.killSwitchEngaged ? (tr('Blocked by kill switch'), NX.alert) : (tr('Not connected'), NX.tertiaryText),
+      ConnStatus.disconnected => state.killSwitchEngaged
+          ? (tr('Blocked by kill switch'), NX.alert)
+          : (tr('Not connected'), NX.tertiaryText),
     };
