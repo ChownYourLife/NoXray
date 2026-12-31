@@ -111,7 +111,7 @@ bash tool/build_ios.sh  # build/ios/ipa/NoXray-ios-unsigned.ipa
 bash tool/test_ios.sh   # separate debug build for the simulator
 ```
 
-The test opens two `noxray://` links, one at launch and another while the app is running.
+The test opens two `noxray://` links, one while running and another after quitting the app.
 It checks that both profiles are saved in the simulator's app data and removes the test simulator.
 For interactive testing, run `flutter run` with an iPhone simulator selected.
 
