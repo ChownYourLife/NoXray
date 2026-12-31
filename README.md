@@ -80,6 +80,8 @@ NoXray ships a standalone OpenWrt router client in [`openwrt/`](openwrt/README.m
 3. 🦊 Open NoXray and press *Import*, or ⇧⌘V (Ctrl+Shift+V on Windows and Linux).
 4. ⚡ Pick a server, choose *Auto*, or press *Use fastest*, and connect. The first time on Android, accept the VPN request.
 
+On Android and iOS, use **Import → Scan a QR code** for a code on another screen. For a saved photo or screenshot, use **Import → Choose QR code from photos** or tap the photo button in the scanner. Picking a photo works without camera access. Both options accept share links and `noxray://` links.
+
 If you don't have a subscription yet, our bot [@NodelayVpNBot](https://t.me/NodelayVpNBot) can set you up. If something fails to connect or behaves unexpectedly, check the [Troubleshooting guide](docs/TROUBLESHOOTING.md).
 
 **First launch on macOS:** NoXray requires macOS 13 or newer. Builds without Apple notarization trigger Gatekeeper the first time you open them. Open System Settings → Privacy & Security, scroll down and click **Open Anyway** next to NoXray. You only do this once. You can also clear the warning in Terminal:

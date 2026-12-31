@@ -13,6 +13,7 @@ All notable changes to NoXray are listed here, organized by release tag and vers
 - REALITY preconnect (`testpre: 8`) to keep connections ready and cut initial handshake latency.
 - Direct TCP ping times in server and chain rows.
 - Subscription proxy/direct update toggle on Android and in TUN mode.
+- Android and iOS can import QR codes from photos and screenshots without camera access. Scanning also supports `noxray://` links.
 - Persian README (`README.fa.md`), project changelog, contributing guide, third-party notices, bilingual troubleshooting guides, and cross-platform feature parity matrix.
 - Pull request CI workflow covering Flutter, Swift, OpenWrt Go, and Tailscale Go suites, plus OpenWrt artifacts in the official release workflow.
 

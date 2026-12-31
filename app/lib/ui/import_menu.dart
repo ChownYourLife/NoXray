@@ -7,13 +7,15 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../core/models.dart';
+import '../core/util.dart' show NxError;
 import '../l10n/l10n.dart';
+import '../platform/mobile_qr.dart';
 import '../platform/system.dart';
 import 'node_editor.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum _Import { clipboard, file, url, qr, tailscale }
+enum _Import { clipboard, file, url, qr, photo, tailscale }
 
 /// The Import button's menu: clipboard, a file, a web address, a QR code (the screen on
 /// desktop, the camera on phones), or a Tailscale sign-in. [anchor] is the button, in global coordinates.
@@ -23,6 +25,8 @@ Future<void> showImportMenu(BuildContext context, Rect anchor) async {
     NxMenuAction(value: _Import.clipboard, icon: Icons.content_paste_rounded, label: tr('Paste from clipboard')),
     NxMenuAction(value: _Import.file, icon: Icons.file_open_outlined, label: tr('From a file…')),
     NxMenuAction(value: _Import.url, icon: Icons.link_rounded, label: tr('From a web address…')),
+    if (isMobile)
+      NxMenuAction(value: _Import.photo, icon: Icons.photo_library_outlined, label: tr('Choose QR code from photos')),
     NxMenuAction(
         value: _Import.qr,
         icon: Icons.qr_code_scanner_rounded,
@@ -49,6 +53,13 @@ Future<void> showImportMenu(BuildContext context, Rect anchor) async {
     case _Import.url:
       final url = await showNxDialog<String>(context: context, builder: (_) => const _UrlDialog());
       if (url != null) await state.importFromUrl(url);
+    case _Import.photo:
+      try {
+        final text = await MobileQr.pickPhoto();
+        if (context.mounted && text != null) state.importScanned(text);
+      } on NxError catch (error) {
+        if (context.mounted) state.show(error.message, error: true);
+      }
     case _Import.qr:
       if (isDesktop) {
         // Out of the way, so it doesn't cover the code.
@@ -122,6 +133,25 @@ class QrScanPage extends StatefulWidget {
 class _QrScanPageState extends State<QrScanPage> {
   final _controller = MobileScannerController(formats: const [BarcodeFormat.qrCode]);
   bool _done = false;
+  bool _picking = false;
+
+  void _finish(String? text) {
+    if (!mounted || text == null || _done || ModalRoute.of(context)?.isCurrent != true) return;
+    _done = true;
+    Navigator.pop(context, text);
+  }
+
+  Future<void> _pickPhoto() async {
+    if (_done || _picking) return;
+    setState(() => _picking = true);
+    try {
+      _finish(await MobileQr.pickPhoto());
+    } on NxError catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted && !_done) setState(() => _picking = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -136,15 +166,19 @@ class _QrScanPageState extends State<QrScanPage> {
           backgroundColor: Colors.black,
           foregroundColor: Colors.white,
           title: Text(tr('Scan a QR code')),
+          actions: [
+            IconButton(
+              tooltip: tr('Choose QR code from photos'),
+              icon: const Icon(Icons.photo_library_outlined),
+              onPressed: _picking ? null : _pickPhoto,
+            ),
+          ],
         ),
         body: Stack(children: [
           MobileScanner(
             controller: _controller,
             onDetect: (capture) {
-              final text = capture.barcodes.map((b) => b.rawValue).whereType<String>().firstOrNull;
-              if (text == null || _done) return;
-              _done = true;
-              Navigator.pop(context, text);
+              if (!_picking) _finish(MobileQr.textOf(capture));
             },
             errorBuilder: (context, error) => Center(
               child: Padding(
