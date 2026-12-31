@@ -26,17 +26,19 @@ class SettingsPage extends StatelessWidget {
     return PageBody(maxWidth: 860, children: [
       PageHeader(title: tr('Settings')),
       _Section(title: tr('General'), children: [
-        SettingSwitch(
-          title: tr('Connect when NoXray starts'),
-          value: state.store.settings.autoConnectOnLaunch,
-          onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v, aspects: const {AppAspect.settings}),
-        ),
-        SettingSwitch(
-          title: tr('Reconnect automatically'),
-          subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
-          value: state.store.settings.autoReconnect,
-          onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v, aspects: const {AppAspect.settings}),
-        ),
+        if (state.supportsConnections) ...[
+          SettingSwitch(
+            title: tr('Connect when NoXray starts'),
+            value: state.store.settings.autoConnectOnLaunch,
+            onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v, aspects: const {AppAspect.settings}),
+          ),
+          SettingSwitch(
+            title: tr('Reconnect automatically'),
+            subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
+            value: state.store.settings.autoReconnect,
+            onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v, aspects: const {AppAspect.settings}),
+          ),
+        ],
         if (isDesktop)
           SettingSwitch(
             title: tr('Switch servers and rules without disconnecting'),

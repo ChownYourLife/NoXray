@@ -5,5 +5,6 @@ build/
 xcuserdata/
 DerivedData/
 .DS_Store
-# The Flutter app's macOS project is source (CI builds from it), unlike the SwiftPM one.
+# The Flutter app's Xcode projects are source. SwiftPM generates its own.
+!app/ios/Runner.xcodeproj/
 !app/macos/Runner.xcodeproj/

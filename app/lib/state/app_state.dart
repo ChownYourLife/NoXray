@@ -1,6 +1,6 @@
 // Everything the interface shows and every action it takes. Desktop runs Xray as a child
-// process (with the macOS helper for the kill switch and TUN); Android and iOS hand the config
-// to the system VPN through MobileVpn.
+// process (with the macOS helper for the kill switch and TUN). Android uses MobileVpn.
+// The iOS preview has no Network Extension yet.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -274,7 +274,8 @@ class AppState extends ChangeNotifier {
   /// Windows has it only as part of TUN mode: without TUN it protects nothing, so it shows as off.
   bool get killSwitchOn =>
       store.settings.killSwitch.enabled && (!Platform.isWindows || _tunWanted || killSwitchEngaged);
-  bool get usesVpn => isMobile;
+  bool get usesVpn => Platform.isAndroid;
+  bool get supportsConnections => isDesktop || usesVpn;
 
   /// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
   bool get supportsPerApp => Platform.isMacOS || Platform.isWindows;
@@ -482,6 +483,7 @@ class AppState extends ChangeNotifier {
 
   /// One line under the capture picker.
   String get captureSummary {
+    if (!supportsConnections) return tr('VPN connections are unavailable in this iOS preview.');
     final summary = _captureSummary;
     if (perApps.isEmpty) return summary;
     return '$summary ${tr('Also through Xray: {0}.', [perApps.map(appLabel).join(', ')])}';
@@ -563,18 +565,16 @@ class AppState extends ChangeNotifier {
           if (!desktopReady.isCompleted) desktopReady.complete();
         }
       }());
-    } else {
+    } else if (usesVpn) {
       _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
-      if (Platform.isAndroid) {
-        _saveAndroidOptions();
-        // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
-        final file = p.join(Paths.runDir, 'proxy-password');
-        final saved = File(file).existsSync() ? File(file).readAsStringSync().trim() : '';
-        if (saved.isEmpty) {
-          await Paths.writePrivate(file, localProxyPassword);
-        } else {
-          localProxyPassword = saved;
-        }
+      _saveAndroidOptions();
+      // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
+      final file = p.join(Paths.runDir, 'proxy-password');
+      final saved = File(file).existsSync() ? File(file).readAsStringSync().trim() : '';
+      if (saved.isEmpty) {
+        await Paths.writePrivate(file, localProxyPassword);
+      } else {
+        localProxyPassword = saved;
       }
       // The VPN outlives the app's window: pick it up again.
       final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
@@ -588,7 +588,7 @@ class AppState extends ChangeNotifier {
     _notifyAccountAlertsIfNew();
     if (!Platform.isIOS) unawaited(checkClipboard());
     if (onLink != null) unawaited(AppLinks.listen(onLink));
-    if (store.settings.autoConnectOnLaunch && store.selected != null) {
+    if (supportsConnections && store.settings.autoConnectOnLaunch && store.selected != null) {
       if (_desktopReady != null && !_desktopReady!.isCompleted) await _desktopReady!.future;
       await connect();
     }
@@ -835,6 +835,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> connect() async {
     if (isTransitioning || isConnected) return;
+    if (!supportsConnections) {
+      show(captureSummary, error: true);
+      return;
+    }
     if (_desktopReady != null && !_desktopReady!.isCompleted) {
       await _desktopReady!.future;
     }
@@ -1205,6 +1209,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _teardown({required bool keepKillSwitch}) async {
+    if (!supportsConnections) return;
     traffic.stop();
     _appRefreshTimer?.cancel();
     _appRefreshTimer = null;
@@ -2050,7 +2055,7 @@ class AppState extends ChangeNotifier {
   /// After servers are added: a spam ping that ends within 3 seconds so rows show delays right away.
   /// If Auto is selected (or the user picked something while testing), leaves that choice intact.
   Future<void> pickFastest(List<Node> nodes) async {
-    if (isOn || Platform.isIOS) return;
+    if (isOn || !supportsConnections) return;
     final before = store.selected;
     final (best, ms) = await _testForFastest(nodes, 5, pickFastestTimeout);
     if (best == null || isOn || store.selected != before) return;
@@ -2173,6 +2178,7 @@ class AppState extends ChangeNotifier {
       _signInToTailscale(node, through ?? Target.node(node.id)).whenComplete(() => unawaited(_signIns.remove(node.id)));
 
   Future<void> _signInToTailscale(Node node, Target target) async {
+    if (!supportsConnections) throw NxError(tr('Tailscale sign-in is unavailable in this iOS preview.'));
     final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) throw NxError(missingCoreMessage);
     final port = (await Net.freePorts(1)).firstOrNull;
@@ -2722,7 +2728,7 @@ class AppState extends ChangeNotifier {
       show(tr("Tailscale servers don't have a delay test."));
     }
     if (pending.isEmpty) return;
-    if (Platform.isIOS) {
+    if (!supportsConnections) {
       show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
       return;
     }

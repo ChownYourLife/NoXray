@@ -266,16 +266,16 @@ class _Hero extends StatelessWidget {
     final state = AppScope.watch(context,
         const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final width = MediaQuery.sizeOf(context).width;
-    final hasServers =
-        state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty;
+    final canConnect = state.supportsConnections &&
+        (state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty);
     final button = Builder(
       builder: (buttonContext) => FoxConnectButton(
         status: state.status,
         stage: state.connectStage,
         failedStage: state.failedStage,
         size: width < 720 ? 172 : 148,
-        idleLabel: hasServers ? null : tr('Import'),
-        onPressed: hasServers
+        idleLabel: canConnect ? null : tr('Import'),
+        onPressed: canConnect
             ? state.toggleConnection
             : () {
                 final box = buttonContext.findRenderObject() as RenderBox?;
@@ -316,9 +316,11 @@ class _StatusBlock extends StatelessWidget {
         const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final (statusTitle, color) = statusLook(state);
     final stage = state.connectStage;
-    final subtitle = state.status == ConnStatus.connecting && stage != null
-        ? tr(stage.title)
-        : statusTitle;
+    final subtitle = !state.supportsConnections
+        ? state.captureSummary
+        : state.status == ConnStatus.connecting && stage != null
+            ? tr(stage.title)
+            : statusTitle;
     final target = state.activeTarget;
     final align =
         centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;

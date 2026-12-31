@@ -1,0 +1,54 @@
+name: iOS preview
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "app/ios/**"
+      - "app/lib/**"
+      - "app/assets/**"
+      - "app/shaders/**"
+      - "app/pubspec.*"
+      - "app/tool/*_ios.sh"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Build and verify unsigned device IPA
+        run: bash tool/build_ios.sh
+
+      - name: Test profile imports in the iPhone simulator
+        run: bash tool/test_ios.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoXray-ios-unsigned
+          path: app/build/ios/ipa/NoXray-ios-unsigned.ipa
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-simulator
+          path: app/build/ios/simulator.png
+          if-no-files-found: error

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:file_selector/file_selector.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -27,7 +25,8 @@ Future<void> showImportMenu(BuildContext context, Rect anchor) async {
         value: _Import.qr,
         icon: Icons.qr_code_scanner_rounded,
         label: isDesktop ? tr('Scan a QR code on the screen') : tr('Scan a QR code')),
-    NxMenuAction(value: _Import.tailscale, icon: Icons.devices_rounded, label: tr('Sign in to Tailscale…')),
+    if (state.supportsConnections)
+      NxMenuAction(value: _Import.tailscale, icon: Icons.devices_rounded, label: tr('Sign in to Tailscale…')),
   ]);
   if (picked == null || !context.mounted) return;
   switch (picked) {
@@ -169,7 +168,7 @@ class _QrScanPageState extends State<QrScanPage> {
               ),
             ),
           ),
-          if (Platform.isAndroid || Platform.isIOS)
+          if (isMobile)
             Positioned(
               left: 0,
               right: 0,

@@ -205,7 +205,9 @@ class _NodeEditorState extends State<NodeEditor> {
           _text(tr('Control server (optional)'), node.controlURL, (v) => node.controlURL = v.trim(),
               hint: 'https://headscale.example.com'),
           Text(
-            tr('Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.'),
+            AppScope.read(context).supportsConnections
+                ? tr('Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.')
+                : tr('Tailscale sign-in is unavailable in this iOS preview.'),
             style: const TextStyle(fontSize: 12.5, color: NX.secondaryText),
           ),
         ];

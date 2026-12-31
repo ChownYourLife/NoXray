@@ -17,6 +17,8 @@ const faState = <String, String>{
   // App state
   'No server selected': 'سروری انتخاب نشده',
   'Deleted chain': 'زنجیرهٔ حذف‌شده',
+  'VPN connections are unavailable in this iOS preview.': 'در این نسخهٔ پیش‌نمایش iOS، اتصال به VPN امکان‌پذیر نیست.',
+  'Tailscale sign-in is unavailable in this iOS preview.': 'در این نسخهٔ پیش‌نمایش iOS، ورود به Tailscale امکان‌پذیر نیست.',
   'Every app on this device goes through the VPN.': 'همهٔ برنامه‌های این دستگاه از VPN عبور می‌کنند.',
   'Apps that follow the system proxy go through NoXray. Use TUN for apps that ignore it.':
       'برنامه‌هایی که از پروکسی سیستم پیروی می‌کنند از NoXray عبور می‌کنند. برای برنامه‌هایی که آن را نادیده می‌گیرند از TUN استفاده کنید.',

@@ -1,11 +1,10 @@
 import 'package:flutter/services.dart';
 
-/// Android and iOS run Xray inside the system VPN (VpnService / Network Extension), so the app
-/// talks to native code over these channels.
+/// Android runs Xray inside VpnService and talks to Flutter over these channels.
 ///
 /// Contract (the native side implements it):
-/// * `prepare` {assets: geo-file folder} → bool. Android: asks for VPN permission and puts the geo
-///   files shipped in the APK into `assets`. iOS: saves the tunnel configuration.
+/// * `prepare` {assets: geo-file folder} → bool. Asks for VPN permission and puts the geo
+///   files shipped in the APK into `assets`.
 /// * `start` {config: Xray JSON, name: String, assets: geo-file folder, mtu: int, killSwitch: bool,
 ///   appMode: [VpnAppMode] name, apps: package names}. Returns at once; an event then says
 ///   'connected', or 'failed' (or 'blocking' when the kill switch keeps the VPN closed). Started while
