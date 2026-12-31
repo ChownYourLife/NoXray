@@ -1,7 +1,10 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/models.dart';
 import 'package:noxray/core/util.dart';
+import 'package:noxray/main.dart';
 import 'package:noxray/state/app_state.dart';
+import 'package:noxray/ui/fox.dart';
 
 // Exercise the preview on the desktop Flutter test runner.
 class _PreviewState extends AppState {
@@ -10,6 +13,25 @@ class _PreviewState extends AppState {
 }
 
 void main() {
+  testWidgets('the iPhone dashboard offers imports even with a server selected', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = _PreviewState()..ready = true;
+    addTearDown(state.dispose);
+    final server = Node()..address = 'imported.example';
+    state.store.nodes.add(server);
+    state.store.selected = Target.node(server.id);
+
+    await tester.pumpWidget(NoXrayApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(state.captureSummary, findRichText: true), findsOneWidget);
+    await tester.tap(find.byType(FoxConnectButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Paste from clipboard'), findsOneWidget);
+    expect(find.text('Sign in to Tailscale…'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   test('the iOS preview imports servers and stays disconnected', () async {
     final state = _PreviewState();
     addTearDown(state.dispose);

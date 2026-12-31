@@ -2,7 +2,11 @@
 
 [راهنمای فارسی](TROUBLESHOOTING.fa.md)
 
-Common issues and fixes across desktop (macOS, Windows, Linux), Android, and OpenWrt routers.
+Common issues and fixes across desktop (macOS, Windows, Linux), Android, iOS, and OpenWrt routers.
+
+## iOS preview
+
+The [IPA from Actions](../app/README.md#ios-preview) needs a valid signature and provisioning profile before it can run on a device. To try the interface without signing, use the simulator build on macOS. The preview can import and edit profiles, but it does not include a VPN tunnel. Changing servers will not enable connections.
 
 ## Checking logs first
 

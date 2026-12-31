@@ -58,6 +58,7 @@ Status meanings:
 
 ## Release packaging notes
 
+- The [iOS 15+ preview](../app/README.md#ios-preview) is available as an unsigned arm64 IPA from GitHub Actions. It requires signing for devices and has no VPN tunnel. A separate simulator build tests profile imports.
 - macOS: Flutter builds `NoXray.app` as a universal binary (`arm64` + `x86_64`), `build_core.sh` builds a universal `xray` binary, and `build_macos.sh --universal` (used by release CI) builds a universal `NoXrayHelper`. `NoXrayHelper` and `xray` require macOS 13.0 or newer.
 - Windows: release builds ship a portable zip (`NoXray-windows-x64.zip`) and an Inno Setup installer (`NoXray-windows-x64-setup.exe`) containing `xray.exe`, `wxray.exe`, and `wintun.dll`.
 - Linux: release builds ship `NoXray-linux-x64.tar.gz` built on Ubuntu 24.04 (`glibc` baseline).

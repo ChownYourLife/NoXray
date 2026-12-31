@@ -5,6 +5,7 @@ All notable changes to NoXray are listed here, organized by release tag and vers
 ## Unreleased
 
 ### Added
+- An unsigned iOS 15+ preview IPA built on GitHub Actions, with iPhone simulator tests for profile imports. VPN connections still require a Network Extension.
 - OpenWrt users can check for updates in Settings and install a SHA-256 verified release from GitHub.
 - Built-in Tailscale outbound in NoDelay's Xray core (`app/core/proxy/tailscale`), including chaining Tailscale as the final hop and OpenWrt router Tailscale support.
 - OpenWrt router client (`openwrt/`) with embedded Xray core, `fw4`/`nftables` TPROXY, web UI on `:9090`, LuCI entry, and CI builds.

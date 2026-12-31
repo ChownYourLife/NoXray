@@ -17,9 +17,9 @@ compiled from source and shipped inside the app. It never downloads another core
 | Windows | System proxy, manual mode, TUN mode (Wintun), kill switch in TUN mode, tray, open at login | Kill switch that outlives NoXray |
 | Linux | System proxy (GNOME, KDE), manual mode, TUN mode (through polkit), tray, open at login | Kill switch, per-app routing |
 | Android | VPN for every app or only the picked ones (Xray runs inside `VpnService`), kill switch, delay tests, traffic counters, Quick Settings tile, widget | — |
-| iOS | The whole interface | Xray inside a Network Extension (needs a paid Apple developer account) |
+| iOS 15+ | [Unsigned IPA preview](#ios-preview) for profile imports and configuration | Xray inside a Network Extension |
 
-Everything else is shared: servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
+The desktop and Android builds share servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
 Hysteria2, WireGuard, raw Xray JSON), Tailscale, subscriptions with usage and expiry, proxy chains, routing
 rules, real-delay tests, the generated Xray config, logs.
 
@@ -93,9 +93,31 @@ in `build/core/android/`. Gradle packs all of it into the APK. The app runs Xray
 process and hands it the VPN's file descriptor through Xray's tun inbound. NoXray itself is left
 out of the VPN, so the core's own connections go straight to the network.
 
+## iOS preview
+
+The preview lets you import and edit profiles. It contains no Xray core or Network Extension.
+It cannot route traffic, run delay tests or sign in to Tailscale. Signing the app does not add a tunnel.
+
+On GitHub, open **Actions → iOS preview**, select a successful run and download the
+`NoXray-ios-unsigned` artifact. Extract the ZIP to get `NoXray-ios-unsigned.ipa`.
+The workflow runs on changes to the iOS app and can also be started with **Run workflow**.
+The IPA requires signing and provisioning before installation on an iPhone or iPad.
+
+To reproduce the build on macOS with Flutter 3.50.1 and Xcode, run these commands from `app/`.
+The simulator test also needs `jq` and an installed iPhone simulator runtime.
+
+```sh
+bash tool/build_ios.sh  # build/ios/ipa/NoXray-ios-unsigned.ipa
+bash tool/test_ios.sh   # separate debug build for the simulator
+```
+
+The test opens two `noxray://` links, one at launch and another while the app is running.
+It checks that both profiles are saved in the simulator's app data and removes the test simulator.
+For interactive testing, run `flutter run` with an iPhone simulator selected.
+
 ## Release secrets
 
-`.github/workflows/release.yml` builds every platform when you push a `v*` tag. Set these in the
+`.github/workflows/release.yml` builds the desktop, Android and OpenWrt releases when you push a `v*` tag. Set these in the
 repository's Actions secrets. Apart from the Android keystore, each one is
 optional: without it that step is skipped and the build comes out as before (ad hoc signed on
 macOS, unsigned on Windows).
@@ -196,7 +218,7 @@ the `fonts:` block in `pubspec.yaml`. Without them the platform font is used.
   configs, geo-file lookups and the Xray config builder. `flutter test` covers it.
 - `lib/platform`: the Xray process, finding the bundled core, geo downloads, the system proxy per OS (macOS
   networksetup, Windows registry + WinINet, GNOME/KDE), the macOS helper bridge, delay tests,
-  traffic counters, open at login, and the Android/iOS VPN channel (`noxray/vpn`).
+  traffic counters, open at login, and the Android VPN channel (`noxray/vpn`).
 - `lib/state`: `AppState` (connect lifecycle, kill switch, TUN, network changes, subscriptions,
   persistence) and the log buffer.
 - `lib/ui`: the design system (`theme.dart`, `fox.dart`, `widgets.dart`) and the screens.
