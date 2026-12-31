@@ -27,7 +27,9 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: subosito/flutter-action@v2
         with:
@@ -38,17 +40,17 @@ jobs:
       - name: Build and verify unsigned device IPA
         run: bash tool/build_ios.sh
 
-      - name: Test profile imports in the iPhone simulator
-        run: bash tool/test_ios.sh
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NoXray-ios-unsigned
           path: app/build/ios/ipa/NoXray-ios-unsigned.ipa
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - name: Test profile imports in the iPhone simulator
+        run: bash tool/test_ios.sh
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && hashFiles('app/build/ios/simulator.png') != '' }}
         with:
           name: iOS-simulator
           path: app/build/ios/simulator.png
-          if-no-files-found: error

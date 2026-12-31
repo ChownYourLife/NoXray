@@ -26,6 +26,7 @@ for name in cold warm; do
     fi
     if [[ $attempt == 60 ]]; then
       echo "No saved profile after $name launch" >&2
+      xcrun simctl io "$device" screenshot build/ios/simulator.png
       xcrun simctl spawn "$device" log show --last 2m --predicate 'process == "Runner"'
       exit 1
     fi

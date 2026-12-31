@@ -11,7 +11,7 @@ plutil -lint "$info"
 [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw -o - "$info")" == iPhoneOS ]]
 [[ "$(plutil -extract CFBundleIdentifier raw -o - "$info")" == io.github.chownyourlife.noxray ]]
 for binary in Runner Frameworks/App.framework/App Frameworks/Flutter.framework/Flutter; do
-  xcrun lipo -verify_arch arm64 "$app/$binary"
+  xcrun lipo "$app/$binary" -verify_arch arm64
 done
 test -s "$app/Frameworks/App.framework/flutter_assets/AssetManifest.bin"
 
