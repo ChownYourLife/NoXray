@@ -62,6 +62,7 @@ Direct dependencies from `app/pubspec.yaml` with their locked versions in `app/p
 | `ffi` | `2.2.0` | BSD 3-Clause | The Dart project authors |
 | `file_selector` (and platform plugins) | `1.1.0` | BSD 3-Clause | The Flutter Authors |
 | `image` | `4.13.1` | MIT | Brendan Duncan |
+| `image_picker` (and platform plugins) | `1.2.4` | BSD 3-Clause | The Flutter Authors |
 | `mobile_scanner` | `7.5.0` | BSD 3-Clause | Julian Steenbakker |
 | `path` | `1.9.1` | BSD 3-Clause | The Dart project authors |
 | `path_provider` (and platform plugins) | `2.1.6` | BSD 3-Clause | The Flutter Authors |

@@ -2262,7 +2262,7 @@ class AppState extends ChangeNotifier {
       show(message, error: true);
       return message;
     }
-    return _importAndShow(scanned);
+    return importScanned(scanned);
   }
 
   /// [url] once, without keeping it as a subscription: its servers, or a QR code picture.
@@ -2296,27 +2296,36 @@ class AppState extends ChangeNotifier {
             error: true);
         return;
       }
-      _importAndShow(text);
+      importScanned(text);
     } on Object catch (e) {
       show(_message(e), error: true);
     }
   }
 
-  /// Text a camera read from a QR code.
-  String importScanned(String text) => _importAndShow(text);
+  /// Camera, image and screen scans accept both raw profiles and NoXray links.
+  String importScanned(String text) {
+    final raw = text.trim();
+    return _importPayload(raw.toLowerCase().startsWith('noxray://') ? appLinkPayload(raw) : raw);
+  }
 
   /// A `noxray://` link the OS opened the app with: adds the subscription or servers it carries.
-  /// The same subscription link again refreshes it instead of adding a copy.
   void openAppLink(String link) {
-    final payload = appLinkPayload(link);
-    if (payload == null) return show(tr('That NoXray link has nothing to add.'), error: true);
-    final existing = store.subscriptions.where((s) => s.url == payload).firstOrNull;
-    if (existing == null) {
-      _importAndShow(payload);
-      return;
+    _importPayload(appLinkPayload(link));
+  }
+
+  /// Scanning or opening the same subscription refreshes it instead of adding a copy.
+  String _importPayload(String? payload) {
+    if (payload == null) {
+      final message = tr('That NoXray link has nothing to add.');
+      show(message, error: true);
+      return message;
     }
+    final existing = store.subscriptions.where((s) => s.url == payload).firstOrNull;
+    if (existing == null) return _importAndShow(payload);
     refreshSubscription(existing.id);
-    show(tr('Updating subscription {0}.', [existing.name]));
+    final message = tr('Updating subscription {0}.', [existing.name]);
+    show(message);
+    return message;
   }
 
   String _importAndShow(String text) {
