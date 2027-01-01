@@ -184,7 +184,8 @@ Source code: ${REPO%.git} at commit $COMMIT
 EOF
   if [[ "$target" == ios ]]; then
     cat >> "$dir/SOURCE.txt" <<EOF
-Built with $GO_VERSION: GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go build -buildmode=c-archive -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" app/ios/xray/bridge.go
+Built with $GO_VERSION: GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go build -buildmode=c-archive -overlay=app/build/core/ios/overlay/overlay.json -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" app/ios/xray/bridge.go
+Local modification: app/ios/xray/overlay.go patches proxy/tun/tun_darwin.go to drop packets on socket-pair ENOBUFS (patched SHA-256 $ios_tun_hash).
 Bridge and build script: https://github.com/ChownYourLife/NoXray (app/ios/xray, app/tool/build_core.sh)
 Geo files: $GEO_BASE
 EOF
@@ -261,15 +262,18 @@ for target in "${TARGETS[@]}"; do
       sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
       cc="$(xcrun --sdk iphoneos --find clang)"
       flags="-arch arm64 -isysroot \"$sdk\" -miphoneos-version-min=15.0"
-      [[ -z "$STAMP" ]] || STAMP="$STAMP bridge:$(sha256_of "$bridge") sdk:$sdk $flags"
+      mkdir -p "$dir/overlay"
+      ios_overlay="$dir/overlay/overlay.json"
+      (cd "$SRC" && GOFLAGS="$CORE_GOFLAGS" go run "$APP_DIR/ios/xray/overlay.go" "$SRC" "$dir/overlay") > "$ios_overlay"
+      ios_tun_hash="$(sha256_of "$dir/overlay/tun_darwin.go")"
+      [[ -z "$STAMP" ]] || STAMP="$STAMP bridge:$(sha256_of "$bridge") tun:$ios_tun_hash sdk:$sdk $flags"
       # The Mac and the iPhone share Xray's Darwin TUN implementation.
-      (cd "$SRC" && GOFLAGS="$CORE_GOFLAGS" CGO_ENABLED=1 go test "$bridge" "$APP_DIR/ios/xray/bridge_test.go")
+      (cd "$SRC" && GOFLAGS="$CORE_GOFLAGS" CGO_ENABLED=1 go test -overlay="$ios_overlay" "$bridge" "$APP_DIR/ios/xray/bridge_test.go")
       if [[ $FORCE == 0 && -n "$STAMP" && -s "$dir/libxray.a" && -f "$dir/core/.stamp" && "$(cat "$dir/core/.stamp")" == "$STAMP" ]]; then
         echo "› $target: already built from ${COMMIT:0:7}"
       else
-        mkdir -p "$dir"
         GOFLAGS="$CORE_GOFLAGS" CGO_ENABLED=1 CC="$cc" CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" \
-          go_build "$dir/libxray.a" ios arm64 "" "$bridge" -buildmode=c-archive
+          go_build "$dir/libxray.a" ios arm64 "" "$bridge" -buildmode=c-archive -overlay="$ios_overlay"
       fi
       dir="$dir/core"
       mkdir -p "$dir"

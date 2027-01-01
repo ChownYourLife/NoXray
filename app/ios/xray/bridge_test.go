@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/xtls/xray-core/common/platform"
+	"github.com/xtls/xray-core/proxy/tun"
 	"golang.org/x/sys/unix"
 )
 
@@ -49,6 +52,75 @@ func TestDarwinPacketTunnel(t *testing.T) {
 	cfg := fmt.Sprintf(`{%s,"outbounds":[{"protocol":"freedom","settings":{"redirect":"%s"}}]}`, inbound, server.LocalAddr())
 	for range 2 {
 		exchange(t, cfg, server)
+	}
+}
+
+func TestDarwinFullReceiveQueue(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Darwin reports ENOBUFS when a datagram socket pair fills")
+	}
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fds[0])
+	defer unix.Close(fds[1])
+	if err := unix.SetsockoptInt(fds[0], unix.SOL_SOCKET, unix.SO_RCVBUF, 4096); err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		if err := unix.SetNonblock(fd, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(platform.TunFdKey, strconv.Itoa(fds[1]))
+	device, err := tun.NewTun(&tun.Config{MTU: 1500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+
+	// No reader runs until the assertion. Fill the queue via the original
+	// descriptor, then write a frame of exactly the same size via Xray's dup.
+	var frame [1504]byte
+	for range 128 {
+		_, err = unix.Write(fds[1], frame[:])
+		if err != nil {
+			break
+		}
+	}
+	if err != unix.ENOBUFS {
+		t.Fatalf("expected a full Darwin receive queue, got %v", err)
+	}
+	header := make([]byte, 1500)
+	header[0] = 0x45
+	write := func() {
+		t.Helper()
+		// os.File.Write can wait for the peer if the kernel returns EAGAIN.
+		done := make(chan error, 1)
+		go func() { done <- device.WritePacket(header, nil) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("packet write escaped into the UDP flow: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("packet write blocked")
+		}
+	}
+	write()
+	for {
+		_, err := unix.Read(fds[0], frame[:])
+		if err == unix.EAGAIN {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	if n, err := unix.Read(fds[0], frame[:]); err != nil || n != len(frame) || frame[4] != header[0] {
+		t.Fatalf("delivery did not resume after draining the queue: %v (%d bytes)", err, n)
 	}
 }
 
