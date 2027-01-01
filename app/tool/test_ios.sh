@@ -19,6 +19,11 @@ xcrun simctl install "$device" "$app"
 data=$(xcrun simctl get_app_container "$device" "$bundle" data)
 state="$data/Library/Application Support/state.json"
 
+# A fresh simulator asks “Open in NoXray?” before delivering the first URL.
+# Allow only the simulator bridge to open this app's scheme on the test device.
+xcrun simctl spawn "$device" defaults write com.apple.launchservices.schemeapproval \
+  'com.apple.CoreSimulator.CoreSimulatorBridge-->noxray' -string "$bundle"
+
 # Start normally, import a profile, then quit and launch via a second link.
 xcrun simctl launch "$device" "$bundle"
 # Allow the first Flutter frame to render before sending the warm link.
