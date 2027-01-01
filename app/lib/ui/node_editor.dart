@@ -70,9 +70,10 @@ class _NodeEditorState extends State<NodeEditor> {
       return;
     }
     try {
-      XrayConfigBuilder(AppStore()..nodes = [node]).buildMain(Target.node(node.id));
+      XrayConfigBuilder(AppStore()..nodes = [node])
+          .buildMain(Target.node(node.id), packetTunnel: AppScope.read(context).usesPacketTunnel);
     } on NxError catch (e) {
-      setState(() => _error = e.message);
+      setState(() => _error = tr(e.message));
       return;
     }
     AppScope.read(context).saveNode(node);
@@ -205,7 +206,9 @@ class _NodeEditorState extends State<NodeEditor> {
           _text(tr('Control server (optional)'), node.controlURL, (v) => node.controlURL = v.trim(),
               hint: 'https://headscale.example.com'),
           Text(
-            tr('Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.'),
+            AppScope.read(context).supportsTailscale
+                ? tr('Your browser opens to sign in after you save, unless you enter an auth key. As the selected server, internet traffic leaves through the exit node (the first one online if you leave it empty). Your Tailscale devices stay reachable with any server.')
+                : tr('Tailscale is unavailable on iOS.'),
             style: const TextStyle(fontSize: 12.5, color: NX.secondaryText),
           ),
         ];
@@ -327,7 +330,11 @@ class _NodeEditorState extends State<NodeEditor> {
             _choice(
                 tr('Protocol'),
                 node.proto,
-                [for (final p in ProxyProtocol.values) (p, p == ProxyProtocol.custom ? tr('Custom') : p.displayName)],
+                [
+                  for (final p in ProxyProtocol.values)
+                    if (p != ProxyProtocol.tailscale || p == node.proto || AppScope.read(context).supportsTailscale)
+                      (p, p == ProxyProtocol.custom ? tr('Custom') : p.displayName),
+                ],
                 (v) => node.proto = v),
             if (!const {ProxyProtocol.custom, ProxyProtocol.tailscale}.contains(node.proto))
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -31,12 +31,13 @@ class SettingsPage extends StatelessWidget {
           value: state.store.settings.autoConnectOnLaunch,
           onChanged: (v) => state.mutate((s) => s.settings.autoConnectOnLaunch = v, aspects: const {AppAspect.settings}),
         ),
-        SettingSwitch(
-          title: tr('Reconnect automatically'),
-          subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
-          value: state.store.settings.autoReconnect,
-          onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v, aspects: const {AppAspect.settings}),
-        ),
+        if (!state.usesPacketTunnel)
+          SettingSwitch(
+            title: tr('Reconnect automatically'),
+            subtitle: tr('Restarts Xray up to three times if it stops unexpectedly.'),
+            value: state.store.settings.autoReconnect,
+            onChanged: (v) => state.mutate((s) => s.settings.autoReconnect = v, aspects: const {AppAspect.settings}),
+          ),
         if (isDesktop)
           SettingSwitch(
             title: tr('Switch servers and rules without disconnecting'),
@@ -664,7 +665,7 @@ class _DnsSection extends StatelessWidget {
         title: tr('Forward DNS to proxy'),
         subtitle: perApp
             ? tr('Paused in per-app mode because all apps share system DNS.')
-            : tr('The proxy resolves site names. Full TUN and Android VPN also capture DNS. IP rules only apply to connections made by IP.'),
+            : tr('The proxy resolves site names. Full TUN and mobile VPN also capture DNS. IP rules only apply to connections made by IP.'),
         value: dns.forwardToProxy,
         onChanged: (v) => state.mutate((s) => s.settings.dns.forwardToProxy = v),
       ),
@@ -770,22 +771,24 @@ class _TuningSection extends StatelessWidget {
             onChanged: (v) => state.mutate((x) => x.settings.mux.xudpProxyUDP443 = v),
           ),
         ]),
-      SettingRow(
-        title: tr('Delay test address'),
-        below: CommitField(
-          value: s.latencyTestURL,
-          onCommit: (v) => state.mutate((x) => x.settings.latencyTestURL = v.trim()),
+      if (state.supportsDelayTests) ...[
+        SettingRow(
+          title: tr('Delay test address'),
+          below: CommitField(
+            value: s.latencyTestURL,
+            onCommit: (v) => state.mutate((x) => x.settings.latencyTestURL = v.trim()),
+          ),
         ),
-      ),
-      SettingRow(
-        title: tr('Delay test timeout (seconds)'),
-        trailing: CommitField(
-          width: 90,
-          numeric: true,
-          value: '${s.latencyTimeout}',
-          onCommit: (v) => state.mutate((x) => x.settings.latencyTimeout = (int.tryParse(v) ?? 6).clamp(2, 60).toInt()),
+        SettingRow(
+          title: tr('Delay test timeout (seconds)'),
+          trailing: CommitField(
+            width: 90,
+            numeric: true,
+            value: '${s.latencyTimeout}',
+            onCommit: (v) => state.mutate((x) => x.settings.latencyTimeout = (int.tryParse(v) ?? 6).clamp(2, 60).toInt()),
+          ),
         ),
-      ),
+      ],
       SettingRow(
         title: tr('Subscription User-Agent'),
         subtitle: tr('Some panels send each app a different format. As v2rayN, NoXray gets share links.'),

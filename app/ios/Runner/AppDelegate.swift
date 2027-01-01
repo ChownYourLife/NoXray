@@ -4,6 +4,7 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var links: AppLinks?
+  private var vpn: VPNManager?
 
   override func application(
     _ application: UIApplication,
@@ -16,6 +17,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NoXrayLinks") {
       links = AppLinks(registrar: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "NoXrayVPN") {
+      vpn = VPNManager(registrar: registrar)
     }
   }
 }

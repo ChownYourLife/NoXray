@@ -1,0 +1,96 @@
+name: iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "app/ios/**"
+      - "app/lib/**"
+      - "app/assets/**"
+      - "app/shaders/**"
+      - "app/pubspec.*"
+      - "app/tool/*_ios.sh"
+      - "app/tool/build_core.sh"
+      - "app/tool/xray_core.env"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: device
+            runner: macos-15-intel
+          - target: simulator
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Start an iPhone simulator
+        if: matrix.target == 'simulator'
+        timeout-minutes: 2
+        run: |
+          device=$(xcrun simctl list devices available --json |
+            jq -er '[.devices[][] | select(.name | startswith("iPhone"))] | first.udid')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - uses: actions/setup-go@v5
+        if: matrix.target == 'device'
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Test Xray and build the unsigned device IPA
+        if: matrix.target == 'device'
+        run: bash tool/build_ios.sh
+
+      - uses: actions/upload-artifact@v6
+        if: matrix.target == 'device'
+        with:
+          name: NoXray-ios-unsigned
+          path: app/build/ios/ipa/NoXray-ios-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Build the simulator app
+        if: matrix.target == 'simulator'
+        timeout-minutes: 12
+        run: flutter build ios --simulator --debug
+
+      - name: Wait for iOS to finish booting
+        if: matrix.target == 'simulator'
+        timeout-minutes: 3
+        run: xcrun simctl bootstatus "$DEVICE"
+
+      - name: Test profile imports in the iPhone simulator
+        if: matrix.target == 'simulator'
+        timeout-minutes: 4
+        run: bash tool/test_ios.sh "$DEVICE"
+
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && matrix.target == 'simulator' }}
+        with:
+          name: iOS-simulator
+          path: app/build/ios/simulator*.png
+          if-no-files-found: warn

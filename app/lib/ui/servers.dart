@@ -209,9 +209,9 @@ class _ServersPageState extends State<ServersPage> {
               ]),
             ),
           ),
-          const _HeaderTestAllButton(),
+          if (state.supportsDelayTests) const _HeaderTestAllButton(),
         ],
-        primary: const _HeaderUseFastestButton(),
+        primary: state.supportsDelayTests ? const _HeaderUseFastestButton() : null,
       ),
       if (compact) ...[
         search,
@@ -702,6 +702,7 @@ class _SpeedButtons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context, aspect: AppAspect.latencies);
+    if (!state.supportsDelayTests) return const SizedBox.shrink();
     final busy = nodes.any((n) => state.testing.contains(n.id));
     final enabled = nodes.isNotEmpty && !busy;
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -941,8 +942,10 @@ class _ChainGroup extends StatelessWidget {
         title: tr('Chains'),
         meta: tr('Chains and groups · {0}', [state.store.chains.length]),
         buttons: [
-          _ChainTestButton(chains: chains),
-          const SizedBox(width: 6),
+          if (state.supportsDelayTests) ...[
+            _ChainTestButton(chains: chains),
+            const SizedBox(width: 6),
+          ],
           _groupAction(
               tr('New group'),
               state.store.nodes.length < 2
@@ -1039,14 +1042,16 @@ class NodeRow extends StatelessWidget {
             value: () => state.selectAndConnect(Target.node(node.id)),
             icon: Icons.power_settings_new_rounded,
             label: tr('Connect')),
-        NxMenuAction(
-            value: () => state.testLatency([Target.node(node.id)]),
-            icon: Icons.speed_rounded,
-            label: tr('Test delay')),
-        NxMenuAction(
-            value: () => state.testLatency([Target.node(node.id)], rounds: 5),
-            icon: Icons.repeat_rounded,
-            label: tr('Test delay 5 times')),
+        if (state.supportsDelayTests) ...[
+          NxMenuAction(
+              value: () => state.testLatency([Target.node(node.id)]),
+              icon: Icons.speed_rounded,
+              label: tr('Test delay')),
+          NxMenuAction(
+              value: () => state.testLatency([Target.node(node.id)], rounds: 5),
+              icon: Icons.repeat_rounded,
+              label: tr('Test delay 5 times')),
+        ],
         NxMenuAction(
             value: () => _showNodeDetails(context, node),
             icon: Icons.info_outline_rounded,
@@ -1093,6 +1098,7 @@ class _NodeLatencyCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context, aspect: AppAspect.latencies);
+    if (!state.supportsDelayTests) return const SizedBox.shrink();
     return LatencyBadge(
       result: state.latencies[id],
       testing: state.testing.contains(id),
@@ -1129,10 +1135,11 @@ class ChainRow extends StatelessWidget {
               value: () => showChainEditor(context, chain.copy()),
               icon: Icons.build_outlined,
               label: tr('Choose replacement')),
-        NxMenuAction(
-            value: () => state.testLatency([target]),
-            icon: Icons.speed_rounded,
-            label: tr('Test delay')),
+        if (state.supportsDelayTests)
+          NxMenuAction(
+              value: () => state.testLatency([target]),
+              icon: Icons.speed_rounded,
+              label: tr('Test delay')),
         const NxMenuDivider(),
         NxMenuAction(
             value: () => showChainEditor(context, chain.copy()),
@@ -1457,13 +1464,15 @@ Future<void> _showNodeDetails(BuildContext context, Node node) {
             ]),
       ),
       actions: [
-        TextButton(
-          onPressed: () {
-            Navigator.pop(context);
-            state.testLatency([Target.node(node.id)]);
-          },
-          child: Text(tr('Test delay')),
-        ),
+        if (state.supportsDelayTests) ...[
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              state.testLatency([Target.node(node.id)]);
+            },
+            child: Text(tr('Test delay')),
+          ),
+        ],
         TextButton(
           onPressed: () {
             Navigator.pop(context);

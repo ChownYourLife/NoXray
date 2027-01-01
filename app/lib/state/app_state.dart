@@ -1,10 +1,11 @@
 // Everything the interface shows and every action it takes. Desktop runs Xray as a child
-// process (with the macOS helper for the kill switch and TUN); Android and iOS hand the config
+// process (with the macOS helper for the kill switch and TUN). Android and iOS hand the config
 // to the system VPN through MobileVpn.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -166,6 +167,7 @@ class AppState extends ChangeNotifier {
   Future<void> _saving = Future.value();
   Completer<void>? _desktopReady;
   StreamSubscription<Map<Object?, Object?>>? _mobileEvents;
+  Completer<Map<Object?, Object?>>? _vpnStart;
   final Set<String> _ignoredClipboard = {};
   final Set<String> _dismissedAlertKeys = {};
   final Set<String> _notifiedAlertKeys = {};
@@ -230,7 +232,7 @@ class AppState extends ChangeNotifier {
 
   /// Adds what went through the proxy since the last poll to today's count for the running target.
   void _recordTraffic() {
-    _checkTailscale();
+    if (supportsTailscale) _checkTailscale();
     final up = traffic.totalUpload, down = traffic.totalDownload;
     // Xray's counters start again at 0 with every core start.
     final dUp = up >= _seenUp ? up - _seenUp : up;
@@ -273,8 +275,14 @@ class AppState extends ChangeNotifier {
 
   /// Windows has it only as part of TUN mode: without TUN it protects nothing, so it shows as off.
   bool get killSwitchOn =>
-      store.settings.killSwitch.enabled && (!Platform.isWindows || _tunWanted || killSwitchEngaged);
-  bool get usesVpn => isMobile;
+      supportsKillSwitch && store.settings.killSwitch.enabled && (!Platform.isWindows || _tunWanted || killSwitchEngaged);
+  bool get usesPacketTunnel => Platform.isIOS;
+  bool get usesVpn => Platform.isAndroid || usesPacketTunnel;
+
+  // The iOS extension runs only the connected tunnel, without a second core or a metrics socket.
+  bool get supportsTailscale => !usesPacketTunnel;
+  bool get supportsDelayTests => !usesPacketTunnel;
+  bool get supportsTrafficStats => !usesPacketTunnel;
 
   /// Per-app mode: picked apps go through Xray by a TUN that starts on its own.
   bool get supportsPerApp => Platform.isMacOS || Platform.isWindows;
@@ -283,7 +291,7 @@ class AppState extends ChangeNotifier {
   bool get supportsVpnApps => Platform.isAndroid;
 
   /// The per-app VPN mode in effect: with no apps picked, every app goes through.
-  VpnAppMode get vpnAppMode => store.settings.vpnApps.isEmpty ? VpnAppMode.all : store.settings.vpnAppMode;
+  VpnAppMode get vpnAppMode => !supportsVpnApps || store.settings.vpnApps.isEmpty ? VpnAppMode.all : store.settings.vpnAppMode;
 
   /// The picked apps that need the per-app TUN (none in full TUN mode, which already takes every app).
   List<String> get perApps =>
@@ -563,8 +571,7 @@ class AppState extends ChangeNotifier {
           if (!desktopReady.isCompleted) desktopReady.complete();
         }
       }());
-    } else {
-      _mobileEvents = MobileVpn.events.listen(_mobileEvent, onError: (Object _) {});
+    } else if (usesVpn) {
       if (Platform.isAndroid) {
         _saveAndroidOptions();
         // Kept on disk: the running VPN's Xray was started with it (see localProxyPassword).
@@ -576,13 +583,7 @@ class AppState extends ChangeNotifier {
           localProxyPassword = saved;
         }
       }
-      // The VPN outlives the app's window: pick it up again.
-      final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
-      killSwitchEngaged = vpn == 'blocking';
-      if (vpn == 'connected') {
-        _runningTarget = store.selected;
-        _set(ConnStatus.connected);
-      }
+      await restoreVpn();
     }
 
     _notifyAccountAlertsIfNew();
@@ -948,6 +949,7 @@ class AppState extends ChangeNotifier {
   }
 
   String _message(Object error) {
+    if (error is ConfigBuildError) return tr(error.message);
     if (error is NxError) return error.message;
     if (error is MissingPluginException || error is PlatformException) return MobileVpn.describe(error);
     if (error is ProcessException) return error.message;
@@ -1054,58 +1056,127 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// The system VPN can outlive the app or be changed from the system settings.
+  Future<void> restoreVpn() async {
+    _mobileEvents ??= MobileVpn.events.listen(_mobileEvent, onError: (Object e) {
+      _mobileEvent({'state': 'failed', 'message': _message(e)});
+    });
+    final vpn = await MobileVpn.status().catchError((Object _) => 'disconnected');
+    if (!isTransitioning) _mobileEvent({'state': vpn});
+  }
+
+  Json _vpnConfig(Target target, {bool emitWarnings = false}) {
+    final builder = XrayConfigBuilder(store, assets: _assets(), tailscaleDir: supportsTailscale ? Paths.tailscaleDir : null);
+    final config = builder.buildMain(target,
+        vpn: Platform.isAndroid, socketDir: Platform.isAndroid ? Paths.runDir : null, packetTunnel: usesPacketTunnel);
+    if (emitWarnings) {
+      warnings = List.of(builder.warnings);
+      for (final warning in warnings) {
+        logs.add('⚠️ $warning', LogLevel.warning);
+      }
+    }
+    return config;
+  }
+
   Future<void> _startVpn(Target target) async {
     // Before the build: on first use it puts the geo files in place, which the routing rules read.
-    if (!await MobileVpn.prepare(assets: Paths.assetsDir)) throw NxError(tr('NoXray needs permission to set up a VPN.'));
-    _metricsPort = Platform.isAndroid ? null : (await Net.freePorts(1)).firstOrNull;
-    final builder = XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir);
-    final config = builder.buildMain(target,
-        metricsPort: _metricsPort, vpn: Platform.isAndroid, socketDir: Platform.isAndroid ? Paths.runDir : null);
+    final allowed = await _orCancel(MobileVpn.prepare(assets: Paths.assetsDir));
+    _checkCancelled();
+    if (!allowed) throw NxError(tr('NoXray needs permission to set up a VPN.'));
+    final config = _vpnConfig(target, emitWarnings: true);
+    final signature = _vpnSignature(config);
     if (Platform.isAndroid) Paths.deleteSockets();
-    warnings = List.of(builder.warnings);
-    for (final warning in builder.warnings) {
-      logs.add('⚠️ $warning', LogLevel.warning);
+    final outcome = _vpnStart = Completer<Map<Object?, Object?>>();
+    try {
+      await _orCancel(MobileVpn.start(
+        config: jsonEncode(config),
+        name: nameOf(target),
+        assets: Paths.assetsDir,
+        mtu: XrayConfigBuilder.packetTunnelMtu,
+        killSwitch: killSwitchOn,
+        appMode: vpnAppMode.name,
+        apps: supportsVpnApps ? store.settings.vpnApps : const [],
+      ));
+      final event = await _orCancel(outcome.future.timeout(const Duration(seconds: 30),
+          onTimeout: () => throw NxError(tr("Xray didn't start. Open Logs for details."))));
+      killSwitchEngaged = supportsKillSwitch && event['state'] == 'blocking';
+      if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
+      _runningTarget = target;
+      _runningConfigText = signature;
+      if (usesPacketTunnel) _rememberPacketTunnel(target, signature);
+    } finally {
+      _vpnStart = null;
+      if (!outcome.isCompleted) outcome.complete(const {});
     }
-    final settings = store.settings;
-    final outcome = MobileVpn.events.firstWhere((e) => const {'connected', 'failed', 'blocking'}.contains(e['state']));
-    await MobileVpn.start(
-      config: jsonEncode(config),
-      name: nameOf(target),
-      assets: Paths.assetsDir,
-      killSwitch: settings.killSwitch.enabled,
-      appMode: vpnAppMode.name,
-      apps: settings.vpnApps,
-    );
-    final event = await _orCancel(outcome.timeout(const Duration(seconds: 30),
-        onTimeout: () => throw NxError(tr('Xray didn\'t start. Open Logs for details.'))));
-    killSwitchEngaged = event['state'] == 'blocking';
-    if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
-    _runningTarget = target;
-    _runningConfigText = _vpnSignature(config);
   }
 
   /// What a running VPN was started from: a change means a restart.
-  String _vpnSignature(Json config) => jsonEncode([config, vpnAppMode.name, store.settings.vpnApps]);
+  String _vpnSignature(Json config) {
+    if (usesPacketTunnel) return sha256.convert(utf8.encode(jsonEncode(config))).toString();
+    return jsonEncode([config, if (supportsVpnApps) ...[vpnAppMode.name, store.settings.vpnApps]]);
+  }
+
+  // iOS can keep the extension running after Runner exits. Remember only the
+  // confirmed target and a digest, never another copy of the server credentials.
+  void _rememberPacketTunnel(Target target, String signature) {
+    try {
+      final path = p.join(Paths.runDir, 'packet-tunnel.json');
+      final temporary = File('$path.tmp');
+      temporary.writeAsStringSync(jsonEncode({'target': target.toJson(), 'signature': signature}));
+      temporary.renameSync(path);
+    } on FileSystemException {
+      // A failed cache write must not tear down a healthy connection.
+      logs.add('Could not remember the active VPN profile.', LogLevel.warning);
+    }
+  }
+
+  void _restorePacketTunnel() {
+    try {
+      final file = File(p.join(Paths.runDir, 'packet-tunnel.json'));
+      if (!file.existsSync()) return;
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is! Map || saved['signature'] is! String) return;
+      final target = Target.fromJson(saved['target']);
+      if (target == null) return;
+      _runningTarget = target;
+      _runningConfigText = saved['signature'] as String;
+    } on FileSystemException {
+      // The system connection remains authoritative if the cache is unavailable.
+    } on FormatException {
+      // Ignore a malformed cache. Never assume the selected profile is applied.
+    }
+  }
 
   void _mobileEvent(Map<Object?, Object?> event) {
     final state = event['state'];
-    // While connecting, _startVpn takes the outcome; a cancelled start may still report "connected".
-    if (status == ConnStatus.connecting || state == 'connecting') return;
-    if (status == ConnStatus.disconnecting && state == 'connected') return;
+    // A restart can briefly disconnect the old tunnel. Only the final outcome belongs to the start.
+    final start = _vpnStart;
+    if (start != null && !start.isCompleted && const {'connected', 'failed', 'blocking'}.contains(state)) {
+      start.complete(event);
+    }
+    if (status == ConnStatus.disconnecting || (status == ConnStatus.connecting && _cancel != null)) return;
     final message = event['message'] is String ? event['message'] as String : null;
-    killSwitchEngaged = state == 'blocking';
-    if (state == 'connected') {
-      // The always-on VPN, started by Android.
+    killSwitchEngaged = supportsKillSwitch && state == 'blocking';
+    if (state == 'connecting') {
+      if (!isTransitioning) _set(ConnStatus.connecting);
+    } else if (state == 'connected') {
+      if (usesPacketTunnel && _runningConfigText == null) _restorePacketTunnel();
       _runningTarget ??= store.selected;
-      if (status != ConnStatus.connected) _set(ConnStatus.connected);
-    } else if (state == 'failed' || message != null) {
-      _set(ConnStatus.failed, failure: message ?? tr('The VPN stopped.'));
-      if (message != null) logs.add(message, LogLevel.error);
-    } else if (status == ConnStatus.connected) {
-      _set(ConnStatus.disconnected);
-      logs.add('The VPN was turned off.');
-    } else {
-      notifyListeners();
+      if (!isConnected) _set(ConnStatus.connected);
+    } else if (state == 'failed' || message != null || state == 'disconnected' || state == 'blocking') {
+      traffic.stop();
+      _runningTarget = null;
+      _runningConfigText = null;
+      connectStage = null;
+      if (state == 'failed' || message != null) {
+        _set(ConnStatus.failed, failure: message ?? tr('The VPN stopped.'));
+        if (message != null) logs.add(message, LogLevel.error);
+      } else if (isOn) {
+        _set(ConnStatus.disconnected);
+        logs.add('The VPN was turned off.');
+      } else {
+        notifyListeners();
+      }
     }
   }
 
@@ -1209,6 +1280,7 @@ class AppState extends ChangeNotifier {
     _appRefreshTimer?.cancel();
     _appRefreshTimer = null;
     if (usesVpn) {
+      keepKillSwitch = supportsKillSwitch && keepKillSwitch;
       try {
         await MobileVpn.stop(block: keepKillSwitch);
       } on Object {
@@ -1532,8 +1604,7 @@ class AppState extends ChangeNotifier {
     if (usesVpn) {
       final String signature;
       try {
-        signature = _vpnSignature(XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir)
-            .buildMain(target, metricsPort: _metricsPort, vpn: Platform.isAndroid));
+        signature = _vpnSignature(_vpnConfig(target));
       } on Object catch (e) {
         show(_message(e), error: true);
         return;
@@ -1699,7 +1770,7 @@ class AppState extends ChangeNotifier {
     traffic.stop();
     try {
       if (usesVpn) {
-        // The service swaps Xray behind the same VPN interface, so nothing slips out meanwhile.
+        // Android swaps the core in place. iOS restarts the packet tunnel.
         await _startVpn(target);
       } else {
         await _stopCore();
@@ -1942,7 +2013,8 @@ class AppState extends ChangeNotifier {
     for (var attempt = 1; attempt <= attempts; attempt++) {
       problem = null;
       try {
-        final result = await probe(url, proxyPort: store.settings.inbound.httpPort, timeout: wait);
+        // iOS captures the app through the system tunnel and has no HTTP inbound.
+        final result = await probe(url, proxyPort: usesPacketTunnel ? null : store.settings.inbound.httpPort, timeout: wait);
         if (result.status >= 400) problem = 'HTTP ${result.status}';
       } on TimeoutException {
         problem = tr('Timeout');
@@ -2050,7 +2122,7 @@ class AppState extends ChangeNotifier {
   /// After servers are added: a spam ping that ends within 3 seconds so rows show delays right away.
   /// If Auto is selected (or the user picked something while testing), leaves that choice intact.
   Future<void> pickFastest(List<Node> nodes) async {
-    if (isOn || Platform.isIOS) return;
+    if (isOn || !supportsDelayTests) return;
     final before = store.selected;
     final (best, ms) = await _testForFastest(nodes, 5, pickFastestTimeout);
     if (best == null || isOn || store.selected != before) return;
@@ -2125,7 +2197,7 @@ class AppState extends ChangeNotifier {
   // MARK: Tailscale
 
   bool _needsSignIn(Node node) =>
-      node.proto == ProxyProtocol.tailscale && !TailscaleStatus.read(Paths.tailscaleDir, node).signedIn;
+      supportsTailscale && node.proto == ProxyProtocol.tailscale && !TailscaleStatus.read(Paths.tailscaleDir, node).signedIn;
 
   /// Deletes a Tailscale server's identity. The device stays in the user's Tailscale account.
   void _forgetTailscale(String id) {
@@ -2173,6 +2245,7 @@ class AppState extends ChangeNotifier {
       _signInToTailscale(node, through ?? Target.node(node.id)).whenComplete(() => unawaited(_signIns.remove(node.id)));
 
   Future<void> _signInToTailscale(Node node, Target target) async {
+    if (!supportsTailscale) throw NxError(tr('Tailscale is unavailable on iOS.'));
     final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) throw NxError(missingCoreMessage);
     final port = (await Net.freePorts(1)).firstOrNull;
@@ -2274,7 +2347,7 @@ class AppState extends ChangeNotifier {
         }
         try {
           final result = await httpGet(uri,
-              proxyPort: isConnected ? store.settings.inbound.httpPort : null,
+              proxyPort: isConnected && supportsLocalProxy ? store.settings.inbound.httpPort : null,
               headers: {'User-Agent': store.settings.subscriptionUserAgent},
               timeout: const Duration(seconds: 45));
           if (!result.ok) throw NxError('HTTP ${result.status}');
@@ -2714,6 +2787,10 @@ class AppState extends ChangeNotifier {
   /// [rounds] > 1 is "spam ping": that many requests per target within a second, showing their median.
   /// [timeout] overrides the per-request timeout from the settings.
   Future<void> testLatency(List<Target> targets, {int rounds = 1, Duration? timeout}) async {
+    if (!supportsDelayTests) {
+      show(tr('Delay tests are unavailable on iOS.'), error: true);
+      return;
+    }
     // A Tailscale device can't run in a test core while the main one may be running it.
     final pending = targets
         .where((t) => !testing.contains(t.id) && store.tailscaleIn(t) == null)
@@ -2722,10 +2799,6 @@ class AppState extends ChangeNotifier {
       show(tr("Tailscale servers don't have a delay test."));
     }
     if (pending.isEmpty) return;
-    if (Platform.isIOS) {
-      show(tr("Delay tests on this platform need the VPN service, which isn't here yet."), error: true);
-      return;
-    }
     // Android runs the test core inside the app (MobileVpn.startTest).
     final xray = Platform.isAndroid ? '' : CoreManager.locate();
     if (xray == null) {
@@ -2773,6 +2846,7 @@ class AppState extends ChangeNotifier {
 
   /// Tests [among] (every server by default) and switches to the fastest.
   Future<void> useFastest([List<Node>? among]) async {
+    if (!supportsDelayTests) return;
     final group = (among ?? store.nodes).where((n) => n.unsupportedReason == null).toList();
     if (group.isEmpty) return;
     final (best, bestMs) = await _testForFastest(group, 1, null);
@@ -2818,9 +2892,7 @@ class AppState extends ChangeNotifier {
         return;
       }
     } else if (enabled && !supportsKillSwitch) {
-      show(usesVpn
-          ? tr('On phones, use the system setting “Always-on VPN” with “Block connections without VPN”.')
-          : tr("The kill switch isn't available on this platform yet."), error: true);
+      show(tr("The kill switch isn't available on this platform yet."), error: true);
       return;
     } else if (enabled && Platform.isWindows && !_tunWanted) {
       show(tr('On Windows the kill switch works in TUN mode. Switch to TUN mode first.'), error: true);
@@ -3097,6 +3169,7 @@ class AppState extends ChangeNotifier {
       );
     }
     try {
+      if (usesVpn) return prettyJson(_vpnConfig(target));
       return prettyJson(XrayConfigBuilder(store, assets: _assets(), tailscaleDir: Paths.tailscaleDir)
           .buildMain(target, metricsPort: _metricsPort ?? 0, tun: context));
     } on Object catch (e) {
