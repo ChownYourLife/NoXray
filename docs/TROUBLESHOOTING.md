@@ -4,9 +4,11 @@
 
 Common issues and fixes across desktop (macOS, Windows, Linux), Android, iOS, and OpenWrt routers.
 
-## iOS preview
+## iOS VPN
 
-The [IPA from Actions](../app/README.md#ios-preview) needs a valid signature and provisioning profile before it can run on a device. To try the interface without signing, use the simulator build on macOS. The preview can import and edit profiles, but it does not include a VPN tunnel. Changing servers will not enable connections.
+The [IPA from Actions](../app/README.md#ios-vpn) is unsigned. On a physical device, check the provisioning profiles for both Runner and PacketTunnel. Both need the Packet Tunnel capability and the same App Group. A missing or mismatched entitlement can prevent the VPN prompt or keep the extension from reading the configuration.
+
+If the prompt was declined, tap Connect again and allow the VPN configuration. If the tunnel starts and stops immediately, test a single server with the default routing settings and no custom listeners. Reconnect in NoXray after updating routing files. The simulator only supports the interface and profile imports.
 
 ## Checking logs first
 

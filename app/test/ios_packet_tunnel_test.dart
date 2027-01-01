@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noxray/core/config_builder.dart';
 import 'package:noxray/core/models.dart';
@@ -46,7 +45,6 @@ void main() {
     Paths.base = dir.path;
     addTearDown(() => dir.deleteSync(recursive: true));
     state = _PacketTunnelState()..ready = true;
-    addTearDown(state.dispose);
     server = ProxyLink.parse('trojan://pw@a.example:443#First');
     state.store
       ..nodes = [server]
@@ -60,7 +58,12 @@ void main() {
     status = 'disconnected';
     prepare = () async => true;
     start = () => events.success({'state': 'connected'});
-    messenger.setMockStreamHandler(channel, MockStreamHandler.inline(onListen: (_, sink) => events = sink));
+  });
+
+  Future<void> restore() async {
+    messenger.setMockStreamHandler(channel, MockStreamHandler.inline(onListen: (_, sink) {
+      events = sink;
+    }));
     messenger.setMockMethodCallHandler(vpn, (call) async {
       calls.add(call);
       switch (call.method) {
@@ -77,7 +80,9 @@ void main() {
           fail('Unexpected call ${call.method}');
       }
     });
-  });
+    addTearDown(state.dispose);
+    await state.restoreVpn();
+  }
 
   testWidgets('the iPhone dashboard connects through one TUN and disconnects without blocking', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -91,7 +96,7 @@ void main() {
       ..killSwitch.keepOnDisconnect = true
       ..inbound.allowLAN = true
       ..inbound.httpPort = 0;
-    await state.restoreVpn();
+    await restore();
     await tester.pumpWidget(NoXrayApp(state: state));
     await tester.pumpAndSettle();
     expect(find.text('Test delay'), findsNothing);
@@ -132,7 +137,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('restarts only on a tunnel change and waits for the new connection', (tester) async {
-    await state.restoreVpn();
+    await restore();
     await state.connect();
     state.mutate((s) => s.settings.inbound.httpPort++);
     await tester.pump(const Duration(seconds: 1));
@@ -157,7 +162,7 @@ void main() {
 
   testWidgets('resumes a connecting system VPN and reports a later failure', (tester) async {
     status = 'connecting';
-    await state.restoreVpn();
+    await restore();
     expect(state.status, ConnStatus.connecting);
     events.success({'state': 'connected'});
     await tester.pump();
@@ -170,7 +175,7 @@ void main() {
   });
 
   testWidgets('permission denial and failed starts tear down without reporting connected', (tester) async {
-    await state.restoreVpn();
+    await restore();
     prepare = () async => false;
     await state.connect();
     expect(state.status, ConnStatus.failed);
@@ -187,7 +192,7 @@ void main() {
   testWidgets('cancelling a permission prompt prevents a late start', (tester) async {
     final permission = Completer<bool>();
     prepare = () => permission.future;
-    await state.restoreVpn();
+    await restore();
     final connecting = state.connect();
     await tester.pump();
     await state.disconnect();
@@ -198,6 +203,7 @@ void main() {
   });
 
   test('Tailscale, delay tests and listener templates stay out of the packet tunnel', () async {
+    addTearDown(state.dispose);
     state.openAppLink('noxray://add/trojan%3A%2F%2Fpw%40imported.example%3A443%23Imported');
     expect(state.store.nodes.last.name, 'Imported');
     expect(state.testing, isEmpty);

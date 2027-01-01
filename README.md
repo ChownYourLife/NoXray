@@ -58,7 +58,7 @@ NoXray is a small Xray client made by NoDelay, and it ships with NoDelay's own t
 | 🐧 | Linux (GNOME, KDE) | ✅ System proxy, TUN mode, tray and open at login · 🔜 Kill switch, per-app routing |
 | 🤖 | Android 7 or newer | ✅ VPN for all apps or only the ones you pick, kill switch, Quick Settings tile and home screen widget |
 | 📡 | OpenWrt routers (`arm64`, `armv7`, `amd64`) | ✅ Single-binary router client with embedded Xray core, `fw4`/`nftables` TPROXY, web UI (`:9090`), LuCI entry, kill switch, Tailscale, and `.tar.gz` / OpenWrt package builds (see [openwrt/README.md](openwrt/README.md)) |
-| 📱 | iOS 15 or newer | [Unsigned IPA preview](app/README.md#ios-preview) for importing and editing profiles. VPN connections are unavailable. |
+| 📱 | iOS 15 or newer | [Experimental Xray packet tunnel](app/README.md#ios-vpn). The unsigned IPA needs provisioning for both the app and its VPN extension. |
 
 See the full [Platform Feature Parity Matrix](docs/PLATFORM_PARITY.md) for a breakdown of what is implemented, partial, or planned on each platform.
 

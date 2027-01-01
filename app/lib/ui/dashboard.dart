@@ -1281,8 +1281,10 @@ class _WarningsCard extends StatelessWidget {
           const Icon(Icons.warning_amber_rounded,
               size: 18, color: NX.orangeText),
           const SizedBox(width: 8),
-          Text(tr('Notes from the last start'),
-              style: NX.cardTitle(color: NX.orangeText)),
+          Expanded(
+            child: Text(tr('Notes from the last start'),
+                style: NX.cardTitle(color: NX.orangeText)),
+          ),
         ]),
         const SizedBox(height: 8),
         for (final warning in state.warnings)

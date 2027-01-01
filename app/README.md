@@ -17,7 +17,7 @@ compiled from source and shipped inside the app. It never downloads another core
 | Windows | System proxy, manual mode, TUN mode (Wintun), kill switch in TUN mode, tray, open at login | Kill switch that outlives NoXray |
 | Linux | System proxy (GNOME, KDE), manual mode, TUN mode (through polkit), tray, open at login | Kill switch, per-app routing |
 | Android | VPN for every app or only the picked ones (Xray runs inside `VpnService`), kill switch, delay tests, traffic counters, Quick Settings tile, widget | — |
-| iOS 15+ | [Unsigned IPA preview](#ios-preview) for profile imports and configuration | Xray inside a Network Extension |
+| iOS 15+ | [Experimental Xray packet tunnel](#ios-vpn) and profile imports | Signed device validation |
 
 The desktop and Android builds share servers and share links (VLESS, VMess, Trojan, Shadowsocks, SOCKS,
 Hysteria2, WireGuard, raw Xray JSON), Tailscale, subscriptions with usage and expiry, proxy chains, routing
@@ -93,27 +93,60 @@ in `build/core/android/`. Gradle packs all of it into the APK. The app runs Xray
 process and hands it the VPN's file descriptor through Xray's tun inbound. NoXray itself is left
 out of the VPN, so the core's own connections go straight to the network.
 
-## iOS preview
+## iOS VPN
 
-The preview lets you import and edit profiles. It contains no Xray core or Network Extension.
-It cannot route traffic, run delay tests or sign in to Tailscale. Signing the app does not add a tunnel.
+The iPhone and iPad build includes a Packet Tunnel Network Extension. The extension runs
+the pinned Xray core in its own process. It passes IPv4 and IPv6 packets between
+`NEPacketTunnelFlow` and Xray using a datagram socket pair. The VPN's DNS address is
+`198.18.0.2`. Xray handles DNS requests according to the active routing settings.
 
-On GitHub, open **Actions → iOS preview**, select a successful run and download the
-`NoXray-ios-unsigned` artifact. Extract the ZIP to get `NoXray-ios-unsigned.ipa`.
-The workflow runs on changes to the iOS app and can also be started with **Run workflow**.
-The IPA requires signing and provisioning before installation on an iPhone or iPad.
+The app keeps the last started configuration, including server credentials, in a protected
+App Group file excluded from backups. This allows the system VPN profile to start again
+while the app is closed. Changes take effect when you reconnect from NoXray. Changing
+servers restarts the tunnel and can briefly leave traffic outside the VPN. This build
+does not provide a kill switch, per-app VPN, Tailscale, local proxy ports, live traffic
+counters or server delay tests on iOS.
 
-To reproduce the build on macOS with Flutter 3.50.1 and Xcode, run these commands from `app/`.
-The simulator test also needs `jq` and an installed iPhone simulator runtime.
+### Build and sign
+
+**Actions → iOS IPA** builds an unsigned arm64 archive. Download the
+`NoXray-ios-unsigned` artifact from the device job and unzip it. To build from source
+on macOS with Flutter 3.50.1, Xcode and Go 1.27.4, run these commands from `app/`.
 
 ```sh
 bash tool/build_ios.sh  # build/ios/ipa/NoXray-ios-unsigned.ipa
-bash tool/test_ios.sh   # separate debug build for the simulator
+bash tool/test_ios.sh   # optional simulator test, needs jq and an iPhone runtime
 ```
 
-The test opens two `noxray://` links, one while running and another after quitting the app.
-It checks that both profiles are saved in the simulator's app data and removes the test simulator.
-For interactive testing, run `flutter run` with an iPhone simulator selected.
+The device job tests the Swift packet bridge and sends a UDP request through Xray's
+Darwin TUN to a local echo server. It checks that the app embeds the arm64 extension,
+its metadata and both geo files. The simulator build tests warm and cold profile imports
+and cannot run the device tunnel.
+
+To test on a physical iPhone or iPad, use an Apple developer team with access to
+[Network Extensions](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.networking.networkextension)
+and [App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups).
+
+1. Build the core with `bash tool/build_core.sh ios` if you have not already built the IPA.
+   Run `flutter pub get` and open `ios/Runner.xcworkspace`.
+2. In the Runner **project** build settings, set `NOXRAY_BUNDLE_ID` to a unique identifier
+   registered to your team for all configurations. The extension adds `.PacketTunnel`.
+3. In **Signing & Capabilities**, select the same team for both targets. Enable
+   **Network Extensions → Packet Tunnel** and the same **App Groups** entry
+   (`group.<your app bundle ID>`) for both. Each target needs its own matching provisioning
+   profile. If signing the downloaded IPA, preserve the extension, use matching identifiers
+   and entitlements, and sign the nested extension before the app.
+4. Select the Runner scheme and your device. Build and run, import a known working profile,
+   tap Connect and allow the VPN configuration. Verify the VPN status in Settings.
+
+### Device verification
+
+Use Global routing and check the expected exit address in Safari over IPv4 and IPv6.
+Verify DNS resolution and compare the observed resolver with the profile's DNS settings.
+Repeat after switching from Wi-Fi to cellular. Background and reopen NoXray, disconnect
+from Settings, then reconnect in the app and confirm that disconnect restores normal
+network access. Also test denial of the initial VPN prompt. An unsigned archive or a
+simulator launch cannot establish these results.
 
 ## Release secrets
 
