@@ -21,6 +21,9 @@ class _PacketTunnelState extends AppState {
   bool get supportsSystemProxy => false;
 
   @override
+  bool get supportsKillSwitch => false;
+
+  @override
   Future<void> saveNow() async {}
 }
 
