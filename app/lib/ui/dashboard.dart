@@ -34,6 +34,7 @@ class DashboardPage extends StatelessWidget {
           PageHeader(
             title: tr('Dashboard'),
             tools: _DashboardTools(
+                showTest: state.supportsDelayTests,
                 onTest: state.store.nodes.isEmpty ? null : state.testAll),
           )
         else
@@ -49,11 +50,12 @@ class DashboardPage extends StatelessWidget {
                 label: Text(tr('Import')),
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: state.store.nodes.isEmpty ? null : state.testAll,
-              icon: const Icon(Icons.speed_rounded, size: 16),
-              label: Text(tr('Test all')),
-            ),
+            if (state.supportsDelayTests)
+              OutlinedButton.icon(
+                onPressed: state.store.nodes.isEmpty ? null : state.testAll,
+                icon: const Icon(Icons.speed_rounded, size: 16),
+                label: Text(tr('Test all')),
+              ),
           ]),
         const _Hero(),
         const SizedBox(height: 12),
@@ -66,13 +68,17 @@ class DashboardPage extends StatelessWidget {
           const SizedBox(height: 16),
           const _WarningsCard()
         ],
-        const SizedBox(height: 18),
-        _TrafficCard(traffic: state.traffic),
+        if (state.supportsTrafficStats) ...[
+          const SizedBox(height: 18),
+          _TrafficCard(traffic: state.traffic),
+        ],
         if (details) ...[
           const SizedBox(height: 18),
           const _LeakTestCard(),
-          const SizedBox(height: 18),
-          const _HistoryCard(),
+          if (state.supportsTrafficStats) ...[
+            const SizedBox(height: 18),
+            const _HistoryCard(),
+          ],
         ],
       ]),
     );
@@ -80,7 +86,8 @@ class DashboardPage extends StatelessWidget {
 }
 
 class _DashboardTools extends StatefulWidget {
-  const _DashboardTools({required this.onTest});
+  const _DashboardTools({required this.showTest, required this.onTest});
+  final bool showTest;
   final VoidCallback? onTest;
 
   @override
@@ -138,7 +145,7 @@ class _DashboardToolsState extends State<_DashboardTools> {
                   showImportMenu(
                       buttonContext, box.localToGlobal(Offset.zero) & box.size);
                 })),
-        tool(tr('Test all'), const Icon(Icons.speed_rounded), widget.onTest),
+        if (widget.showTest) tool(tr('Test all'), const Icon(Icons.speed_rounded), widget.onTest),
         tool(tr('Servers'), Icon(Section.servers.icon),
             go == null ? null : () => go(Section.servers)),
       ],
@@ -197,7 +204,7 @@ class _StatusStrip extends StatelessWidget {
         part(Icons.apps_rounded, apps,
             state.tunRunning ? NX.blueText : NX.secondaryText, Section.settings)
       else if (state.usesVpn)
-        part(Icons.apps_rounded, tr(state.store.settings.vpnAppMode.title),
+        part(Icons.apps_rounded, tr(state.vpnAppMode.title),
             NX.secondaryText, Section.routing),
       part(Icons.alt_route_rounded, route, NX.secondaryText, Section.routing),
       if (state.supportsKillSwitch)
@@ -206,8 +213,9 @@ class _StatusStrip extends StatelessWidget {
         onPressed: toggle,
         icon: Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
             size: 18),
-        label: Text(
-            open ? tr('Hide leak test & history') : tr('Leak test & history')),
+        label: Text(state.supportsTrafficStats
+            ? (open ? tr('Hide leak test & history') : tr('Leak test & history'))
+            : (open ? tr('Hide leak test') : tr('Leak test'))),
       ),
     ];
     if (NX.glass) {
@@ -266,8 +274,8 @@ class _Hero extends StatelessWidget {
     final state = AppScope.watch(context,
         const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final width = MediaQuery.sizeOf(context).width;
-    final canConnect = state.supportsConnections &&
-        (state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty);
+    final canConnect = state.isOn ||
+        state.store.nodes.isNotEmpty || state.store.chains.isNotEmpty;
     final button = Builder(
       builder: (buttonContext) => FoxConnectButton(
         status: state.status,
@@ -316,11 +324,9 @@ class _StatusBlock extends StatelessWidget {
         const {AppAspect.status, AppAspect.selection, AppAspect.servers});
     final (statusTitle, color) = statusLook(state);
     final stage = state.connectStage;
-    final subtitle = !state.supportsConnections
-        ? state.captureSummary
-        : state.status == ConnStatus.connecting && stage != null
-            ? tr(stage.title)
-            : statusTitle;
+    final subtitle = state.status == ConnStatus.connecting && stage != null
+        ? tr(stage.title)
+        : statusTitle;
     final target = state.activeTarget;
     final align =
         centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
@@ -458,7 +464,7 @@ class _StatusBlock extends StatelessWidget {
                 Text(tr('Add a server to get started'),
                     style:
                         const TextStyle(fontSize: 13, color: NX.secondaryText)),
-              if (target != null) _HeroLatency(target: target),
+              if (state.supportsDelayTests && target != null) _HeroLatency(target: target),
             ],
           ),
         ]);

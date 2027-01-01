@@ -1,14 +1,16 @@
 import 'package:flutter/services.dart';
 
-/// Android runs Xray inside VpnService and talks to Flutter over these channels.
+/// Android runs Xray inside VpnService. iOS runs it in a Network Extension.
+/// Both report connection changes over the same channels.
 ///
 /// Contract (the native side implements it):
 /// * `prepare` {assets: geo-file folder} → bool. Asks for VPN permission and puts the geo
-///   files shipped in the APK into `assets`.
+///   files shipped in the app into `assets`.
 /// * `start` {config: Xray JSON, name: String, assets: geo-file folder, mtu: int, killSwitch: bool,
 ///   appMode: [VpnAppMode] name, apps: package names}. Returns at once; an event then says
 ///   'connected', or 'failed' (or 'blocking' when the kill switch keeps the VPN closed). Started while
-///   on, it swaps Xray behind the same VPN interface.
+///   on, Android swaps the core in place and iOS restarts the packet tunnel.
+///   Kill switch and per-app options apply only to Android.
 /// * `stop` {block: bool}: with block the VPN stays up with nothing behind it ('blocking').
 /// * `status` → 'disconnected' | 'connecting' | 'connected' | 'blocking'.
 /// * `startTest` {id, config: Xray JSON, assets} → String? (null, or why it failed): a delay-test
@@ -73,7 +75,7 @@ class MobileVpn {
   /// A readable message for a failed channel call.
   static String describe(Object error) {
     if (error is MissingPluginException) {
-      return 'The VPN service for this platform isn\'t built in yet. It\'s the next step of the Flutter port.';
+      return 'The VPN service is missing from this build.';
     }
     if (error is PlatformException) return error.message ?? error.code;
     return '$error';

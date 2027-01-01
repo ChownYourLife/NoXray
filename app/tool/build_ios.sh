@@ -1,15 +1,34 @@
 #!/usr/bin/env bash
-# Build the iOS configuration preview for signing later. No Apple credentials are needed.
+# Build the device app and its Xray packet tunnel. Signing is a separate step.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+mkdir -p build/ios
+swiftc ios/PacketTunnel/PacketBridge.swift ios/PacketTunnelTests/PacketBridgeTests.swift -o build/ios/test-bridge
+build/ios/test-bridge
+bash tool/build_core.sh ios
 flutter build ios --release --no-codesign
 
 app=build/ios/iphoneos/Runner.app
 info="$app/Info.plist"
 plutil -lint "$info"
 [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw -o - "$info")" == iPhoneOS ]]
-[[ "$(plutil -extract CFBundleIdentifier raw -o - "$info")" == io.github.chownyourlife.noxray ]]
+bundle=$(plutil -extract CFBundleIdentifier raw -o - "$info")
+extension="$app/PlugIns/PacketTunnel.appex"
+plist="$extension/Info.plist"
+plutil -lint "$plist"
+[[ "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" == "$bundle.PacketTunnel" ]]
+[[ "$(plutil -extract NoXrayAppGroup raw -o - "$plist")" == "group.$bundle" ]]
+[[ "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$plist")" == com.apple.networkextension.packet-tunnel ]]
+[[ "$(plutil -extract NSExtension.NSExtensionPrincipalClass raw -o - "$plist")" == PacketTunnel.PacketTunnelProvider ]]
+for key in CFBundleShortVersionString CFBundleVersion; do
+  [[ "$(plutil -extract "$key" raw -o - "$plist")" == "$(plutil -extract "$key" raw -o - "$info")" ]]
+done
+xcrun lipo "$extension/PacketTunnel" -verify_arch arm64
+for file in geoip.dat geosite.dat LICENSE SOURCE.txt; do
+  test -s "$extension/core/$file"
+  cmp "build/core/ios/core/$file" "$extension/core/$file"
+done
 for binary in Runner Frameworks/App.framework/App Frameworks/Flutter.framework/Flutter; do
   xcrun lipo "$app/$binary" -verify_arch arm64
 done

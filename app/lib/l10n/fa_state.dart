@@ -17,8 +17,9 @@ const faState = <String, String>{
   // App state
   'No server selected': 'سروری انتخاب نشده',
   'Deleted chain': 'زنجیرهٔ حذف‌شده',
-  'VPN connections are unavailable in this iOS preview.': 'در این نسخهٔ پیش‌نمایش iOS، اتصال به VPN امکان‌پذیر نیست.',
-  'Tailscale sign-in is unavailable in this iOS preview.': 'در این نسخهٔ پیش‌نمایش iOS، ورود به Tailscale امکان‌پذیر نیست.',
+  'Tailscale is unavailable on iOS.': 'Tailscale در iOS در دسترس نیست.',
+  'The iOS packet tunnel does not support extra listeners.': 'تونل VPN در iOS از درگاه‌های شنود اضافی پشتیبانی نمی‌کند.',
+
   'Every app on this device goes through the VPN.': 'همهٔ برنامه‌های این دستگاه از VPN عبور می‌کنند.',
   'Apps that follow the system proxy go through NoXray. Use TUN for apps that ignore it.':
       'برنامه‌هایی که از پروکسی سیستم پیروی می‌کنند از NoXray عبور می‌کنند. برای برنامه‌هایی که آن را نادیده می‌گیرند از TUN استفاده کنید.',
@@ -67,8 +68,7 @@ const faState = <String, String>{
   'Skipped {0} (see Logs).': '{0} مورد رد شد (گزارش‌ها را ببینید).',
   'Invalid URL': 'نشانی نامعتبر',
   'The subscription returned no servers.': 'اشتراک هیچ سروری برنگرداند.',
-  "Delay tests on this platform need the VPN service, which isn't here yet.":
-      'تست تأخیر در این پلتفرم به سرویس VPN نیاز دارد که هنوز اضافه نشده است.',
+  'Delay tests are unavailable on iOS.': 'تست تأخیر در iOS در دسترس نیست.',
   'None of these servers responded.': 'هیچ‌کدام از این سرورها پاسخ ندادند.',
   'Fastest: {0} ({1} ms).': 'سریع‌ترین: {0} ({1} میلی‌ثانیه).',
   '“{0}” is no longer in {1}. Switched to {2}.': '«{0}» دیگر در {1} نیست. به {2} تغییر کرد.',
@@ -131,6 +131,7 @@ const faState = <String, String>{
 
   // Leak test
   'Leak test': 'تست نشت',
+  'Hide leak test': 'پنهان کردن تست نشت',
   'Not enough data to score': 'داده برای امتیازدهی کافی نیست',
   '{0} of {1} sources checked': '{0} از {1} منبع بررسی شد',
   'Flagged as a VPN': 'به‌عنوان VPN شناخته شده',

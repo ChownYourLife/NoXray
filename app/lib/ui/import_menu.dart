@@ -25,7 +25,7 @@ Future<void> showImportMenu(BuildContext context, Rect anchor) async {
         value: _Import.qr,
         icon: Icons.qr_code_scanner_rounded,
         label: isDesktop ? tr('Scan a QR code on the screen') : tr('Scan a QR code')),
-    if (state.supportsConnections)
+    if (state.supportsTailscale)
       NxMenuAction(value: _Import.tailscale, icon: Icons.devices_rounded, label: tr('Sign in to Tailscale…')),
   ]);
   if (picked == null || !context.mounted) return;

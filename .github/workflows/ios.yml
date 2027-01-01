@@ -1,4 +1,4 @@
-name: iOS preview
+name: iOS IPA
 
 on:
   workflow_dispatch:
@@ -10,6 +10,8 @@ on:
       - "app/shaders/**"
       - "app/pubspec.*"
       - "app/tool/*_ios.sh"
+      - "app/tool/build_core.sh"
+      - "app/tool/xray_core.env"
       - ".github/workflows/ios.yml"
 
 permissions:
@@ -26,11 +28,11 @@ jobs:
       matrix:
         include:
           - target: device
-            runner: macos-26
+            runner: macos-15-intel
           - target: simulator
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: app
@@ -54,7 +56,13 @@ jobs:
           flutter-version: 3.50.1
           cache: true
 
-      - name: Build and verify unsigned device IPA
+      - uses: actions/setup-go@v5
+        if: matrix.target == 'device'
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Test Xray and build the unsigned device IPA
         if: matrix.target == 'device'
         run: bash tool/build_ios.sh
 

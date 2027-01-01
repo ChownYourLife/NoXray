@@ -6,7 +6,8 @@
 # Usage: bash tool/build_core.sh [--force] [target ...]
 #   targets: macos (universal arm64 + x86_64, needs a Mac), windows-x64, windows-arm64,
 #            linux-x64, linux-arm64, android (libxray.so for arm64-v8a, armeabi-v7a and
-#            x86_64; needs the Android NDK), or the groups windows, linux, all.
+#            x86_64; needs the Android NDK), ios (arm64 devices, needs Xcode), or
+#            the groups windows, linux, all.
 #            Default: this computer's platform.
 #   --force  rebuild even when the output already matches the pinned commit, and download the
 #            geo files again.
@@ -15,6 +16,7 @@
 # geosite.dat, LICENSE and SOURCE.txt. tool/build_macos.sh and tool/build_linux.sh put that folder
 # inside the app; `flutter run` finds it there by itself. Android: build/core/android/jniLibs/<abi>/
 # libxray.so (the core with android/xray/bridge.go) and build/core/android/assets/core/ (the rest), which the Gradle build packs into the APK.
+# iOS: build/core/ios/libxray.a and build/core/ios/core/ for the packet tunnel extension.
 #
 # Environment:
 #   XRAY_SRC=/path/to/Xray-core  build that checkout as it is (core development) instead of
@@ -35,11 +37,11 @@ fail() { echo "build_core: $*" >&2; exit 1; }
 for arg in "$@"; do
   case "$arg" in
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    macos|windows-x64|windows-arm64|linux-x64|linux-arm64|android) TARGETS+=("$arg") ;;
+    -h|--help) sed -n '2,/^set -/ { /^#/p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    macos|windows-x64|windows-arm64|linux-x64|linux-arm64|android|ios) TARGETS+=("$arg") ;;
     windows) TARGETS+=(windows-x64 windows-arm64) ;;
     linux) TARGETS+=(linux-x64 linux-arm64) ;;
-    all) TARGETS+=(macos windows-x64 windows-arm64 linux-x64 linux-arm64 android) ;;
+    all) TARGETS+=(macos windows-x64 windows-arm64 linux-x64 linux-arm64 android ios) ;;
     *) fail "unknown target '$arg' (see --help)" ;;
   esac
 done
@@ -60,6 +62,9 @@ host_target() {
 }
 HOST="$(host_target)"
 [[ ${#TARGETS[@]} -gt 0 ]] || TARGETS=("$HOST")
+if [[ " ${TARGETS[*]} " == *" ios "* && "$HOST" != macos ]]; then
+  fail "the iOS core requires a Mac with Xcode and the iPhoneOS SDK."
+fi
 
 command -v git >/dev/null 2>&1 || fail "git isn't installed."
 if ! command -v go >/dev/null 2>&1; then
@@ -117,12 +122,18 @@ download_hint() {
   echo "(for example GOPROXY=https://goproxy.io,direct), or connect through a proxy first." >&2
 }
 
-source "$APP_DIR/tool/overlay.sh"
+# The packet tunnel extension uses the pinned core without the Tailscale
+# overlay. Keep the original module flags for mixed builds ('all').
+CORE_GOFLAGS="$GOFLAGS"
+if [[ "${TARGETS[*]}" != ios ]]; then
+  source "$APP_DIR/tool/overlay.sh"
+  OWN_HASH="$(cd "$APP_DIR/core" && while read -r file; do cat "$file"; done <<< "$OWN_FILES" | sha256_of /dev/stdin)"
+fi
 
 MODULE="$(cd "$SRC" && go list -m)" || { download_hint; fail "Go couldn't prepare the build."; }
 GO_VERSION="$(cd "$SRC" && go env GOVERSION)"
-OWN_HASH="$(cd "$APP_DIR/core" && while read -r file; do cat "$file"; done <<< "$OWN_FILES" | sha256_of /dev/stdin)"
-[[ -n "${XRAY_SRC:-}" ]] || STAMP="$REPO@$COMMIT $GO_VERSION $TAILSCALE own:$OWN_HASH"
+[[ -n "${XRAY_SRC:-}" ]] || STAMP="$REPO@$COMMIT $GO_VERSION"
+if [[ -n "$STAMP" && "${TARGETS[*]}" != ios ]]; then STAMP="$STAMP $TAILSCALE own:$OWN_HASH"; fi
 
 go_build() { # output goos goarch [extra linker flags] [package] [extra go build flags...]
   local out="$1" goos="$2" goarch="$3" extra="${4:-}" pkg="${5:-./main}"
@@ -170,11 +181,21 @@ package() { # folder: the extras every target ships with the binary
   cat > "$dir/SOURCE.txt" <<EOF
 NoDelay's Xray core, licensed under the Mozilla Public License 2.0 (see LICENSE).
 Source code: ${REPO%.git} at commit $COMMIT
+EOF
+  if [[ "$target" == ios ]]; then
+    cat >> "$dir/SOURCE.txt" <<EOF
+Built with $GO_VERSION: GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go build -buildmode=c-archive -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" app/ios/xray/bridge.go
+Bridge and build script: https://github.com/ChownYourLife/NoXray (app/ios/xray, app/tool/build_core.sh)
+Geo files: $GEO_BASE
+EOF
+  else
+    cat >> "$dir/SOURCE.txt" <<EOF
 Built with $GO_VERSION: CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags=ts_omit_logtail -ldflags="-s -w -buildid= -X $MODULE/core.build=$BUILD" ./main
 It also contains NoXray's Tailscale outbound (https://github.com/ChownYourLife/NoXray, app/core) and $TAILSCALE, under this license:
 
 EOF
-  cat "$(cd "$SRC" && go list -m -f '{{.Dir}}' tailscale.com)/LICENSE" >> "$dir/SOURCE.txt"
+    cat "$(cd "$SRC" && go list -m -f '{{.Dir}}' tailscale.com)/LICENSE" >> "$dir/SOURCE.txt"
+  fi
   local file
   for file in geoip.dat geosite.dat; do
     if [[ -s "$GEO_DIR/$file" ]]; then cp "$GEO_DIR/$file" "$dir/$file"; fi
@@ -233,6 +254,25 @@ for target in "${TARGETS[@]}"; do
       mkdir -p "$dir"
       go_build "$dir/xray" linux "$goarch"
       chmod 755 "$dir/xray"
+      ;;
+    ios)
+      [[ -s "$GEO_DIR/geoip.dat" && -s "$GEO_DIR/geosite.dat" ]] || fail "the packet tunnel needs both bundled geo files."
+      bridge="$APP_DIR/ios/xray/bridge.go"
+      sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+      cc="$(xcrun --sdk iphoneos --find clang)"
+      flags="-arch arm64 -isysroot \"$sdk\" -miphoneos-version-min=15.0"
+      [[ -z "$STAMP" ]] || STAMP="$STAMP bridge:$(sha256_of "$bridge") sdk:$sdk $flags"
+      # The Mac and the iPhone share Xray's Darwin TUN implementation.
+      (cd "$SRC" && GOFLAGS="$CORE_GOFLAGS" CGO_ENABLED=1 go test "$bridge" "$APP_DIR/ios/xray/bridge_test.go")
+      if [[ $FORCE == 0 && -n "$STAMP" && -s "$dir/libxray.a" && -f "$dir/core/.stamp" && "$(cat "$dir/core/.stamp")" == "$STAMP" ]]; then
+        echo "› $target: already built from ${COMMIT:0:7}"
+      else
+        mkdir -p "$dir"
+        GOFLAGS="$CORE_GOFLAGS" CGO_ENABLED=1 CC="$cc" CGO_CFLAGS="$flags" CGO_LDFLAGS="$flags" \
+          go_build "$dir/libxray.a" ios arm64 "" "$bridge" -buildmode=c-archive
+      fi
+      dir="$dir/core"
+      mkdir -p "$dir"
       ;;
     android)
       # The bridge is part of what's built, so its contents go into the stamp.

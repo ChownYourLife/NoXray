@@ -100,6 +100,7 @@ class XrayConfigBuilder {
   static const socksInboundTag = 'socks-in';
   static const httpInboundTag = 'http-in';
   static const tunInboundTag = 'tun-in';
+  static const packetTunnelMtu = 1500;
   static const directInboundTag = 'direct-in';
   static const _fallbackTag = 'proxy~fallback';
 
@@ -152,8 +153,8 @@ class XrayConfigBuilder {
 
   // MARK: Entry points
 
-  /// The config used while connected. Pass [tun] while TUN mode is on. [vpn]: Android's VPN, whose
-  /// packets Xray reads through a tun inbound (NoXray's own connections stay outside the VPN).
+  /// The config used while connected. Pass [tun] for desktop TUN, [vpn] for Android's VPN or
+  /// [packetTunnel] for iOS, where the extension receives packets without any local proxy.
   /// [socketDir] (with [vpn]): the local HTTP proxy and the metrics listen on Unix sockets there,
   /// private to NoXray, so other apps can't find them by scanning 127.0.0.1's ports.
   Json buildMain(
@@ -163,21 +164,22 @@ class XrayConfigBuilder {
     String proxyOutboundTag = proxyTag,
     TunContext? tun,
     bool vpn = false,
+    bool packetTunnel = false,
     String? socketDir,
   }) {
     warnings.clear();
     _balancers.clear();
     _tun = tun;
-    _vpn = vpn;
-    _socketDir = vpn ? socketDir : null;
+    _vpn = vpn || packetTunnel;
+    _socketDir = vpn && !packetTunnel ? socketDir : null;
     try {
       final inbound = _settings.inbound;
-      final enabledMixed = vpn ? const <MixedPort>[] : inbound.mixedPorts.where((p) => p.enabled).toList();
+      final enabledMixed = _vpn ? const <MixedPort>[] : inbound.mixedPorts.where((p) => p.enabled).toList();
       final seenPorts = <int>{inbound.socksPort};
-      if (!seenPorts.add(inbound.httpPort)) {
+      if (!packetTunnel && !seenPorts.add(inbound.httpPort)) {
         throw ConfigBuildError('The SOCKS and HTTP ports must be different.');
       }
-      if (!_validPort(inbound.socksPort) || !_validPort(inbound.httpPort)) {
+      if (!packetTunnel && (!_validPort(inbound.socksPort) || !_validPort(inbound.httpPort))) {
         throw ConfigBuildError('Local ports must be between 1 and 65535.');
       }
       for (final mp in enabledMixed) {
@@ -274,7 +276,7 @@ class XrayConfigBuilder {
 
       // The user's Tailscale devices stay reachable whichever server is selected.
       _tailnetTag = null;
-      if (mode != RoutingMode.direct && tailscaleDir != null) {
+      if (!packetTunnel && mode != RoutingMode.direct && tailscaleDir != null) {
         final running = outbounds.where((o) => o['protocol'] == 'tailscale').firstOrNull;
         if (running != null) {
           _tailnetTag = '${running['tag']}';
@@ -291,11 +293,11 @@ class XrayConfigBuilder {
       }
       outbounds.add(_directOutbound());
       outbounds.add(_blockOutbound());
-      if (tun != null || vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
+      if (tun != null || _vpn) outbounds.add({'tag': dnsTag, 'protocol': 'dns', 'settings': <String, dynamic>{}});
       final config = _applyTemplate(_withBalancers({
         'log': _logObject(),
-        'stats': <String, dynamic>{},
-        if (apiPort != null)
+        if (!packetTunnel) 'stats': <String, dynamic>{},
+        if (!packetTunnel && apiPort != null)
           'api': {
             'tag': 'api',
             'listen': '127.0.0.1:$apiPort',
@@ -303,18 +305,19 @@ class XrayConfigBuilder {
           },
         if (_socketDir != null)
           'metrics': {'tag': 'metrics'}
-        else if (metricsPort != null)
+        else if (!packetTunnel && metricsPort != null)
           'metrics': {'tag': 'metrics', 'listen': '127.0.0.1:$metricsPort'},
-        'policy': {
-          'system': {
-            'statsInboundUplink': true,
-            'statsInboundDownlink': true,
-            'statsOutboundUplink': true,
-            'statsOutboundDownlink': true,
+        if (!packetTunnel)
+          'policy': {
+            'system': {
+              'statsInboundUplink': true,
+              'statsInboundDownlink': true,
+              'statsOutboundUplink': true,
+              'statsOutboundDownlink': true,
+            },
           },
-        },
         'dns': _dnsObject(mode),
-        'inbounds': _inbounds(activeMixed),
+        'inbounds': _inbounds(activeMixed, packetTunnel: packetTunnel),
         'outbounds': outbounds,
         'routing': _routingObject(mode, ruleTags, activeMixed,
             proxyOutboundTag: proxyOutboundTag, retryByIP: retryByIP, needsFallback: needsFallback),
@@ -322,6 +325,14 @@ class XrayConfigBuilder {
       // Apply forwarding after templates. Neither routing nor custom proxy outbounds
       // should resolve the destination before handing its name to the upstream.
       final all = (config['outbounds'] as List).whereType<Json>();
+      if (packetTunnel) {
+        if ((config['inbounds'] as List).length != 1 || config.containsKey('api') || config.containsKey('metrics')) {
+          throw ConfigBuildError('The iOS packet tunnel does not support extra listeners.');
+        }
+        if (all.any((outbound) => outbound['protocol'] == 'tailscale')) {
+          throw ConfigBuildError('Tailscale is unavailable on iOS.');
+        }
+      }
       if (_forwardDNS) {
         config['routing']['domainStrategy'] = 'AsIs';
         for (final outbound in all) {
@@ -1084,7 +1095,7 @@ class XrayConfigBuilder {
     return {'loglevel': inbound.logLevel, 'access': inbound.accessLog ? '' : 'none', 'dnsLog': false};
   }
 
-  List<Json> _inbounds(List<(MixedPort, String, String)> activeMixed) {
+  List<Json> _inbounds(List<(MixedPort, String, String)> activeMixed, {required bool packetTunnel}) {
     final inbound = _settings.inbound;
     final defaultListen = inbound.allowLAN ? '0.0.0.0' : '127.0.0.1';
     String listenAddress(MixedPort mixed) {
@@ -1111,7 +1122,7 @@ class XrayConfigBuilder {
         'settings': {'auth': 'noauth', 'udp': true},
         'sniffing': sniffing(),
       },
-      {
+      if (!packetTunnel) {
         'tag': httpInboundTag,
         // Mode 0600 keeps the socket to NoXray's own user (its app sandbox on Android).
         'listen': _socketDir == null ? defaultListen : '$_socketDir/http.sock,0600',
@@ -1153,7 +1164,7 @@ class XrayConfigBuilder {
       result.add({
         'tag': tunInboundTag,
         'protocol': 'tun',
-        'settings': {'name': 'xray0'},
+        'settings': {'name': 'xray0', if (packetTunnel) 'mtu': packetTunnelMtu},
         'sniffing': sniffing(captured: true),
       });
     }

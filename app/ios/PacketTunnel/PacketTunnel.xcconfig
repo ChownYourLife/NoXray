@@ -1,0 +1,17 @@
+#include "../Flutter/Generated.xcconfig"
+
+APPLICATION_EXTENSION_API_ONLY = YES
+CODE_SIGN_ENTITLEMENTS = PacketTunnel/PacketTunnel.entitlements
+CODE_SIGN_STYLE = Automatic
+CURRENT_PROJECT_VERSION = $(FLUTTER_BUILD_NUMBER)
+INFOPLIST_FILE = PacketTunnel/Info.plist
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+PRODUCT_BUNDLE_IDENTIFIER = $(NOXRAY_BUNDLE_ID).PacketTunnel
+PRODUCT_NAME = $(TARGET_NAME)
+SKIP_INSTALL = YES
+SWIFT_OBJC_BRIDGING_HEADER = PacketTunnel/PacketTunnel-Bridging-Header.h
+SWIFT_VERSION = 5.0
+
+// Only a physical device runs the packet tunnel.
+LIBRARY_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) "$(PROJECT_DIR)/../build/core/ios"
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -lxray -framework Security -framework CoreFoundation -lresolv

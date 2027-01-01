@@ -145,8 +145,10 @@ class _ChainCard extends StatelessWidget {
           else
             FilledButton(onPressed: () => state.selectAndConnect(target), child: Text(tr('Use'))),
           OutlinedButton(onPressed: () => showChainEditor(context, chain.copy()), child: Text(tr('Edit'))),
-          OutlinedButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
-          LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
+          if (state.supportsDelayTests) ...[
+            OutlinedButton(onPressed: () => state.testLatency([target]), child: Text(tr('Test delay'))),
+            LatencyBadge(result: state.latencies[chain.id], testing: state.testing.contains(chain.id)),
+          ],
           TextButton(
             style: TextButton.styleFrom(foregroundColor: NX.alert),
             onPressed: () async {
@@ -178,7 +180,9 @@ class _ChainEditorState extends State<_ChainEditor> {
 
   Future<void> _addHop() async {
     final state = AppScope.read(context);
-    final nodes = state.store.nodes.where((n) => n.proto != ProxyProtocol.tailscale || !chain.isGroup && !_endsInTailscale);
+    final nodes = state.store.nodes.where(
+      (n) => n.proto != ProxyProtocol.tailscale || (state.supportsTailscale && !chain.isGroup && !_endsInTailscale),
+    );
     final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: nodes.toList()));
     if (id != null) setState(() => chain.hops.insert(chain.hops.length - (_endsInTailscale ? 1 : 0), id));
   }
@@ -187,7 +191,7 @@ class _ChainEditorState extends State<_ChainEditor> {
     final state = AppScope.read(context);
     final isLast = index == chain.hops.length - 1;
     final nodes = state.store.nodes.where(
-      (n) => n.proto != ProxyProtocol.tailscale || (!chain.isGroup && isLast),
+      (n) => n.proto != ProxyProtocol.tailscale || (state.supportsTailscale && !chain.isGroup && isLast),
     );
     final id = await showDialog<String>(context: context, builder: (context) => _ServerPicker(nodes: nodes.toList()));
     if (id != null) setState(() => chain.hops[index] = id);

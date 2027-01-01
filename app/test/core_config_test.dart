@@ -301,6 +301,7 @@ void main() {
       ('group in TUN', builder.buildMain(Target.chain(groups.first.id), tun: const TunContext(inboundPort: 40000, bindInterface: 'en0', bootstrapDNS: ['1.1.1.1']))),
       ('group latency test', builder.buildLatencyTest([(Target.chain(groups.first.id), 42000)]).config),
       ('Android VPN', builder.buildMain(first, vpn: true)),
+      ('iOS packet tunnel', builder.buildMain(first, packetTunnel: true)),
       (
         'config template',
         XrayConfigBuilder(AppStore()
