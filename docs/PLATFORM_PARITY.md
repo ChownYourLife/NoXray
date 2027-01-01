@@ -34,7 +34,7 @@ Status meanings:
 | Failover groups (`leastPing`, `leastLoad`, `roundRobin`, `random`) | Implemented | Implemented | Implemented | Implemented | Partial (config only) | Implemented |
 | Multi-hop sequential proxy chains | Implemented | Implemented | Implemented | Implemented | Partial (config only) | Implemented |
 | Split DNS for direct rules | Implemented | Implemented | Implemented | Implemented | Partial (config only) | Implemented |
-| Opt-in FakeDNS / Forward DNS to proxy | Implemented | Implemented | Implemented | Implemented | Planned | Implemented |
+| Opt-in FakeDNS / Forward DNS to proxy | Implemented | Implemented | Implemented | Implemented | Partial (tunnel config, device verification pending) | Implemented |
 | REALITY preconnect (`testpre: 8`) | Implemented | Implemented | Implemented | Implemented | Partial (config only) | Implemented |
 | Desktop hot swap (switch servers/rules without disconnect) | Implemented (optional in Settings) | Implemented (optional in Settings) | Implemented (optional in Settings) | N/A | N/A | Partial (daemon reload) |
 | GeoIP/GeoSite updates and custom geo URLs | Implemented | Implemented | Implemented | Implemented | Partial (geo files copied at VPN setup) | Implemented |

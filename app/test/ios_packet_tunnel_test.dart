@@ -163,6 +163,47 @@ void main() {
     expect(state.status, ConnStatus.disconnected);
   });
 
+  testWidgets('reopening a connected VPN does not restart it on a subscription metadata change', (tester) async {
+    await restore();
+    await state.connect();
+    status = 'connected';
+    final reopened = _PacketTunnelState()..ready = true;
+    addTearDown(reopened.dispose);
+    reopened.store
+      ..nodes = [server]
+      ..selected = Target.node(server.id);
+    reopened.trafficProbeOverride = state.trafficProbeOverride;
+    await reopened.restoreVpn();
+    reopened.mutate((s) => s.settings.subscriptionUserAgent = 'New agent');
+    await tester.pump(const Duration(seconds: 1));
+    expect(reopened.status, ConnStatus.connected);
+    expect(calls.where((c) => c.method == 'start'), hasLength(1));
+    expect(calls.where((c) => c.method == 'stop'), isEmpty);
+    final saved = File('${Paths.runDir}/packet-tunnel.json').readAsStringSync();
+    expect(saved, isNot(contains('a.example')));
+    expect(saved, isNot(contains('password')));
+  });
+
+  testWidgets('restores the actual target and detects edits made while the app was closed', (tester) async {
+    await restore();
+    await state.connect();
+    final second = ProxyLink.parse('trojan://pw@b.example:443#Second');
+    final reopened = _PacketTunnelState()..ready = true;
+    addTearDown(reopened.dispose);
+    reopened.store
+      ..nodes = [server, second]
+      ..selected = Target.node(second.id);
+    reopened.trafficProbeOverride = state.trafficProbeOverride;
+    status = 'connected';
+    await reopened.restoreVpn();
+    expect(reopened.activeTarget, Target.node(server.id));
+    reopened.mutate((s) => s.settings.inbound.httpPort++);
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls.where((c) => c.method == 'start'), hasLength(2));
+    expect(calls.last.arguments['config'], contains('b.example'));
+    expect(reopened.activeTarget, Target.node(second.id));
+  });
+
   testWidgets('resumes a connecting system VPN and reports a later failure', (tester) async {
     status = 'connecting';
     await restore();

@@ -6,6 +6,7 @@ import UIKit
 final class VPNManager: NSObject, FlutterStreamHandler {
   private enum Transition { case idle, starting, restarting, stopping }
   private var transition = Transition.idle
+  private var sawConnecting = false
   private var preparing = false
   private var prepareCancelled = false
   private var manager: NETunnelProviderManager?
@@ -33,7 +34,7 @@ final class VPNManager: NSObject, FlutterStreamHandler {
     observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification,
                                         object: nil, queue: .main) { [weak self] _ in
       guard let self, let connection = self.manager?.connection else { return }
-      self.statusChanged(connection)
+      self.statusChanged(connection, foreground: true)
     })
   }
 
@@ -198,6 +199,7 @@ final class VPNManager: NSObject, FlutterStreamHandler {
 
   private func start(_ connection: NEVPNConnection) {
     transition = .starting
+    sawConnecting = false
     do {
       try connection.startVPNTunnel()
     } catch {
@@ -219,10 +221,21 @@ final class VPNManager: NSObject, FlutterStreamHandler {
     }
   }
 
-  private func statusChanged(_ connection: NEVPNConnection) {
-    switch connection.status {
+  private func statusChanged(_ connection: NEVPNConnection, foreground: Bool = false) {
+    let status = connection.status
+    // Refresh may recover a missed connection, but a snapshot cannot confirm that
+    // the previous tunnel has stopped or that a pending start failed.
+    if foreground && transition != .idle {
+      guard status == .connected && transition != .restarting else { return }
+    }
+    switch status {
     case .invalid, .disconnected:
-      if transition == .restarting && connection.status == .disconnected { return start(connection) }
+      if status == .disconnected {
+        if transition == .restarting { return start(connection) }
+        // iOS can still report the previous disconnect after startVPNTunnel returns.
+        // Dart times out a request that never makes progress.
+        if transition == .starting && !sawConnecting { return }
+      }
       if transition == .starting || transition == .restarting {
         return fail("The VPN extension stopped before connecting. Check the server and routing settings.")
       }
@@ -231,7 +244,11 @@ final class VPNManager: NSObject, FlutterStreamHandler {
       if transition == .stopping || transition == .restarting {
         return connection.stopVPNTunnel()
       }
-      if connection.status == .connected { transition = .idle }
+      if status == .connected {
+        transition = .idle
+      } else if transition == .starting {
+        sawConnecting = true
+      }
     case .disconnecting: return
     @unknown default: return
     }

@@ -251,7 +251,7 @@ the `fonts:` block in `pubspec.yaml`. Without them the platform font is used.
   configs, geo-file lookups and the Xray config builder. `flutter test` covers it.
 - `lib/platform`: the Xray process, finding the bundled core, geo downloads, the system proxy per OS (macOS
   networksetup, Windows registry + WinINet, GNOME/KDE), the macOS helper bridge, delay tests,
-  traffic counters, open at login, and the Android VPN channel (`noxray/vpn`).
+  traffic counters, open at login, and the shared Android and iOS VPN channel (`noxray/vpn`).
 - `lib/state`: `AppState` (connect lifecycle, kill switch, TUN, network changes, subscriptions,
   persistence) and the log buffer.
 - `lib/ui`: the design system (`theme.dart`, `fox.dart`, `widgets.dart`) and the screens.

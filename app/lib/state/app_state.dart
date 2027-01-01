@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -1102,6 +1103,7 @@ class AppState extends ChangeNotifier {
       if (event['state'] != 'connected') throw NxError('${event['message'] ?? tr('The VPN stopped.')}');
       _runningTarget = target;
       _runningConfigText = signature;
+      if (usesPacketTunnel) _rememberPacketTunnel(target, signature);
     } finally {
       _vpnStart = null;
       if (!outcome.isCompleted) outcome.complete(const {});
@@ -1109,8 +1111,41 @@ class AppState extends ChangeNotifier {
   }
 
   /// What a running VPN was started from: a change means a restart.
-  String _vpnSignature(Json config) =>
-      jsonEncode([config, if (supportsVpnApps) ...[vpnAppMode.name, store.settings.vpnApps]]);
+  String _vpnSignature(Json config) {
+    if (usesPacketTunnel) return sha256.convert(utf8.encode(jsonEncode(config))).toString();
+    return jsonEncode([config, if (supportsVpnApps) ...[vpnAppMode.name, store.settings.vpnApps]]);
+  }
+
+  // iOS can keep the extension running after Runner exits. Remember only the
+  // confirmed target and a digest, never another copy of the server credentials.
+  void _rememberPacketTunnel(Target target, String signature) {
+    try {
+      final path = p.join(Paths.runDir, 'packet-tunnel.json');
+      final temporary = File('$path.tmp');
+      temporary.writeAsStringSync(jsonEncode({'target': target.toJson(), 'signature': signature}));
+      temporary.renameSync(path);
+    } on FileSystemException {
+      // A failed cache write must not tear down a healthy connection.
+      logs.add('Could not remember the active VPN profile.', LogLevel.warning);
+    }
+  }
+
+  void _restorePacketTunnel() {
+    try {
+      final file = File(p.join(Paths.runDir, 'packet-tunnel.json'));
+      if (!file.existsSync()) return;
+      final saved = jsonDecode(file.readAsStringSync());
+      if (saved is! Map || saved['signature'] is! String) return;
+      final target = Target.fromJson(saved['target']);
+      if (target == null) return;
+      _runningTarget = target;
+      _runningConfigText = saved['signature'] as String;
+    } on FileSystemException {
+      // The system connection remains authoritative if the cache is unavailable.
+    } on FormatException {
+      // Ignore a malformed cache. Never assume the selected profile is applied.
+    }
+  }
 
   void _mobileEvent(Map<Object?, Object?> event) {
     final state = event['state'];
@@ -1125,6 +1160,7 @@ class AppState extends ChangeNotifier {
     if (state == 'connecting') {
       if (!isTransitioning) _set(ConnStatus.connecting);
     } else if (state == 'connected') {
+      if (usesPacketTunnel && _runningConfigText == null) _restorePacketTunnel();
       _runningTarget ??= store.selected;
       if (!isConnected) _set(ConnStatus.connected);
     } else if (state == 'failed' || message != null || state == 'disconnected' || state == 'blocking') {
